@@ -3,12 +3,15 @@ package io.github.g4uc.tabcad.kt.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,9 +73,9 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
         if (folder !in made) made += folder
     }
 
-    // The window moves when the keyboard opens or closes, so a tap beside it must not close it.
-    Dialog(close, DialogProperties(dismissOnClickOutside = false)) {
-        Column(Modifier.widthIn(max = 560.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
+    // The list gives way to the keyboard, so that the buttons can always be reached.
+    Dialog(close, DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp), Alignment.Center) { Column(Modifier.widthIn(max = 560.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label(if (!window.saves) "Open" else window.output?.let { "Export ${it.title}" } ?: "Save", Modifier.weight(1f), 17, bold = true)
                 IconButton("close", "Close files", close)
@@ -121,7 +124,7 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
                 DialogButton("Cancel", close)
                 if (window.saves) DialogButton(if (old != null) "Replace" else "Save", ::save, primary = true, enabled = clean.isNotEmpty() && files != null && open == null)
             }
-        }
+        } }
     }
 }
 
