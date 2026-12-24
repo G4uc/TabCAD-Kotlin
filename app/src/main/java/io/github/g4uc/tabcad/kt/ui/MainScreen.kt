@@ -92,7 +92,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                     MeasuredLines(work)
                     Browser(work, Modifier.padding(8.dp))
                     CubeAndCommand(work)
-                    NavigationBar(work, actions.settings.penMode, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+                    NavigationBar(work, actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
                     val notice = if (work.scene.holding) "Selecting several: ${work.scene.selection.lowercase()}" else work.scene.hint
                     if (notice.isNotEmpty()) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
                         Label(notice, Modifier.padding(12.dp, 8.dp), color = if (work.scene.holding) palette.accent else palette.text, bold = work.scene.holding)
@@ -209,7 +209,7 @@ private fun Ribbon(work: Workspace, actions: Actions) {
                 Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
                 Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions) }
                 Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-                Group("INSPECT") { Tool(Command.Measure, work, actions) }
+                Group("INSPECT") { Tool(Command.Measure, work, actions); Tool(Command.Section, work, actions) }
             }
         }
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.line))
@@ -237,12 +237,13 @@ private fun BoxScope.CubeAndCommand(work: Workspace) {
         IconButton("home", "Home view", scene::fit, size = 32.dp)
     }
     Box(Modifier.align(Alignment.TopEnd).padding(top = if (tall) 0.dp else 132.dp, end = 8.dp, bottom = 8.dp)) {
-        if (scene.sketch != null) SketchPalette(work, Modifier.padding(top = 8.dp).aboveKeyboard()) else if (work.measuring) MeasureWindow(work, Modifier.padding(top = 8.dp)) else CommandWindow(work, Modifier.padding(top = 8.dp).aboveKeyboard())
+        if (scene.sketch != null) SketchPalette(work, Modifier.padding(top = 8.dp).aboveKeyboard()) else if (work.measuring) MeasureWindow(work, Modifier.padding(top = 8.dp)) else if (work.sectioning) SectionWindow(work, Modifier.padding(top = 8.dp).aboveKeyboard()) else CommandWindow(work, Modifier.padding(top = 8.dp).aboveKeyboard())
     }
 }
 
 @Composable
-private fun NavigationBar(work: Workspace, penMode: Boolean, modifier: Modifier) {
+private fun NavigationBar(work: Workspace, actions: Actions, modifier: Modifier) {
+    val penMode = actions.settings.penMode
     val scene = work.scene
     Panel(modifier) {
         Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
@@ -250,6 +251,7 @@ private fun NavigationBar(work: Workspace, penMode: Boolean, modifier: Modifier)
             IconButton("plus", "Zoom in", { scene.zoom(1.3f) })
             IconButton("minus", "Zoom out", { scene.zoom(1 / 1.3f) })
             IconButton("grid", "Grid", scene::toggleGrid, lit = scene.gridVisible)
+            IconButton("section", "Section view", { Command.Section.run(work, actions) }, enabled = Command.Section.enabled(work), lit = work.current?.section != null)
             if (!penMode) IconButton("wheel", "Commands", scene::openMenu)
         }
     }

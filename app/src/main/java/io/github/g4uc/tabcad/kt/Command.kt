@@ -28,6 +28,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     Combine("Combine", "combine", kind = Kind.Combine),
     SplitBody("Split Body", "split", kind = Kind.Split),
     Measure("Measure", "measure"),
+    Section("Section Analysis", "section", Place.Both),
     Parameters("Parameters", "fx"),
     Drawing("Drawing", "drawing"),
     Print("3D Print", "print"),
@@ -93,6 +94,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
             Drawing -> part.canEdit && part.hasBody
             Measure -> !part.busy && !part.isMesh && (part.hasBody || part.areas > 0)
             Print -> !part.busy && part.hasBody
+            Section -> if (sketch != null) part.section != null else !part.busy && part.hasBody
             Undo -> sketch?.canUndo ?: part.canUndo
             Redo -> sketch?.canRedo ?: part.canRedo
             Clear -> work.scene.selected.isNotEmpty()
@@ -105,7 +107,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
 
     /** Highlighted in the toolbar */
     fun lit(work: Workspace): Boolean {
-        val s = work.scene.sketch ?: return if (this == Measure) work.measuring else kind != null && work.form?.kind == kind
+        val s = work.scene.sketch ?: return if (this == Section) work.current?.section != null else if (this == Measure) work.measuring else kind != null && work.form?.kind == kind
         return when {
             work.scene.projecting -> this == Project
             tool >= 0 -> s.tool == tool
@@ -121,6 +123,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
             None -> Unit
             Parameters -> work.parametersOpen = true
             Measure -> if (work.measuring) work.closeMeasure() else work.openMeasure()
+            Section -> work.toggleSection()
             Drawing -> work.openDrawing()
             Print -> work.exportOpen = true
             Undo -> work.undo()

@@ -80,6 +80,7 @@ object Native {
     external fun browser(doc: Long): Array<String>
     external fun arrange(doc: Long, command: String): String?
     external fun pull(doc: Long): DoubleArray?
+    external fun facePlane(doc: Long, id: Int, revision: Int): FloatArray?
     external fun measure(doc: Long, ids: IntArray, revision: Int): Array<String>
     external fun parameters(doc: Long): Array<String>
     external fun setParameter(doc: Long, index: Int, name: String, expression: String): String?
@@ -102,6 +103,8 @@ object Native {
     external fun viewContentChanged(view: Long): Int
     external fun viewPreviewChanged(view: Long, failed: IntArray): Int
     external fun viewStyle(view: Long, dark: Boolean, body: Boolean, grid: Boolean, endless: Boolean, contrast: Boolean): Int
+    external fun viewSection(view: Long, on: Boolean, x: Float, y: Float, z: Float, at: Float): Int
+    external fun viewExtent(view: Long, x: Float, y: Float, z: Float, out: FloatArray)
     external fun viewFit(view: Long): Int
     external fun viewZoom(view: Long, factor: Float): Int
     external fun viewOrbit(view: Long, dx: Float, dy: Float): Int

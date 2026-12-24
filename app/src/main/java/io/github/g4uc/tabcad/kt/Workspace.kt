@@ -62,6 +62,7 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     var undo by mutableStateOf(false)
     var redo by mutableStateOf(false)
     var hasDrawing by mutableStateOf(false)
+    var section by mutableStateOf<Section?>(null)
     var parameters by mutableStateOf(emptyList<ParameterInfo>())
     var message by mutableStateOf("")
         private set
@@ -117,6 +118,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
         private set
     /** Where the arrow of the open command starts, and its direction */
     var pull by mutableStateOf<DoubleArray?>(null)
+    /** The window of Section Analysis is open; the section itself belongs to the part. */
+    var sectioning by mutableStateOf(false); private set
     /** The window of Measure is open. */
     var measuring by mutableStateOf(false); private set
     var measured by mutableStateOf<Measured?>(null); private set
@@ -199,6 +202,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             if (current !== part) { rest(part); return@launch } // another tab was tapped meanwhile
             error?.let(part::say)
             scene.show(Native.scene(part.handle))
+            scene.setSection(part.section)
             refresh(part, now)
             val old = shown
             shown = part
@@ -362,6 +366,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         }
     }
     fun closeMeasure() {
+        closeSection()
         if (!measuring) return
         measuring = false
         measured = null
@@ -382,6 +387,61 @@ class Workspace(private val context: Context, private val settings: Settings) {
             if (!measuring) return@launch
             measured = Measured(answer)
             trace("measured ${answer.joinToString("; ").replace('\t', ' ')}")
+        }
+    }
+
+    // ---- Section Analysis ------------------------------------------------------------
+
+    /** The button at the bottom: opens and closes the window. In a sketch it only takes a section away. */
+    fun toggleSection() {
+        val part = current ?: return
+        when {
+            sketch != null -> cut(null)
+            sectioning -> closeSection()
+            sheet == null && !part.busy && part.hasBody -> {
+                val closing = closeForm()
+                closeMeasure()
+                launch {
+                    closing?.join()
+                    if (part !== current || form != null || sketch != null) return@launch
+                    if (part.section == null) cutAlong("XZ")
+                    sectioning = true
+                    scene.pickable(Native.FACES)
+                    scene.select(emptyList())
+                }
+            }
+        }
+    }
+    fun closeSection() {
+        if (!sectioning) return
+        sectioning = false
+        resetPicking()
+    }
+    fun cut(section: Section?) {
+        val part = current ?: return
+        if (part.section == section) return
+        part.section = section
+        scene.setSection(section)
+    }
+    /** Through the middle of the part, and the half in front is taken away. */
+    fun cutAlong(plane: String) {
+        val n = when (plane) { "XY" -> floatArrayOf(0f, 0f, 1f); "XZ" -> floatArrayOf(0f, 1f, 0f); else -> floatArrayOf(1f, 0f, 0f) }
+        cutInMiddle(plane, n, 0f)
+    }
+    private fun cutInMiddle(plane: String, n: FloatArray, base: Float) {
+        val eye = scene.towardsEye()
+        val section = Section(plane, n[0], n[1], n[2], base, 0f, n[0] * eye[0] + n[1] * eye[1] + n[2] * eye[2] < 0)
+        val reach = scene.reach(section)
+        cut(section.copy(offset = Format.number(((reach.start + reach.endInclusive) / 2).toDouble()).toFloatOrNull() ?: 0f))
+    }
+    private fun cutAlongFace(id: Int) {
+        val part = current ?: return
+        val revision = Native.viewRevision(scene.handle)
+        launch {
+            val face = onKernel(part, null) { Native.facePlane(it, id, revision) }
+            if (!sectioning || part !== current) return@launch
+            scene.select(emptyList())
+            if (face == null) part.say("A section needs a flat face") else cutInMiddle("Face", face, face[3])
         }
     }
 
@@ -468,6 +528,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private fun picked(ids: List<Int>) {
         if (scene.projecting) { if (ids.isNotEmpty()) project(ids); return }
         if (measuring) { measure(ids); return }
+        if (sectioning) { ids.lastOrNull()?.let(::cutAlongFace); return }
         val f = form ?: return
         val role = f.active ?: return
         val before = f.picks[role.key].orEmpty()

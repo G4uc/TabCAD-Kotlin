@@ -224,7 +224,16 @@ FN(jdoubleArray, pull)(JNIEnv* env, jobject, jlong h) {
     if (a) env->SetDoubleArrayRegion(a, 0, jsize(v.size()), v.data());
     return a;
 }
-// step, mesh only, has a body, undo, redo, sketch areas in the view
+// The outward direction of a flat face and its place along it, or nothing
+FN(jfloatArray, facePlane)(JNIEnv* env, jobject, jlong h, jint id, jint revision) {
+    gp_Dir up;
+    double at = 0;
+    if (!doc(h).facePlane(std::uint32_t(id), revision, up, at)) return nullptr;
+    const float v[] = {float(up.X()), float(up.Y()), float(up.Z()), float(at)};
+    jfloatArray a = env->NewFloatArray(4);
+    if (a) env->SetFloatArrayRegion(a, 0, 4, v);
+    return a;
+}
 // Rows of a label and a value, titles without a value, and lines to draw as "@" with six numbers
 FN(jobjectArray, measure)(JNIEnv* env, jobject, jlong h, jintArray ids, jint revision) {
     std::vector<std::string> l;
@@ -238,6 +247,7 @@ FN(jobjectArray, measure)(JNIEnv* env, jobject, jlong h, jintArray ids, jint rev
     }
     return strings(env, l);
 }
+// step, mesh only, has a body, undo, redo, sketch areas in the view
 FN(jintArray, state)(JNIEnv* env, jobject, jlong h) {
     const Document& d = doc(h);
     return ints(env, std::vector<jint>{d.step(), d.meshOnly(), !d.noBody(), !d.meshOnly() && d.canUndo(), !d.meshOnly() && d.canRedo(), d.areas(), d.hasDrawing()});
@@ -369,6 +379,12 @@ FN(jint, viewContentChanged)(JNIEnv*, jobject, jlong h) { return jint(view(h).co
 FN(jint, viewPreviewChanged)(JNIEnv* env, jobject, jlong h, jintArray failed) { return jint(view(h).previewChanged(idList(env, failed))); }
 FN(jint, viewStyle)(JNIEnv*, jobject, jlong h, jboolean dark, jboolean body, jboolean grid, jboolean endless, jboolean contrast) {
     return jint(view(h).setStyle({bool(dark), bool(body), bool(grid), bool(endless), bool(contrast)}));
+}
+FN(jint, viewSection)(JNIEnv*, jobject, jlong h, jboolean on, jfloat x, jfloat y, jfloat z, jfloat at) { return jint(view(h).setSection({bool(on), {x, y, z}, at})); }
+FN(void, viewExtent)(JNIEnv* env, jobject, jlong h, jfloat x, jfloat y, jfloat z, jfloatArray out) {
+    const auto [low, high] = view(h).extent({x, y, z});
+    const float v[] = {low, high};
+    env->SetFloatArrayRegion(out, 0, 2, v);
 }
 FN(jint, viewFit)(JNIEnv*, jobject, jlong h) { return jint(view(h).fit()); }
 FN(jint, viewZoom)(JNIEnv*, jobject, jlong h, jfloat factor) { return jint(view(h).zoomBy(factor)); }

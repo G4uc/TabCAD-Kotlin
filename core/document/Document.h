@@ -113,6 +113,8 @@ public:
     // Ids of areas of a sketch in the view; `text` has one line for each: key, x and y of a point in it.
     std::vector<std::uint32_t> areaIds(int step, const std::string& text) const;
     // Sizes and distances of items in the view
+    // The outward direction of a flat face of the view and how far along it the face lies; false for other faces
+    bool facePlane(std::uint32_t id, int revision, gp_Dir& up, double& at) const;
     Measured measured(const std::vector<std::uint32_t>& ids, int revision) const;
     int areas() const { return int(m_areas.size()); } // of sketches, in the view
     std::string save(); // empty on failure

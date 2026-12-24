@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.IEEErem
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** The open sketch as the toolbar sees it; the numbers come from sketchState() in jni.cpp. */
 class SketchState(private val n: IntArray) {
@@ -29,6 +31,9 @@ class SketchState(private val n: IntArray) {
     val pickedAreas get() = n[13]
     fun same(other: IntArray) = n.contentEquals(other)
 }
+/** Section Analysis: what lies above the plane is not shown; with [flipped] what lies below it. [base] is the place of the plane itself. */
+data class Section(val plane: String, val x: Float, val y: Float, val z: Float, val base: Float, val offset: Float, val flipped: Boolean)
+
 /** A dimension waits for its size. */
 class Asking(val id: Int, val text: String)
 
@@ -145,6 +150,24 @@ class Scene3D {
     fun toggleGrid() { gridVisible = !gridVisible; restyle() }
     fun toggleBody() { clearSelection(); bodyVisible = !bodyVisible; restyle() }
     private fun restyle() = perform(Native.viewStyle(handle, dark, bodyVisible, gridVisible, endless, contrast))
+
+    fun setSection(s: Section?) {
+        val side = if (s?.flipped == true) -1 else 1
+        perform(if (s == null) Native.viewSection(handle, false, 0f, 0f, 1f, 0f) else Native.viewSection(handle, true, s.x * side, s.y * side, s.z * side, (s.base + s.offset) * side))
+        trace("section ${if (s == null) "off" else "${s.plane} ${s.offset} flipped ${s.flipped}"}")
+    }
+    /** The first and the last offset at which the section still meets the part */
+    fun reach(s: Section): ClosedFloatingPointRange<Float> {
+        val ends = FloatArray(2)
+        Native.viewExtent(handle, s.x, s.y, s.z, ends)
+        return ends[0] - s.base..ends[1] - s.base
+    }
+    /** From the part towards the eye */
+    fun towardsEye(): FloatArray {
+        val y = Math.toRadians(yaw.toDouble())
+        val p = Math.toRadians(pitch.toDouble())
+        return floatArrayOf((cos(p) * cos(y)).toFloat(), (cos(p) * sin(y)).toFloat(), sin(p).toFloat())
+    }
 
     // ---- sketch ------------------------------------------------------------------
 

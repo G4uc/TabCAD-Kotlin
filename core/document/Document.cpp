@@ -342,6 +342,15 @@ TopoDS_Shape Document::shapeOf(std::uint32_t id) const {
     TopExp::MapShapes(b.shape, id & kEdgeBit ? TopAbs_EDGE : TopAbs_FACE, map);
     return int(i) > map.Extent() ? TopoDS_Shape() : map(int(i));
 }
+bool Document::facePlane(std::uint32_t id, int revision, gp_Dir& up, double& at) const {
+    if (meshOnly() || revision != m_scene->content().revision || (id & (kEdgeBit | kAreaBit | kCurveBit | kPointBit))) return false;
+    const TopoDS_Shape s = shapeOf(id);
+    ProfileFace p;
+    if (s.IsNull() || s.ShapeType() != TopAbs_FACE || !profileFace(shown(), TopoDS::Face(s), p)) return false;
+    up = p.up;
+    at = gp_Vec(gp_Pnt(), middle(TopoDS::Face(s))).Dot(gp_Vec(up));
+    return true;
+}
 Measured Document::measured(const std::vector<std::uint32_t>& ids, int revision) const {
     if (meshOnly() || revision != m_scene->content().revision) return {};
     std::vector<TopoDS_Shape> items;

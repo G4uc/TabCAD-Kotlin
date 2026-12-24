@@ -120,6 +120,7 @@ private class Icon {
             "circular" -> { circle(12f, 12f, 1.6f, solid); for (i in 0 until 6) { val a = Math.toRadians(60.0 * i - 90); val x = 12f + 8f * cos(a).toFloat(); val y = 12f + 8f * sin(a).toFloat(); if (i == 0) circle(x, y, 2.7f, fill); circle(x, y, 2.7f) } }
             "combine" -> { circle(9f, 9.5f, 6f, fill); circle(15f, 14.5f, 6f, fill); circle(9f, 9.5f, 6f); circle(15f, 14.5f, 6f) }
             "split" -> { shape(3f, 6f, 10f, 6f, 10f, 18f, 3f, 18f, filled = true); shape(14f, 6f, 21f, 6f, 21f, 18f, 14f, 18f); accent.points(floatArrayOf(12f, 2.5f, 12f, 21.5f), false) }
+            "section" -> { shape(4f, 8f, 13f, 4f, 13f, 17f, 4f, 21f, filled = true); line(13f, 7f, 20f, 7f, 20f, 18f, 13f, 14f); line(6f, 12f, 11f, 9.8f); line(6f, 16f, 11f, 13.8f) }
             "mirror" -> { line(12f, 3f, 12f, 6f); line(12f, 9f, 12f, 12f); line(12f, 15f, 12f, 18f); line(12f, 20.5f, 12f, 21.5f); shape(9f, 6f, 9f, 18f, 3f, 18f); shape(15f, 6f, 15f, 18f, 21f, 18f, filled = true) }
             "dimension" -> { line(4f, 5f, 4f, 19f); line(20f, 5f, 20f, 19f); line(4f, 12f, 20f, 12f); solid.points(floatArrayOf(4f, 12f, 8f, 9.8f, 8f, 14.2f), true); solid.points(floatArrayOf(20f, 12f, 16f, 9.8f, 16f, 14.2f), true) }
             "construction" -> { line(4f, 20f, 7f, 17f); line(10f, 14f, 13f, 11f); line(16f, 8f, 20f, 4f) }
