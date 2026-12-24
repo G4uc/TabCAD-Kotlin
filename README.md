@@ -14,16 +14,17 @@ Kotlin and Jetpack Compose on top of a small C++ core.
 
 **Sketch**
 - Line, rectangle, circle, arc, polygon, slot, point; trim, fillet, mirror, project edges of the body
-- Freehand drawing with a thin or a thick pen: strokes become smooth lines and arcs, thick ones can be extruded at once
+- Freehand drawing with a thin or a thick pen: strokes become smooth lines and arcs, thick ones can be extruded at once;
+  strokes that touch join into one shape, and an eraser rubs out any part
 - Constraints and dimensions, also with expressions; closed areas are found automatically
 
 **Model**
 - Extrude with taper, revolve, sweep, loft, box, shell, fillet, chamfer; join, cut, intersect, new body
 - Rectangular and circular pattern, mirror, combine and split body
-- Real metric threads with a clearance for printing, move and copy, arrows to pull in the view
+- Real metric threads, standard or fine, on a shaft or in a hole of any size, with a clearance for printing; move and copy, arrows to pull in the view
 - Measure faces, edges, corners and what is between them; section analysis looks inside without a change
 - Several bodies; folders and components in the browser
-- Live preview, and the largest value that works when a fillet or a wall is too large
+- Live preview, and the largest value that works when a fillet, a wall or a taper is too large
 - Parameters with expressions such as `width / 2 + 3 mm`
 - Timeline: edit, suppress, delete or insert steps; everything after them follows
 

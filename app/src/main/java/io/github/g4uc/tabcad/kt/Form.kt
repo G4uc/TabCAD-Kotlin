@@ -11,7 +11,14 @@ class Role(val key: String, val label: String, val prompt: String, val kinds: In
 /** A field with a value. [shown] looks at the other values. */
 sealed class Field(val key: String, val label: String, val first: String, val shown: (Map<String, String>) -> Boolean)
 class Size(key: String, label: String, first: String, val step: Double, val unit: String = "mm", val flips: Boolean = false, val zero: Boolean = false, shown: (Map<String, String>) -> Boolean = { true }) : Field(key, label, first, shown)
-class Choice(key: String, label: String, val options: List<Pair<String, String>>, shown: (Map<String, String>) -> Boolean = { true }) : Field(key, label, options[0].first, shown)
+class Choice(key: String, label: String, val options: List<Pair<String, String>>, shown: (Map<String, String>) -> Boolean = { true }) : Field(key, label, options[0].first, shown) {
+    /** The names of the options, which can say more when the other values are known. */
+    fun named(values: Map<String, String>): List<Pair<String, String>> {
+        if (key != "pitch") return options
+        val (usual, fine) = PITCH_OF[values["size"]] ?: return options
+        return listOf("0" to "Standard, ${Format.number(usual)} mm", "fine" to "Fine, ${Format.number(fine)} mm")
+    }
+}
 
 private val PLANES = listOf("p:XY" to "XY", "p:XZ" to "XZ", "p:YZ" to "YZ")
 private val AXES = listOf("a:X" to "X", "a:Y" to "Y", "a:Z" to "Z")
@@ -22,7 +29,10 @@ private val PLANE = Role("plane", "Plane", "A plane, flat face or line", Native.
 private val STRAIGHT = Native.ALL and Native.AREAS.inv() // edges and lines; a round face stands for its axis
 private val COPIES = Choice("operation", "Operation", listOf("new" to "New Body", "join" to "Join"))
 private val THREADS = listOf("0" to "Automatic") + listOf("2", "2.5", "3", "4", "5", "6", "8", "10", "12", "14", "16", "18", "20", "24", "30", "36").map { it to "M$it" }
-private val PITCHES = listOf("0" to "Coarse") + listOf("0.4", "0.5", "0.7", "0.75", "0.8", "1", "1.25", "1.5", "1.75", "2", "2.5", "3", "3.5", "4").map { it to "$it mm" }
+private val PITCHES = listOf("0" to "Standard", "fine" to "Fine")
+/** Millimetres from one turn to the next: standard and fine. The same as in core/model/Thread.cpp */
+private val PITCH_OF = mapOf("2" to (0.4 to 0.25), "2.5" to (0.45 to 0.35), "3" to (0.5 to 0.35), "4" to (0.7 to 0.5), "5" to (0.8 to 0.5), "6" to (1.0 to 0.75), "8" to (1.25 to 1.0), "10" to (1.5 to 1.25), "12" to (1.75 to 1.25),
+    "14" to (2.0 to 1.5), "16" to (2.0 to 1.5), "18" to (2.5 to 1.5), "20" to (2.5 to 1.5), "24" to (3.0 to 2.0), "30" to (3.5 to 2.0), "36" to (4.0 to 3.0))
 private val OPERATION = Choice("operation", "Operation", JOINING)
 
 /** The steps of the timeline that have a window. Keys and values are those of Document::apply() in C++. */
@@ -36,7 +46,7 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
         Size("distance", "Distance", "10", 1.0, flips = true) { it["extent"] != "all" },
         Size("distance2", "Side 2", "10", 1.0, flips = true) { it["extent"] != "all" && it["direction"] == "two" },
         Size("taper", "Taper Angle", "0", 1.0, "°", flips = true) { it["extent"] != "all" },
-        Choice("operation", "Operation", listOf("auto" to "Automatic") + JOINING))),
+        Choice("operation", "Operation", listOf("auto" to "Automatic") + JOINING)), "taper"),
     Revolve("revolve", "Revolve", "revolve",
         listOf(PROFILE, Role("axis", "Axis", "Select a line or round face", Native.ALL and Native.AREAS.inv(), AXES)), listOf(
         Size("angle", "Angle", "360", 15.0, "°", flips = true),

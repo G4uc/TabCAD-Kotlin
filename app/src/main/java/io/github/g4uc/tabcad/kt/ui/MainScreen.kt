@@ -64,8 +64,8 @@ interface Actions {
     fun otherPlace(window: FileWindow, name: String)
     fun save(part: Part)
     fun saveAs(part: Part)
-    fun export(part: Part, output: Output, quality: Int = 1)
-    fun share(part: Part, output: Output, quality: Int = 1)
+    fun export(part: Part, output: Output, quality: Int = 1, name: String = part.name)
+    fun share(part: Part, output: Output, quality: Int = 1, name: String = part.name)
     val settings: Settings
     fun toggleTheme()
     fun close(part: Part)

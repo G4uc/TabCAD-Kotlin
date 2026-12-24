@@ -81,8 +81,8 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
                 for (field in form.kind.fields) {
                     if (!field.shown(form.values)) continue
                     val text = form.values[field.key] ?: field.first
-                    if (field is Size) ValueRow(field, text, work.current?.parameters.orEmpty().map { it.name }, form.results[field.key], preview.failed && field.key == form.kind.limit, ok) { form.values[field.key] = it }
-                    else if (field is Choice) ChoiceRow(field, text) { form.values[field.key] = it }
+                    if (field is Size) ValueRow(field, text, work.current?.parameters.orEmpty().map { it.name }, form.results[field.key], preview.failed && field.key == form.kind.limit && (form.kind != Kind.Extrude || preview.largest != null), ok) { form.values[field.key] = it }
+                    else if (field is Choice) ChoiceRow(field, text, field.named(form.values)) { form.values[field.key] = it }
                 }
                 val note = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)
                 val largest = preview.largest
@@ -92,12 +92,12 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
                     form.kind == Kind.Move -> Label("Pull an arrow or enter the distances. A face stands for its whole body.", note, 11, c.dim, lines = 3)
                     form.kind == Kind.Rectangular && form.picks["axis2"].isNullOrEmpty() -> Label("Direction 2 is square to the first one unless you select another.", note, 11, c.dim, lines = 2)
                     form.kind == Kind.Split -> Label("A line of a sketch cuts straight through, upright on its sketch.", note, 11, c.dim, lines = 2)
-                    form.kind == Kind.Thread -> Label("Printed threads turn easily with a clearance of 0.1 to 0.2 mm on each part.", note, 11, c.dim, lines = 3)
+                    form.kind == Kind.Thread -> Label("The shaft or hole gets the size of the thread. Pitch is the way of one turn: Standard fits ordinary bolts, Fine has more and shallower turns. For printing use a clearance of 0.1 to 0.2 mm.", note, 11, c.dim, lines = 6)
                     form.active?.adds == true -> Label("Tap the sections one after the other.", note, 11, c.dim, lines = 2)
                     form.kind.roles.isNotEmpty() -> Label("Hold a finger on the screen to select more.", note, 11, c.dim, lines = 2)
                 }
                 if (preview.failed && preview.searching) Label("Looking for the largest value…", note, 11, c.dim)
-                if (preview.failed && largest != null) DialogButton("Use the largest: ${Limit.shown(largest)} mm", { form.kind.limit?.let { form.values[it] = Limit.text(largest) } }, note.fillMaxWidth())
+                if (preview.failed && largest != null) DialogButton("Use the largest: ${Limit.shown(largest)} ${if (form.kind == Kind.Extrude) "°" else "mm"}", { form.kind.limit?.let { form.values[it] = Limit.text(largest) } }, note.fillMaxWidth())
             }
             Row(Modifier.align(Alignment.End).padding(12.dp), Arrangement.spacedBy(8.dp)) {
                 DialogButton(if (work.current?.busy == true) "Working…" else "OK", ok, primary = true, enabled = form.ready && !preview.failed && work.current?.canEdit == true)
@@ -134,18 +134,18 @@ private fun PickRow(work: Workspace, form: Form, role: Role) {
 }
 
 @Composable
-internal fun ChoiceRow(field: Choice, now: String, onChange: (String) -> Unit) {
+internal fun ChoiceRow(field: Choice, now: String, options: List<Pair<String, String>> = field.options, onChange: (String) -> Unit) {
     val c = LocalPalette.current
     var open by remember { mutableStateOf(false) }
     Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Label(field.label, Modifier.width(LABEL))
         Box(Modifier.weight(1f)) {
-            val title = field.options.firstOrNull { it.first == now }?.second ?: now
+            val title = options.firstOrNull { it.first == now }?.second ?: if (field.key == "pitch") "$now mm" else now
             Pressable({ open = true }, Modifier.fillMaxWidth().height(34.dp), idle = c.raised, border = c.line, hint = "${field.label}: $title") {
                 Label(title, Modifier.align(Alignment.CenterStart).padding(start = 10.dp, end = 30.dp))
                 Glyph("down", c.dim, c.dim, 18.dp, Modifier.align(Alignment.CenterEnd).padding(end = 0.dp).then(Modifier.at((-6).dp, 0.dp)))
             }
-            MenuPopup(open, { open = false }) { for ((value, name) in field.options) MenuItem(name) { open = false; onChange(value) } }
+            MenuPopup(open, { open = false }) { for ((value, name) in options) MenuItem(name) { open = false; onChange(value) } }
         }
     }
 }

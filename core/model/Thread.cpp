@@ -37,7 +37,10 @@ namespace {
 constexpr double kTurn = 2 * 3.14159265358979323846;
 constexpr int kPoints = 24; // of a helix in one turn; the error is a few 1e-6 of the radius
 constexpr double kPiece = 8; // turns in one face: long ones take much longer to turn into triangles
-const struct { double d, p; } kSizes[] = {{2, 0.4}, {2.5, 0.45}, {3, 0.5}, {4, 0.7}, {5, 0.8}, {6, 1}, {8, 1.25}, {10, 1.5}, {12, 1.75}, {14, 2}, {16, 2}, {18, 2.5}, {20, 2.5}, {22, 2.5}, {24, 3}, {27, 3}, {30, 3.5}, {33, 3.5}, {36, 4}, {42, 4.5}, {48, 5}, {56, 5.5}, {64, 6}};
+const struct { double d, p, fine; } kSizes[] = {
+    {2, 0.4, 0.25}, {2.5, 0.45, 0.35}, {3, 0.5, 0.35}, {4, 0.7, 0.5}, {5, 0.8, 0.5}, {6, 1, 0.75}, {8, 1.25, 1}, {10, 1.5, 1.25},
+    {12, 1.75, 1.25}, {14, 2, 1.5}, {16, 2, 1.5}, {18, 2.5, 1.5}, {20, 2.5, 1.5}, {22, 2.5, 1.5}, {24, 3, 2}, {27, 3, 2},
+    {30, 3.5, 2}, {33, 3.5, 2}, {36, 4, 3}, {42, 4.5, 3}, {48, 5, 3}, {56, 5.5, 4}, {64, 6, 4}};
 
 // The parameter is the angle, so that points of two of them belong together by it.
 Handle(Geom_BSplineCurve) coil(double r, double z, double pitch, int from, int to, double hand) {
@@ -57,21 +60,23 @@ Handle(Geom_BSplineCurve) coil(double r, double z, double pitch, int from, int t
 }
 } // namespace
 
-double coarsePitch(double nominal) {
-    double best = kSizes[0].p, off = 1e300;
-    for (const auto& s : kSizes) if (std::abs(s.d - nominal) < off) { off = std::abs(s.d - nominal); best = s.p; }
+static double usualPitch(double nominal, bool fine) {
+    double best = 0, off = 1e300;
+    for (const auto& s : kSizes) if (std::abs(s.d - nominal) < off) { off = std::abs(s.d - nominal); best = fine ? s.fine : s.p; }
     return std::min(best, nominal / 4);
 }
-ThreadSize threadFor(double diameter, bool hole, double pitch) {
-    if (!hole) return {diameter, pitch > 0 ? pitch : coarsePitch(diameter)};
+double coarsePitch(double nominal) { return usualPitch(nominal, false); }
+double finePitch(double nominal) { return usualPitch(nominal, true); }
+ThreadSize threadFor(double diameter, bool hole, double pitch, bool fine) {
+    if (!hole) return {diameter, pitch > 0 ? pitch : usualPitch(diameter, fine)};
     ThreadSize best;
     double off = 0.3;
     for (const auto& s : kSizes) {
-        const double p = pitch > 0 ? pitch : s.p;
+        const double p = pitch > 0 ? pitch : fine ? s.fine : s.p;
         for (double d : {s.d, s.d - p, s.d - 1.082531755 * p}) if (std::abs(d - diameter) < off - 1e-9) { off = std::abs(d - diameter); best = {s.d, p}; }
     }
     if (best.nominal > 0) return best;
-    const double p = pitch > 0 ? pitch : coarsePitch(diameter * 1.15);
+    const double p = pitch > 0 ? pitch : usualPitch(diameter * 1.15, fine);
     return {diameter + 1.082531755 * p, p};
 }
 

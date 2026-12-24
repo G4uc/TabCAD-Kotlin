@@ -92,6 +92,8 @@ public:
         std::vector<Axis> seenAxes;
     };
     explicit Projector(const Body& body);
+    ~Projector();
+    Projector(const Projector&) = delete;
     const Result& side(Side s) const;
     bool of(const Body& body) const { return m_body.shape.IsSame(body.shape); }
     int find(const Item& edge) const;  // index of the edge, or -1
@@ -102,6 +104,7 @@ private:
     Body m_body;
     gp_Pnt m_centre;
     TopTools_IndexedMapOfShape m_edges;
+    mutable bool m_meshed = false;
     mutable std::array<std::unique_ptr<Result>, size_t(Side::Count)> m_sides;
 };
 

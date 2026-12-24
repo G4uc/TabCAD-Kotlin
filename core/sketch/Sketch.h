@@ -2,6 +2,7 @@
 #include "core/params/Expression.h"
 #include "core/sketch/Solver.h"
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tabcad {
@@ -31,6 +32,7 @@ struct SketchCurve {
     double r = 0;
     bool construction = false;
     bool fixed = false; // follows an edge of the body and cannot be changed here
+    int ink = 0;        // the same number: one shape of the thick pen, see InkShapes.h
 };
 struct SketchRule {
     int id = 0;
@@ -75,6 +77,7 @@ public:
     void erase(const std::vector<int>& ids); // with everything that cannot be without them
     void setConstruction(const std::vector<int>& ids);
     bool trim(int curveId, Dot near);                               // removes the piece between the nearest crossings
+    void cut(int curveId, const std::vector<std::pair<double, double>>& keep); // leaves only these parts, as along() counts
     std::string roundCorner(int pointId, double r);                 // between two lines
     std::string mirror(const std::vector<int>& curveIds, int axis); // line `axis`
     // Moves a point, line, circle or arc as far as the rules allow.
@@ -104,6 +107,7 @@ private:
     std::vector<double> branches() const;
     void equations(const std::vector<double>& x, const std::vector<double>& branch, std::vector<Equation>& out) const;
     int cutPoint(Dot at, int cutter);
+    void forgetLengths(const SketchCurve& c); // rules about a length that is gone
 };
 
 struct Box { // around a curve, a little too large

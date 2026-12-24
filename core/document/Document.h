@@ -112,6 +112,7 @@ public:
     std::vector<std::string> labels() const;
     // Ids of areas of a sketch in the view; `text` has one line for each: key, x and y of a point in it.
     std::vector<std::uint32_t> areaIds(int step, const std::string& text) const;
+    std::vector<std::uint32_t> idsOf(const std::string& entry) const; // what of a body or sketch of the browser can be selected in the view
     // Sizes and distances of items in the view
     // The outward direction of a flat face of the view and how far along it the face lies; false for other faces
     bool facePlane(std::uint32_t id, int revision, gp_Dir& up, double& at) const;

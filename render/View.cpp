@@ -8,12 +8,15 @@ constexpr float kFingerRadius = 20, kPenRadius = 12, kMouseRadius = 8; // dp, fo
 constexpr float kFingerReach = 14, kPenReach = 8, kMouseReach = 7;    // dp, in a sketch
 constexpr float kFreeSide = 40;                                       // dp, from the pen to a finger of the other hand
 constexpr float kFingerSlop = 9, kPenSlop = 5;                        // dp
+constexpr float kPenTap = 9, kQuickTap = 22;                          // dp that a tap of the pen may slip; a quick one slips more
 constexpr float kBigTouch = 140;                                      // dp, 22 mm: the side of a hand
 constexpr float kHandReach = 500;                                     // dp, 8 cm: from the pen tip to the resting hand
 constexpr std::int64_t kRestMs = 200;     // a finger that stays this long is resting
 constexpr std::int64_t kTapMs = 500;      // a longer touch is no tap
 constexpr std::int64_t kTogetherMs = 300; // a hand comes down at about the same time as its pen
 constexpr std::int64_t kKeepMs = 6000;    // see m_heldUntil
+constexpr std::int64_t kAwayMs = 3000;    // the same after the pen has gone
+constexpr std::int64_t kQuickMs = 350;
 }
 
 // ---- content and camera -------------------------------------------------------
@@ -219,9 +222,9 @@ unsigned View::sketchPen(Action action, const std::vector<Vec2>& points, bool ad
 
 // ---- input ----------------------------------------------------------------------
 
-unsigned View::request(Vec2 at, float radius, PickKind kind, bool add) {
+unsigned View::request(Vec2 at, float radius, PickKind kind, bool add, bool assumed) {
     if (m_editor && !m_picking) return kind == PickKind::Select ? sketchTap(at, add, radius == kFingerRadius ? kFingerReach : kPenReach) : 0;
-    const Request r{true, at, radius, kind, add || m_adding};
+    const Request r{true, at, radius, kind, add || m_adding, assumed && !m_adding};
     if (kind == PickKind::Select) {
         if (m_taps.size() < 8) m_taps.push_back(r);
         m_pick.pending = false;
@@ -256,22 +259,26 @@ bool View::handNear(Vec2 pen) const {
     const Vec2 d = m_downAt - pen;
     return m_penCame - m_downSince < kTogetherMs && d.y > 0 && length(d) < kHandReach;
 }
-bool View::onFreeSide(Vec2 pen) const { return (m_leftHanded ? m_downAt.x - pen.x : pen.x - m_downAt.x) > kFreeSide; }
+// The hand that writes lies below the pen and on its own side. A finger that rests anywhere else is of the other hand.
+bool View::onFreeSide(Vec2 pen) const {
+    if ((m_leftHanded ? m_downAt.x - pen.x : pen.x - m_downAt.x) > kFreeSide) return true;
+    return m_penCame - m_downSince >= kTogetherMs && !m_isHand && (pen.y - m_downAt.y > kFreeSide || length(m_downAt - pen) > kHandReach);
+}
 void View::penNear(Vec2 pen, std::int64_t ms) {
     if (m_touchCount && !m_isHand && !m_isFree) { if (onFreeSide(pen)) m_isFree = true; else if (handNear(pen)) m_isHand = true; }
     // Android drops the fingers when the pen comes. One on the free side is most likely still there.
     if (m_goneAt == kLongAgo || !onFreeSide(pen)) return;
-    if (m_goneByAndroid ? ms - m_goneAt < 400 : ms - m_goneAt < 150 && std::abs(m_goneAt - m_penCame) < 150) m_heldUntil = ms + kKeepMs;
+    if (m_goneByAndroid ? ms - m_goneAt < 400 : ms - m_goneAt < 150 && std::abs(m_goneAt - m_penCame) < 150) { m_heldUntil = ms + kKeepMs; m_restedAt = m_downAt; m_droppedAt = ms; }
     if (ms > m_goneAt) m_goneAt = kLongAgo;
 }
 unsigned View::updateHold(std::int64_t ms) {
-    const bool rests = resting(ms);
-    const bool kept = ms < m_heldUntil;
+    const bool rests = resting(ms), kept = ms < m_heldUntil;
+    const int now = rests ? 1 : kept ? 2 : 0;
     unsigned change = 0;
     if (kept) { m_laterDelay = int(m_heldUntil - ms); change = Later; }
     else if (!rests && m_touchCount == 1 && !m_dragging && ms - m_downSince < kRestMs) { m_laterDelay = int(kRestMs - (ms - m_downSince)); change = Later; }
-    if ((rests || kept) == m_holdShown) return change;
-    m_holdShown = !m_holdShown;
+    if (now == m_holdShown) return change;
+    m_holdShown = now;
     return change | Holding;
 }
 unsigned View::later(std::int64_t ms) {
@@ -291,7 +298,7 @@ unsigned View::touch(Action action, Tool tool, const std::vector<Vec2>& points, 
     if (isPen) penSeen(ms);
     Lock l(m_mutex);
     unsigned change = 0;
-    if (action == Action::Cancel && isPen) { m_penContact = m_penDragging = m_penButtonDown = false; if (m_editor) change = sketchPen(action, points, false, kPenReach); }
+    if (action == Action::Cancel && isPen) { m_penContact = m_penDragging = m_penMenu = m_penButtonDown = false; if (m_editor) change = sketchPen(action, points, false, kPenReach); }
     else if (action == Action::Cancel) { cancel(ms); if (m_editor && m_stroke) change = sketchPen(action, points, false, kFingerReach); }
     else if (isPen) change = pen(action, points, extra, ms);
     else if (tool == Tool::Finger) change = finger(action, points, extra, ms);
@@ -306,8 +313,8 @@ unsigned View::pen(Action action, const std::vector<Vec2>& points, Extra extra, 
         if (draws && m_stroke) {
             change = sketchPen(action, points, false, kPenReach);
             if (m_heldUntil > ms) m_heldUntil = ms + kKeepMs;
-        } else if (m_penContact && !m_penDragging && !m_penButtonDown) {
-            change = request(m_pressAt, kPenRadius, PickKind::Select, m_penAdds || extra.add);
+        } else if (m_penContact && !m_penMenu && !m_penButtonDown && m_penFar <= (ms - m_penSince < kQuickMs ? kQuickTap : kPenTap)) { // the pen moves nothing here, so it may slip
+            change = request(m_pressAt, kPenRadius, PickKind::Select, m_penAdds || extra.add, m_penAssumes && !extra.add);
             if (m_heldUntil > ms) m_heldUntil = ms + kKeepMs;
         }
         m_penContact = m_penButtonDown = false;
@@ -317,13 +324,16 @@ unsigned View::pen(Action action, const std::vector<Vec2>& points, Extra extra, 
     penNear(at, ms);
     if (action == Action::Down) {
         m_penContact = true;
-        m_penDragging = m_penButtonDown; // the menu was opened just before the tip came down
+        m_penDragging = m_penMenu = m_penButtonDown; // the menu was opened just before the tip came down
         m_pressAt = at;
+        m_penFar = 0;
+        m_penSince = ms;
         m_penAdds = ms < m_heldUntil || resting(ms);
+        m_penAssumes = m_penAdds && !resting(ms);
         m_holdUsed = m_holdUsed || m_penAdds;
     }
-    if (length(at - m_pressAt) > kPenSlop) m_penDragging = true;
-    if (extra.button != m_penButtonDown) { change |= penButton(extra.button, at); m_penDragging = true; }
+    m_penFar = std::max(m_penFar, length(at - m_pressAt));
+    if (extra.button != m_penButtonDown) { change |= penButton(extra.button, at); m_penDragging = m_penMenu = true; }
     if (m_penButtonDown) return change;
     if (draws) return change | sketchPen(action, points, m_penAdds || extra.add, kPenReach);
     return change | request(at, kPenRadius, PickKind::Hover);
@@ -333,6 +343,7 @@ unsigned View::hover(Tool tool, Vec2 at, bool inRange, bool button, std::int64_t
     const bool isPen = tool != Tool::Mouse;
     if (isPen && inRange) penSeen(ms);
     Lock l(m_mutex);
+    if (!inRange && isPen && !m_penContact) m_heldUntil = std::min(m_heldUntil, ms + kAwayMs);
     if (!inRange) { m_penButtonDown = m_penButtonDown && isPen && button; m_pick.pending = false; if (m_editor) { m_editor->leave(); return setHover(0) | Drawing; } return setHover(0); }
     unsigned change = 0;
     if (isPen) {
@@ -357,6 +368,8 @@ unsigned View::finger(Action action, const std::vector<Vec2>& points, Extra extr
         if (!penActive(ms)) m_heldUntil = kLongAgo; // otherwise it may be the hand with the pen
         m_downAt = points[0];
         m_downSince = ms;
+        // When the pen has gone, Android tells of the finger that has rested there all the time as if it were a new one.
+        if (ms - m_droppedAt < kKeepMs && length(points[0] - m_restedAt) < 2 * kFingerSlop && ms - m_penAt < 1000 && extra.contact <= kBigTouch) { m_downSince = ms - kRestMs; m_holdUsed = m_isFree = true; }
     }
     m_isHand = m_isHand || extra.contact > kBigTouch;
     if (extra.contact > kBigTouch && points.size() == 1) m_isFree = false;
@@ -488,7 +501,18 @@ unsigned View::pick() {
         style = m_style;
     }
     unsigned change = 0;
-    for (const Request& r : wanted) change |= answer(r, m_renderer.pick(camera, m_px, r.at * m_density, int(std::lround(r.radius * m_density)), m_density, style, kinds));
+    for (const Request& r : wanted) {
+        const auto look = [&](unsigned what) { return m_renderer.pick(camera, m_px, r.at * m_density, int(std::lround(r.radius * m_density)), m_density, style, what); };
+        const std::uint32_t id = look(kinds);
+        Request asked = r;
+        if (r.assumed && r.kind == PickKind::Select && !id && !look(PickAll)) { // beside everything: this is the end of selecting several
+            asked.add = false;
+            Lock l(m_mutex);
+            m_heldUntil = kLongAgo;
+            if (m_holdShown == 2) { m_holdShown = 0; change |= Holding; }
+        }
+        change |= answer(asked, id);
+    }
     return change;
 }
 unsigned View::answer(const Request& r, std::uint32_t id) {

@@ -23,7 +23,8 @@ double signedArea(const Sketch& s, const Loop& l) {
     for (const auto& p : l) a += cross(p.a - l[0].a, p.b - l[0].a) / 2 + bulge(s, p);
     return a;
 }
-// How often the loop runs around a point that is not on it
+} // namespace
+
 int winding(const Sketch& s, const Loop& l, Dot q) {
     double sum = 0;
     for (const auto& p : l) {
@@ -41,6 +42,7 @@ int winding(const Sketch& s, const Loop& l, Dot q) {
     return int(std::lround(sum / (2 * kPi)));
 }
 
+namespace {
 struct Graph {
     const Sketch& s;
     std::vector<Piece> pieces;

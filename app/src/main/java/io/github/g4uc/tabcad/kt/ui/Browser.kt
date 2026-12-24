@@ -1,5 +1,6 @@
 package io.github.g4uc.tabcad.kt.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -81,12 +83,16 @@ private fun ItemEntry(work: Workspace, item: BrowserItem, all: List<BrowserItem>
     val c = LocalPalette.current
     var open by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf(false) }
+    var tapped by remember { mutableLongStateOf(0) }
     Box {
         Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(if (item.visible) "eye" else "eyeoff", "Show or hide ${item.name}", { work.showItem(item) }, Modifier.padding(start = 2.dp), enabled = free, size = 32.dp)
-            Spacer(Modifier.width((item.depth * 16).dp))
+            Spacer(Modifier.width((2 + item.depth * 16).dp))
             if (full) Pressable(onFold, Modifier.width(24.dp).height(34.dp), hint = "Fold ${item.name}") { Glyph(if (shut) "right" else "down", c.dim, c.dim, 18.dp) } else Spacer(Modifier.width(24.dp))
-            Pressable({ moving = false; open = true }, Modifier.weight(1f).height(34.dp), free) {
+            IconButton(if (item.visible) "eye" else "eyeoff", "Show or hide ${item.name}", { work.showItem(item) }, enabled = free, size = 32.dp)
+            Pressable({ // the first tap selects at once, a second one soon after it opens the menu
+                val now = SystemClock.uptimeMillis()
+                if (now - tapped < 400) { tapped = 0; moving = false; open = free } else { tapped = now; work.browse(item) }
+            }, Modifier.weight(1f).height(34.dp), lit = item.id in work.browsed, hint = item.name) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Glyph(when (item.kind) { "body" -> "block"; else -> item.kind }, c.dim, c.accent, 17.dp)
                     Label(item.name, Modifier.padding(start = 6.dp, end = 6.dp), color = if (item.visible) c.text else c.dim)
@@ -129,8 +135,8 @@ private fun Rename(item: BrowserItem, onClose: () -> Unit, onName: (String) -> U
 private fun Entry(depth: Int, glyph: String, name: String, visible: Boolean = true, onToggle: (() -> Unit)? = null) {
     val c = LocalPalette.current
     Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onToggle != null) IconButton(if (visible) "eye" else "eyeoff", "Show or hide $name", onToggle, Modifier.padding(start = 2.dp), size = 32.dp)
-        Spacer(Modifier.width(if (depth == 0) 10.dp else 24.dp))
+        Spacer(Modifier.width(if (depth == 0) 10.dp else 26.dp))
+        if (onToggle != null) IconButton(if (visible) "eye" else "eyeoff", "Show or hide $name", onToggle, size = 32.dp)
         Glyph(glyph, c.dim, c.accent, 17.dp)
         Label(name, Modifier.padding(start = 6.dp, end = 6.dp), bold = depth == 0)
     }

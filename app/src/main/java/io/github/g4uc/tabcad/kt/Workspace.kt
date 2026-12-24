@@ -63,6 +63,8 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     var redo by mutableStateOf(false)
     var hasDrawing by mutableStateOf(false)
     var section by mutableStateOf<Section?>(null)
+    /** Its drawing, when that is what the tab shows */
+    var sheet: Sheet? = null
     var parameters by mutableStateOf(emptyList<ParameterInfo>())
     var message by mutableStateOf("")
         private set
@@ -76,8 +78,15 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     fun say(text: String) { message = text; trace("message $text") }
 }
 
+/** The freehand pen of the sketch, which stays as it was set in the next sketch too */
+class FreePen {
+    var width by mutableStateOf("2")
+    var rubber by mutableStateOf("5")
+    var erases by mutableStateOf(false)
+    var joins by mutableStateOf(true)
+}
 /** The window for files: opens one, or saves [part] with this [output] (null = the part itself). */
-class FileWindow(val part: Part?, val output: Output? = null, val quality: Int = 1, val thenClose: Boolean = false) {
+class FileWindow(val part: Part?, val output: Output? = null, val quality: Int = 1, val thenClose: Boolean = false, val name: String = part?.name.orEmpty()) {
     val saves get() = part != null
     val extension get() = output?.extension ?: PART_EXTENSION
 }
@@ -100,6 +109,7 @@ enum class Output(val title: String, val extension: String, val kind: Int, val t
 /** What a 3D printer will get; [open] edges have a hole beside them. */
 class PrintCheck(val triangles: Int, val open: Int, val volume: Double, val size: List<Double>)
 const val SHARE_DIR = "share"
+private const val SELECTING_MS = 1500L // after the last tap, when nobody tells whether the finger is still there
 
 /**
  * The open parts, files and automatic backup. Call it from the UI thread; the slow
@@ -147,13 +157,22 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private val startMark = File(context.filesDir, "starting")
     private val backupLock = Mutex()
     private var backupJob: Job? = null
+    val freePen = FreePen()
     private var previewJob: Job? = null
+    private var limitJob: Job? = null
+    private var waitJob: Job? = null
+    private var wanted = false // the newest values are not in a preview yet
+    private var onlySelection = false
+    /** Entries of the browser whose items are selected in the view */
+    var browsed by mutableStateOf(emptySet<String>()); private set
+    private var browsing = false
     private var shown: Part? = null
     private val restored = scope.launch { restore() }
 
     init {
         scene.onSelect = ::picked
         scene.onSketch = ::sketched
+        scene.onHolding = { if (form != null) showPreview() }
     }
 
     private fun launch(block: suspend () -> Unit) = scope.launch { restored.join(); block() }
@@ -201,7 +220,10 @@ class Workspace(private val context: Context, private val settings: Settings) {
         closeMeasure()
         parametersOpen = false
         exportOpen = false
-        closeDrawing()
+        current?.sheet = sheet
+        sheet = part.sheet
+        scene.covered = sheet != null
+        browsed = emptySet()
         current = part
         trace("tabs ${parts.size} current ${part.name}")
         scope.launch {
@@ -215,6 +237,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             val old = shown
             shown = part
             if (old != null && old !== part && old in parts) rest(old)
+            if (sheet?.part === part) draw(null)
         }
         scheduleBackup()
     }
@@ -233,7 +256,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         val index = parts.indexOf(part)
         if (index < 0) return
         if (sketch?.part === part) { sketch = null; scene.closeSketch() }
-        if (current === part) { closeMeasure(); form = null; previewJob?.cancel(); resetPicking() }
+        if (current === part) { closeMeasure(); form = null; stopPreview(); resetPicking() }
         if (sheet?.part === part) closeDrawing()
         parts.removeAt(index)
         scope.launch(kernel) { part.closed = true; Native.free(part.handle); File(sessionDir, part.id).delete() }
@@ -298,6 +321,37 @@ class Workspace(private val context: Context, private val settings: Settings) {
         change(part, done) { Native.arrange(it, command) }
         trace("arrange $command")
     }
+    /** A tap on an entry of the browser selects what belongs to it, for the open command as well. */
+    fun browse(item: BrowserItem) {
+        val part = current ?: return
+        if (sketch != null || sheet != null || measuring || sectioning || part.isMesh) return
+        val at = part.browser.indexOf(item)
+        val inside = part.browser.drop(at + 1).takeWhile { it.depth > item.depth }
+        val entries = (if (item.kind == "body" || item.kind == "sketch") listOf(item) else inside.filter { it.kind == "body" }).filter { it.visible }.map { it.id }
+        if (entries.isEmpty()) { part.say(if (item.visible) "${item.name} is empty" else "${item.name} is hidden"); return }
+        launch {
+            val ids = onKernel(part, null) { doc -> entries.flatMap { Native.idsOf(doc, it).toList() } } ?: return@launch
+            if (part !== current || sketch != null) return@launch
+            val f = form
+            val role = f?.active
+            val fits = when {
+                f == null -> ids
+                role == null -> emptyList()
+                role.kinds == Native.FACES && role.key !in listOf("body", "target", "tool") || role.key == "profile" && item.kind != "sketch" -> emptyList() // it wants one face
+                item.kind == "sketch" && role.kinds and Native.AREAS != 0 -> ids.filter { it and Native.AREA_BIT != 0 }
+                else -> ids.filter { kindOf(it) and role.kinds != 0 }
+            }
+            if (fits.isEmpty()) { part.say(if (f == null) "Nothing of ${item.name} is shown" else "${f.kind.title} does not take ${item.name} here"); return@launch }
+            val more = scene.holding || role?.adds == true
+            val taken = item.id in browsed
+            val now = if (!more) fits else if (taken) scene.selected - fits.toSet() else (scene.selected + fits).distinct()
+            browsing = true
+            if (f == null || role == null) scene.select(now) else { f.picks[role.key] = now.map(Int::toString); use(role); if (!scene.holding && !role.adds) advance() }
+            browsing = false
+            browsed = if (!more) setOf(item.id) else if (taken) browsed - item.id else browsed + item.id
+            trace("browsed ${browsed.joinToString(" ")} items ${now.size}")
+        }
+    }
     fun showItem(item: BrowserItem) {
         if (item.kind == "sketch") showSketch(item.step, !item.visible)
         else arrange("hide ${item.id} ${if (item.visible) 1 else 0}", if (item.visible) "${item.name} hidden" else "${item.name} shown")
@@ -333,6 +387,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         }
     }
     fun closeDrawing() {
+        sheet?.part?.sheet = null
         if (sheet == null) return
         sheet = null
         scene.covered = false
@@ -534,6 +589,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         else -> Native.FACES
     }
     private fun picked(ids: List<Int>) {
+        if (!browsing) browsed = emptySet()
         if (scene.projecting) { if (ids.isNotEmpty()) project(ids); return }
         if (measuring) { measure(ids); return }
         if (sectioning) { ids.lastOrNull()?.let(::cutAlongFace); return }
@@ -561,7 +617,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (f.kind == Kind.Sketch && f.step < 0) { beginIfPicked(); return }
         val spec = f.spec()
         val revision = Native.viewRevision(scene.handle)
-        previewJob?.cancel()
+        stopPreview()
         change(part, if (f.step < 0) null else "${f.kind.title} changed") { Native.apply(it, f.step, spec, revision, false) }
     }
     /** Closes the window; with [undone] the part looks as if nothing had happened. */
@@ -570,7 +626,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         form = null
         pull = null
         scene.watched = false
-        previewJob?.cancel()
+        stopPreview()
         preview = Preview()
         resetPicking()
         val part = current ?: return null
@@ -583,32 +639,57 @@ class Workspace(private val context: Context, private val settings: Settings) {
         }
     }
     private fun resetPicking() = scene.pickable(Native.ALL)
+    private fun stopPreview() { wanted = false; onlySelection = false; previewJob?.cancel(); limitJob?.cancel(); waitJob?.cancel() }
 
-    /** Only the newest values count: a waiting preview is dropped, a running one is not shown any more. */
+    /**
+     * Shows the result with the newest values. A preview that is being made is still shown when it is ready, so that
+     * the part follows an arrow all the time; what was entered meanwhile comes right after it.
+     */
     fun showPreview() {
         val f = form ?: return
         val part = current ?: return
+        limitJob?.cancel()
+        waitJob?.cancel()
+        if (scene.holding && f.kind.roles.isNotEmpty() && f.kind != Kind.Sketch) { // several are being selected: only the selection is shown
+            showSelection(part)
+            if (scene.assumed) waitJob = launch { delay(SELECTING_MS); makePreview(f, part) }
+        } else makePreview(f, part)
+    }
+    private fun showSelection(part: Part) {
+        wanted = false
         previewJob?.cancel()
-        previewJob = launch {
-            val expressions = f.kind.fields.filter { it is Size && it.shown(f.values) }.associate { it.key to f.values[it.key].orEmpty() }.filter { Form.number(it.value) == null }
-            val spec = f.spec()
-            val revision = Native.viewRevision(scene.handle)
-            val sketch = f.kind == Kind.Sketch
-            val result = onKernel(part, null) { doc ->
-                val error = when {
-                    f.ready && !sketch -> Native.apply(doc, f.step, spec, revision, true)
-                    else -> { Native.endPreview(doc); null }
-                }
-                Triple(error, expressions.mapValues { Native.evaluate(doc, it.value) }, if (f.ready && f.kind.pulls) Native.pull(doc) else null)
-            } ?: return@launch
-            val (error, results, arrow) = result
-            f.results = results
-            pull = arrow
-            trace("preview ${error ?: "shown"}")
-            if (error == null) { preview = Preview(); scene.previewChanged(emptyList()); return@launch }
-            preview = Preview(error, searching = f.kind.limit != null)
-            findLimit(f, part, error, revision)
-        }
+        preview = Preview()
+        pull = null
+        if (onlySelection) return
+        onlySelection = true
+        trace("preview only the selection")
+        launch { if (onKernel(part, null) { Native.endPreview(it) } != null && shown === part && onlySelection) scene.previewChanged(emptyList()) }
+    }
+    private fun makePreview(f: Form, part: Part) {
+        onlySelection = false
+        wanted = true
+        if (previewJob?.isActive == true) return
+        previewJob = launch { while (wanted && form === f && current === part) { wanted = false; previewOnce(f, part) } }
+    }
+    private suspend fun previewOnce(f: Form, part: Part) {
+        val expressions = f.kind.fields.filter { it is Size && it.shown(f.values) }.associate { it.key to f.values[it.key].orEmpty() }.filter { Form.number(it.value) == null }
+        val spec = f.spec()
+        val revision = Native.viewRevision(scene.handle)
+        val sketch = f.kind == Kind.Sketch
+        val (error, results, arrow) = onKernel(part, null) { doc ->
+            val error = when {
+                f.ready && !sketch -> Native.apply(doc, f.step, spec, revision, true)
+                else -> { Native.endPreview(doc); null }
+            }
+            Triple(error, expressions.mapValues { Native.evaluate(doc, it.value) }, if (f.ready && f.kind.pulls) Native.pull(doc) else null)
+        } ?: return
+        f.results = results
+        pull = arrow
+        trace("preview ${error ?: "shown"}")
+        if (error == null) { preview = Preview(); scene.previewChanged(emptyList()); return }
+        val limited = f.kind.limit != null && !wanted && (f.kind != Kind.Extrude || (Form.number(f.values["taper"].orEmpty()) ?: f.results["taper"] ?: 0.0) != 0.0)
+        preview = Preview(error, searching = limited)
+        if (limited) limitJob = launch { findLimit(f, part, error, revision) } else scene.previewChanged(emptyList())
     }
     /** Which items are in the way, and how large may the value be? */
     private suspend fun findLimit(f: Form, part: Part, error: String, revision: Int) {
@@ -616,41 +697,48 @@ class Workspace(private val context: Context, private val settings: Settings) {
         val role = f.kind.roles.firstOrNull()
         val value = key?.let { Form.number(f.values[it].orEmpty()) ?: f.results[it] }
         val ids = Form.ids(f.picks[role?.key])
-        if (role == null || value == null || value.isNaN() || value <= 0 || ids.isEmpty()) { preview = Preview(error); scene.previewChanged(emptyList()); return }
+        val sign = if ((value ?: 0.0) < 0) -1 else 1
+        if (role == null || value == null || value.isNaN() || value == 0.0 || value < 0 && f.kind != Kind.Extrude || ids.isEmpty()) { preview = Preview(error); scene.previewChanged(emptyList()); return }
         suspend fun works(items: List<Int>, v: Double): Boolean {
-            val spec = f.spec(key to v.toString(), role.key to items.joinToString(" "))
+            val spec = f.spec(key to (v * sign).toString(), role.key to items.joinToString(" "))
             return onKernel(part, false) { Native.works(it, f.step, spec, revision) }
         }
         scene.previewChanged(ids)
-        if (ids.size in 2..20) { // which of them are in the way?
+        if (ids.size in 2..20 && f.kind != Kind.Extrude && f.kind != Kind.Shell) { // which of them are in the way?
             val wrong = ids.filter { !works(listOf(it), value) }
             if (wrong.isNotEmpty()) scene.previewChanged(wrong)
         }
         var good = 0.0
-        var bad: Double = value
-        suspend fun closeIn(gap: (Double) -> Double, most: Int) {
-            var tries = 0
-            while (bad - good > gap(bad) && ++tries <= most) { val v = (good + bad) / 2; if (works(ids, v)) good = v else bad = v }
+        var bad: Double = kotlin.math.abs(value)
+        val asked = bad
+        if (f.kind == Kind.Extrude && !works(ids, 1e-3)) { preview = Preview(error); scene.previewChanged(emptyList()); return } // something else is wrong
+        /** Finds two neighbours on a grid with so many values for each millimetre: one that works and one that does not. */
+        suspend fun closeIn(grid: Double) {
+            while (true) {
+                val low = kotlin.math.floor(good * grid + 1e-6) + 1
+                val high = kotlin.math.ceil(bad * grid - 1e-6) - 1
+                if (high < low) return
+                val v = kotlin.math.floor((low + high) / 2) / grid
+                if (works(ids, v)) good = v else bad = v
+            }
         }
-        closeIn({ maxOf(0.02, it * 0.01) }, 18)
-        // Some sizes fail although larger ones are possible.
-        for (k in listOf(1.1, 1.3, 1.6, 2.0, 3.0)) {
-            val v = good * k
-            if (good <= 0 || v >= value) break
-            if (v > bad && works(ids, v)) { good = v; bad = value; closeIn({ maxOf(0.02, it * 0.01) }, 18) }
+        // Mostly somebody enters a round number, which itself is just too much.
+        if (works(ids, bad - Limit.STEP)) good = bad - Limit.STEP
+        else {
+            closeIn(10.0)
+            // Some sizes fail although larger ones are possible.
+            if (f.kind != Kind.Shell && f.kind != Kind.Extrude) for (k in listOf(1.1, 1.3, 1.6, 2.0, 3.0)) {
+                val v = good * k
+                if (good <= 0 || v >= asked) break
+                if (v > bad && works(ids, v)) { good = v; bad = asked; closeIn(10.0) }
+            }
+            for (grid in listOf(100.0, 1000.0)) {
+                if (good > 0) preview = Preview(error, searching = true, largest = sign * good)
+                if (bad < asked && works(ids, bad - Limit.STEP)) { good = bad - Limit.STEP; break }
+                closeIn(grid)
+            }
         }
-        if (good <= 0) { preview = Preview(error); return }
-        preview = Preview(error, searching = true, largest = Limit.below(good))
-        // The limit is mostly a round number, which itself may be just too much.
-        for (unit in listOf(1.0, 10.0, 100.0)) {
-            val round = kotlin.math.floor(bad * unit + 1e-9) / unit
-            if (round <= good) continue
-            if (round < bad && works(ids, round)) { good = round; continue }
-            bad = minOf(bad, round)
-            if (works(ids, round - Limit.STEP)) { good = round - Limit.STEP; break }
-        }
-        closeIn({ 2 * Limit.STEP }, 24)
-        preview = Preview(error, largest = Limit.below(good).takeIf { it == good || works(ids, it) } ?: good)
+        preview = if (good <= 0) Preview(error) else Preview(error, largest = sign * good)
         trace("largest ${preview.largest}")
     }
 
@@ -897,14 +985,14 @@ class Workspace(private val context: Context, private val settings: Settings) {
         return ok
     }
     /** Makes a file for another app; [then] gets it. */
-    fun share(part: Part, output: Output, quality: Int, then: (File) -> Unit) = launch {
+    fun share(part: Part, output: Output, quality: Int, name: String, then: (File) -> Unit) = launch {
         if (part.busy || part !in parts) return@launch
         part.busy = true
         val file = withContext(Dispatchers.IO) { // the one of the last time is not needed any more
             val dir = File(context.cacheDir, SHARE_DIR)
             dir.deleteRecursively()
             dir.mkdirs()
-            File(dir, part.name.map { if (it.isLetterOrDigit() || it in " .-_()") it else '_' }.joinToString("").take(80).trim('.', ' ').ifEmpty { "part" } + output.extension)
+            File(dir, name.map { if (it.isLetterOrDigit() || it in " .-_()") it else '_' }.joinToString("").take(80).trim('.', ' ').ifEmpty { "part" } + output.extension)
         }
         val ok = make(part, file, output.kind, quality) != 0L
         part.busy = false

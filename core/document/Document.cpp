@@ -9,6 +9,7 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <algorithm>
@@ -365,6 +366,28 @@ std::vector<std::uint32_t> Document::areaIds(int step, const std::string& text) 
     std::string key;
     double x, y;
     while (in >> key >> x >> y) if (const auto id = idOf({"", "r:" + std::to_string(steps()[size_t(step)]->feature->id) + ":" + key, gp_Pnt(x, y, 0)})) ids.push_back(id);
+    return ids;
+}
+
+std::vector<std::uint32_t> Document::idsOf(const std::string& entry) const {
+    std::vector<std::uint32_t> ids;
+    if (meshOnly() || entry.size() < 2) return ids;
+    if (entry[0] == 's') {
+        const std::string id = entry.substr(1) + ":";
+        for (const auto* all : {&m_areas, &m_curves}) for (size_t i = 0; i < all->size(); ++i)
+            if ((*all)[i].name.compare(2, id.size(), id) == 0) ids.push_back((all == &m_areas ? kAreaBit : kCurveBit) | std::uint32_t(i + 1));
+        return ids;
+    }
+    const auto hidden = hiddenBodies();
+    if (entry[0] != 'b' || std::find(hidden.begin(), hidden.end(), entry) != hidden.end()) return ids;
+    // The solids that are shown are the ones of the whole body without the hidden ones, in the same order.
+    std::vector<std::string> keys;
+    for (const auto& k : bodyKeys(body())) if (std::find(hidden.begin(), hidden.end(), k) == hidden.end()) keys.push_back(k);
+    const Body& b = shown();
+    TopTools_IndexedMapOfShape solids, faces;
+    if (!b.empty()) { TopExp::MapShapes(b.shape, TopAbs_SOLID, solids); TopExp::MapShapes(b.shape, TopAbs_FACE, faces); }
+    for (int i = 1; i <= solids.Extent() && size_t(i) <= keys.size(); ++i) if (keys[size_t(i - 1)] == entry)
+        for (TopExp_Explorer f(solids(i), TopAbs_FACE); f.More(); f.Next()) ids.push_back(std::uint32_t(faces.FindIndex(f.Current())));
     return ids;
 }
 

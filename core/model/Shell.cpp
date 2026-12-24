@@ -4,6 +4,8 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
@@ -66,9 +68,22 @@ double areaOf(const TopoDS_Shape& s) {
     BRepGProp::SurfaceProperties(s, p);
     return std::abs(p.Mass());
 }
+// What of an outline is on the side of an axis to which `out` points; it may not be turned across the axis.
+std::vector<gp_Pnt> beside(const std::vector<gp_Pnt>& all, const gp_Pnt& axis, const gp_Vec& out) {
+    std::vector<gp_Pnt> kept;
+    const auto far = [&](const gp_Pnt& q) { return gp_Vec(axis, q).Dot(out); };
+    for (size_t i = 0; i < all.size(); ++i) {
+        const gp_Pnt &q = all[i], &next = all[(i + 1) % all.size()];
+        const double here = far(q), there = far(next);
+        if (here >= 0) kept.push_back(q);
+        if ((here > 1e-9 && there < -1e-9) || (here < -1e-9 && there > 1e-9)) kept.push_back(q.Translated(gp_Vec(q, next) * (here / (here - there))));
+    }
+    return kept;
+}
 // A flat outline moved along an edge that is a line or a circle
-TopoDS_Shape along(const TopoDS_Edge& e, const std::vector<gp_Pnt>& outline, double before, double after) {
+TopoDS_Shape along(const TopoDS_Edge& e, std::vector<gp_Pnt> outline, double before, double after) {
     const BRepAdaptor_Curve c(e);
+    if (c.GetType() == GeomAbs_Circle) outline = beside(outline, c.Circle().Location(), gp_Vec(c.Circle().Location(), outline[0]).Normalized());
     BRepBuilderAPI_MakePolygon wire;
     for (const auto& p : outline) wire.Add(p);
     wire.Close();
@@ -102,14 +117,7 @@ TopoDS_Shape turnedSlab(const TopoDS_Face& face, const BRepAdaptor_Surface& s, d
     out -= gp_Vec(axis.Direction()) * out.Dot(gp_Vec(axis.Direction()));
     out.Normalize();
     const std::vector<gp_Pnt> all{a, b, b.Translated(in * t), a.Translated(in * t)};
-    std::vector<gp_Pnt> kept; // what is on this side of the axis
-    const auto far = [&](const gp_Pnt& q) { return gp_Vec(axis.Location(), q).Dot(out); };
-    for (size_t i = 0; i < all.size(); ++i) {
-        const gp_Pnt &q = all[i], &next = all[(i + 1) % all.size()];
-        const double here = far(q), there = far(next);
-        if (here >= 0) kept.push_back(q);
-        if ((here > 1e-9 && there < -1e-9) || (here < -1e-9 && there > 1e-9)) kept.push_back(q.Translated(gp_Vec(q, next) * (here / (here - there))));
-    }
+    const std::vector<gp_Pnt> kept = beside(all, axis.Location(), out);
     BRepBuilderAPI_MakePolygon wire;
     for (const auto& q : kept) wire.Add(q);
     wire.Close();
@@ -117,6 +125,35 @@ TopoDS_Shape turnedSlab(const TopoDS_Face& face, const BRepAdaptor_Surface& s, d
     // The parameter runs around the axis of the cone's own system, which may be left-handed.
     const gp_Ax1 way = du.Dot(gp_Vec(axis.Direction()).Crossed(out)) < 0 ? axis.Reversed() : axis;
     return u1 - u0 > 2 * M_PI - 1e-9 ? BRepPrimAPI_MakeRevol(outline, way).Shape() : BRepPrimAPI_MakeRevol(outline, way, u1 - u0).Shape();
+}
+
+// The radius of a face that is round towards the outside, such as a filleted edge; it has no more material than up to its middle.
+double roundOf(const TopoDS_Face& face) {
+    const BRepAdaptor_Surface s(face);
+    double r = 1e300;
+    const auto inwards = [&](double of, bool outer) { if (outer) r = of; };
+    const double u = (s.FirstUParameter() + s.LastUParameter()) / 2, v = (s.FirstVParameter() + s.LastVParameter()) / 2;
+    gp_Pnt p;
+    gp_Vec du, dv;
+    if (s.GetType() != GeomAbs_Cylinder && s.GetType() != GeomAbs_Sphere && s.GetType() != GeomAbs_Torus) return r;
+    s.D1(u, v, p, du, dv);
+    gp_Vec out = du.Crossed(dv);
+    if (face.Orientation() == TopAbs_REVERSED) out.Reverse();
+    switch (s.GetType()) {
+    case GeomAbs_Cylinder: inwards(s.Cylinder().Radius(), out.Dot(gp_Vec(s.Cylinder().Location(), p)) > 0); break;
+    case GeomAbs_Sphere: inwards(s.Sphere().Radius(), out.Dot(gp_Vec(s.Sphere().Location(), p)) > 0); break;
+    case GeomAbs_Torus: {
+        const gp_Torus k = s.Torus();
+        const gp_Vec away(k.Location(), p), axis(k.Axis().Direction());
+        gp_Vec flat = away - axis * away.Dot(axis);
+        if (flat.Magnitude() > 1e-9) flat.Normalize();
+        const gp_Vec tube = away - flat * k.MajorRadius();
+        inwards(k.MinorRadius(), out.Dot(tube) > 0);
+        break;
+    }
+    default: break;
+    }
+    return r;
 }
 
 TopoDS_Shape slab(const TopoDS_Face& face, double t) {
@@ -127,29 +164,10 @@ TopoDS_Shape slab(const TopoDS_Face& face, double t) {
         if (face.Orientation() != TopAbs_REVERSED) n.Reverse();
         return BRepPrimAPI_MakePrism(face, n * t).Shape();
     }
-    // A round edge has no more material than up to its middle line.
-    double most = 1e300;
-    const auto inwards = [&](double r, bool outer) { if (outer) most = r * (1 - 1e-4); };
-    double u = (s.FirstUParameter() + s.LastUParameter()) / 2, v = (s.FirstVParameter() + s.LastVParameter()) / 2;
+    const double most = roundOf(face) * (1 - 1e-4);
+    double u = 0, v = 0;
     gp_Pnt p;
     gp_Vec du, dv;
-    s.D1(u, v, p, du, dv);
-    gp_Vec out = du.Crossed(dv);
-    if (face.Orientation() == TopAbs_REVERSED) out.Reverse();
-    switch (s.GetType()) {
-    case GeomAbs_Cylinder: inwards(s.Cylinder().Radius(), out.Dot(gp_Vec(s.Cylinder().Location(), p)) > 0); break;
-    case GeomAbs_Sphere: inwards(s.Sphere().Radius(), out.Dot(gp_Vec(s.Sphere().Location(), p)) > 0); break;
-    case GeomAbs_Torus: {
-        const gp_Torus r = s.Torus();
-        const gp_Vec away(r.Location(), p), axis(r.Axis().Direction());
-        gp_Vec flat = away - axis * away.Dot(axis);
-        if (flat.Magnitude() > 1e-9) flat.Normalize();
-        const gp_Vec tube = away - flat * r.MajorRadius();
-        inwards(r.MinorRadius(), out.Dot(tube) > 0);
-        break;
-    }
-    default: break;
-    }
     if (s.GetType() == GeomAbs_Cone || s.GetType() == GeomAbs_Cylinder) {
         const TopoDS_Shape turned = turnedSlab(face, s, t);
         if (!turned.IsNull()) return turned;
@@ -237,6 +255,15 @@ TopoDS_Shape wallsOf(const TopoDS_Shape& solid, const TopTools_ListOfShape& open
         const double from = c.FirstParameter(), to = c.LastParameter();
         Corner at[3];
         for (int k = 0; k < 3; ++k) if (!cornerAt(e, f, from + (to - from) * k / 2, at[k])) return {};
+        if (gone[0] != gone[1]) { // a round that ends smoothly at the opening is thinner than thick walls: they go on up to the opening
+            const int stays = gone[0] ? 1 : 0;
+            const double r = roundOf(f[stays]);
+            if (t > r * (1 + 1e-6) && at[1].on[1 - stays].Dot(at[1].in[stays]) < 0.01 && (c.GetType() == GeomAbs_Line || c.GetType() == GeomAbs_Circle)) {
+                const gp_Vec in = at[0].in[stays] * r, on = at[0].on[1 - stays] * (t - r);
+                gaps.push_back({e, {at[0].p, at[0].p.Translated(on), at[0].p.Translated(on + in), at[0].p.Translated(in)}});
+                continue;
+            }
+        }
         const auto needs = [&](const Corner& x) {
             if (gone[0] || gone[1]) { const int stays = gone[0] ? 1 : 0; const double d = x.on[1 - stays].Dot(x.in[stays]); return d > 0.1 && x.on[1 - stays].Dot(x.on[stays]) < -1e-6; }
             return x.on[0].Dot(x.in[1].Reversed()) > 1e-6 && x.in[0].Angle(x.in[1]) > 1e-4;
@@ -295,11 +322,36 @@ TopoDS_Shape wallsOf(const TopoDS_Shape& solid, const TopTools_ListOfShape& open
         out = onlySolids(cut.Shape());
         return true;
     };
+    // One wall after the other: what is left gets simpler every time, and walls that no longer reach it cost nothing.
+    std::vector<std::pair<double, TopoDS_Shape>> order;
+    for (const auto& p : parts) order.push_back({-volumeOf(p), p});
+    std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    const auto boxOf = [](const TopoDS_Shape& s) { Bnd_Box b; BRepBndLib::Add(s, b, Standard_False); return b; };
+    const auto stepwise = [&](TopoDS_Shape& left) {
+        left = solid;
+        double volume = volumeOf(solid);
+        for (const auto& [size, wall] : order) {
+            if (boxOf(left).IsOut(boxOf(wall))) continue;
+            TopTools_ListOfShape one;
+            one.Append(wall);
+            TopoDS_Shape next;
+            if (!minus(left, one, next)) return false;
+            const double now = next.IsNull() ? 0 : volumeOf(next), little = 1e-6 * (1 + volume);
+            if (now > volume + little || now < volume + size - little) return false; // more than this wall cannot be gone
+            left = next;
+            volume = now;
+            if (left.IsNull()) break;
+        }
+        return left.IsNull() || BRepCheck_Analyzer(left).IsValid();
+    };
     TopoDS_Shape inside, result;
-    if (!minus(solid, parts, inside)) return {};
-    if (inside.IsNull()) return solid;
+    bool done = false;
+    try { done = stepwise(inside); } catch (const Standard_Failure&) {}
+    if (!done && !minus(solid, parts, inside)) return {};
     TopTools_ListOfShape hollow;
-    for (TopExp_Explorer x(inside, TopAbs_SOLID); x.More(); x.Next()) hollow.Append(x.Current());
+    if (!inside.IsNull()) for (TopExp_Explorer x(inside, TopAbs_SOLID); x.More(); x.Next())
+        if (std::abs(volumeOf(x.Current())) > 1e-3 * areaOf(x.Current())) hollow.Append(x.Current()); // no slits between walls that meet
+    if (hollow.IsEmpty()) return solid;
     return minus(solid, hollow, result) ? result : TopoDS_Shape();
 }
 
@@ -316,6 +368,40 @@ bool wallsAreRight(const TopoDS_Shape& solid, const TopTools_ListOfShape& open, 
     TopoDS_Compound skin;
     b.MakeCompound(skin);
     for (int i = 1; i <= old.Extent(); ++i) b.Add(skin, old(i));
+    // Where a closed face runs smoothly into an open one, its wall ends with a cut across it.
+    struct Lip { TopoDS_Edge edge; TopoDS_Face beside[2]; int stays; };
+    std::vector<Lip> lips;
+    TopTools_IndexedDataMapOfShapeListOfShape owners;
+    TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, owners);
+    for (int i = 1; i <= owners.Extent(); ++i) {
+        const TopoDS_Edge e = TopoDS::Edge(owners.FindKey(i));
+        if (BRep_Tool::Degenerated(e) || owners(i).Extent() != 2) continue;
+        Lip l{e, {TopoDS::Face(owners(i).First()), TopoDS::Face(owners(i).Last())}, 0};
+        if (opened.Contains(l.beside[0]) == opened.Contains(l.beside[1])) continue;
+        l.stays = opened.Contains(l.beside[0]) ? 1 : 0;
+        const BRepAdaptor_Curve c(e);
+        Corner at;
+        if (cornerAt(e, l.beside, (c.FirstParameter() + c.LastParameter()) / 2, at) && at.on[1 - l.stays].Dot(at.in[l.stays]) < 0.2) lips.push_back(l);
+    }
+    const auto onLip = [&](const TopoDS_Shape& p) {
+        for (const auto& l : lips) {
+            const BRepExtrema_DistShapeShape near(p, l.edge);
+            if (!near.IsDone() || near.Value() > t * (1 + 1e-6) + 1e-5) continue;
+            if (near.Value() < 1e-5) return true;
+            for (int k = 1; k <= near.NbSolution(); ++k) {
+                double u = 0;
+                if (near.SupportTypeShape2(k) != BRepExtrema_IsOnEdge) continue;
+                near.ParOnEdgeS2(k, u);
+                Corner at;
+                if (!cornerAt(l.edge, l.beside, u, at)) continue;
+                const gp_Vec by(at.p, near.PointOnShape1(k));
+                if (by.Angle(at.in[l.stays]) < 1e-2) return true;
+                const double r = roundOf(l.beside[l.stays]), deep = by.Dot(at.in[l.stays]);
+                if (t > r && std::abs(by.Dot(at.on[1 - l.stays]) - (t - r)) < 1e-3 * std::max(1., t) && deep > -1e-4) return true;
+            }
+        }
+        return false;
+    };
     for (int i = 1; i <= now.Extent(); ++i) {
         const TopoDS_Face f = TopoDS::Face(now(i));
         if (old.Contains(f)) continue;
@@ -329,7 +415,7 @@ bool wallsAreRight(const TopoDS_Shape& solid, const TopTools_ListOfShape& open, 
             const BRepExtrema_DistShapeShape onSkin(p, skin);
             if (onSkin.IsDone() && onSkin.Value() < 1e-5) continue; // a piece of an old face
             const BRepExtrema_DistShapeShape far(p, closed);
-            if (!far.IsDone() || far.Value() < t - 1e-3 * std::max(1., t)) return false;
+            if (!far.IsDone() || (far.Value() < t - 1e-3 * std::max(1., t) && !onLip(p))) return false;
         }
     }
     return true;

@@ -50,6 +50,9 @@ class Scene3D {
     var onSelect: (List<Int>) -> Unit = {}
     /** A finger rests on the glass: taps add and remove items. */
     var holding by mutableStateOf(false); private set
+    /** The same, but Android does not tell any more whether the finger is still there. */
+    var assumed = false; private set
+    var onHolding: () -> Unit = {}
     /** Something else stands in front of the view: the pen above it means nothing. */
     var covered = false
     var menuAt by mutableStateOf<Offset?>(null) // dp in the view, null = closed
@@ -94,7 +97,7 @@ class Scene3D {
 
     fun perform(change: Int) {
         if (change and Native.LATER != 0) { handler.removeCallbacks(later); handler.postDelayed(later, Native.viewLaterDelay(handle).toLong()) }
-        if (change and Native.HOLDING != 0) { holding = Native.viewHolding(handle); trace("holding $holding") }
+        if (change and Native.HOLDING != 0) { Native.viewHolding(handle).let { holding = it != 0; assumed = it == 2 }; trace("holding $holding"); onHolding() }
         if (change and Native.PICK != 0) surface?.pick()
         if (change and Native.SELECTION != 0) {
             selected = Native.viewSelection(handle).toList()

@@ -12,8 +12,9 @@ struct ThreadSize {
     double minor() const { return nominal / 2 - 0.541265877 * pitch; } // 5/8 of the height of the full triangle
 };
 double coarsePitch(double nominal);
+double finePitch(double nominal);
 // The size that belongs to a shaft or hole of this diameter: a hole can have the nominal or the drilled one.
-ThreadSize threadFor(double diameter, bool hole, double pitch = 0); // 0 = the coarse one
+ThreadSize threadFor(double diameter, bool hole, double pitch = 0, bool fine = false); // 0 = the usual one
 
 // The surface of a thread around the Z axis from 0 to `length`, facing away from the axis. `flat` is the width at the
 // major radius, and the sides are 60 degrees apart. Its two ends are closed outlines in the planes there.

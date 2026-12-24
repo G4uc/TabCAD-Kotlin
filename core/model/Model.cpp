@@ -476,7 +476,8 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             }
             ThreadSpec t;
             t.nominal = std::atof(f.value("size", "0").c_str());
-            t.pitch = std::atof(f.value("pitch", "0").c_str());
+            t.fine = f.value("pitch") == "fine";
+            t.pitch = std::atof(f.value("pitch", "0").c_str()); // otherwise a number; "0" is the coarse one
             t.left = f.value("hand") == "left";
             t.otherEnd = f.value("start") == "1";
             t.gap = number("gap", 0, 2);

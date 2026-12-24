@@ -124,9 +124,9 @@ class MainActivity : ComponentActivity(), Actions {
         else work.files = FileWindow(part, thenClose = thenClose)
     }
     override fun saveAs(part: Part) { work.files = FileWindow(part) }
-    override fun export(part: Part, output: Output, quality: Int) { work.files = FileWindow(part, output, quality) }
-    override fun share(part: Part, output: Output, quality: Int) {
-        work.share(part, output, quality) { file ->
+    override fun export(part: Part, output: Output, quality: Int, name: String) { work.files = FileWindow(part, output, quality, name = name) }
+    override fun share(part: Part, output: Output, quality: Int, name: String) {
+        work.share(part, output, quality, name) { file ->
             val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
             val send = Intent(Intent.ACTION_SEND).setType(output.type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             send.clipData = ClipData.newRawUri(file.name, uri)

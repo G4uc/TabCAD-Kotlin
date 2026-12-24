@@ -113,6 +113,7 @@ private class Icon {
                 line(2f, 20f, 4f, 15f, 7f, 14f, 8.5f, 17f, 7.5f, 20f, 9.5f, 21.5f, 13f, 20f)
                 solid.points(floatArrayOf(18f, 3f, 21f, 6f, 14.5f, 14.5f, 11f, 16f, 11.5f, 12f), true); shape(18f, 3f, 21f, 6f, 14.5f, 14.5f, 11f, 16f, 11.5f, 12f)
             }
+            "eraser" -> { shape(8.5f, 19.5f, 3.5f, 14.5f, 14f, 4f, 20.5f, 10.5f, 11.5f, 19.5f, filled = true); line(9f, 9f, 15.5f, 15.5f); line(8.5f, 19.5f, 21f, 19.5f) }
             "point" -> { line(12f, 5f, 12f, 19f); line(5f, 12f, 19f, 12f); circle(12f, 12f, 3f, solid) }
             "project" -> { shape(3f, 17f, 14f, 14f, 21f, 18f, 10f, 21f, filled = true); line(5f, 6f, 19f, 5f); accent.points(floatArrayOf(6f, 17f, 17f, 16.5f), false); line(6f, 9f, 6f, 13f); line(18f, 8f, 18f, 13f) }
             "trim" -> { circle(7f, 18f, 2.6f); circle(17f, 18f, 2.6f); line(8.6f, 16f, 16f, 4f); line(15.4f, 16f, 8f, 4f) }

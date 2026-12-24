@@ -686,12 +686,12 @@ Outcome move(const Body& in, const std::vector<TopoDS_Face>& of, const gp_Vec& b
         y.SetRotation(gp_Ax1(centre, gp::DY()), turn.Y() * kPi / 180);
         z.SetRotation(gp_Ax1(centre, gp::DZ()), turn.Z() * kPi / 180);
         t.SetTranslation(by);
-        BRepBuilderAPI_Transform moved(moving.shape, t * z * y * x, Standard_True);
+        BRepBuilderAPI_Transform moved(moving.shape, t * z * y * x, Standard_False); // the same geometry at another place: nothing to check or to cut into triangles again
         FaceNames names;
         TopTools_IndexedMapOfShape faces;
         TopExp::MapShapes(moving.shape, TopAbs_FACE, faces);
         for (int i = 1; i <= faces.Extent(); ++i) names.set(moved.ModifiedShape(faces(i)), copy ? step + ":" + shortened(moving.names[size_t(i - 1)]) : moving.names[size_t(i - 1)]);
-        if (!sound(moved.Shape())) return failed("This body cannot be moved.");
+        if (moved.Shape().IsNull()) return failed("This body cannot be moved.");
         const Body there = nameBody(onlySolids(moved.Shape()), names, {}, step);
         return {copy ? together(in, there) : replaced(in, keys, there), {}};
     });
@@ -711,12 +711,13 @@ Outcome repeat(const Body& in, const std::vector<TopoDS_Face>& of, const std::ve
         builder.MakeCompound(all);
         FaceNames names;
         for (size_t k = 0; k < places.size(); ++k) {
-            BRepBuilderAPI_Transform moved(one.shape, places[k], Standard_True);
+            BRepBuilderAPI_Transform moved(one.shape, places[k], join);
+            const bool same = !join && places[k].VectorialPart().Determinant() > 0; // not mirrored
             const auto called = [&](int i) { return step + ":" + std::to_string(k + 2) + "." + shortened(one.names[size_t(i - 1)]); };
             for (TopExp_Explorer s(moved.Shape(), TopAbs_SOLID); s.More(); s.Next()) {
                 Solid copy{s.Current(), {}};
-                if (volumeOf(copy.shape) < 0) copy.shape.Reverse(); // a mirrored one
-                if (!sound(copy.shape)) return failed(sorry);
+                if (!same && volumeOf(copy.shape) < 0) copy.shape.Reverse(); // a mirrored one
+                if (!same && !sound(copy.shape)) return failed(sorry);
                 if (join) for (int i = 1; i <= faces.Extent(); ++i) copy.names.set(moved.ModifiedShape(faces(i)), called(i));
                 builder.Add(all, copy.shape);
                 copies.push_back(std::move(copy));
@@ -828,7 +829,8 @@ Outcome thread(const Body& in, const TopoDS_Face& face, ThreadSpec spec, const s
         const gp_Vec out(centre, beside);
         const BRepClass3d_SolidClassifier inside(one.shape, beside.Translated(out.Normalized() * std::min(1e-3, radius / 100)), 1e-7);
         const bool hole = inside.State() == TopAbs_IN;
-        ThreadSize size = spec.nominal > 0 ? ThreadSize{spec.nominal, spec.pitch > 0 ? spec.pitch : coarsePitch(spec.nominal)} : threadFor(2 * radius, hole, spec.pitch);
+        ThreadSize size = threadFor(2 * radius, hole, spec.pitch, spec.fine);
+        if (spec.nominal > 0) size = {spec.nominal, spec.pitch > 0 ? spec.pitch : spec.fine ? finePitch(spec.nominal) : coarsePitch(spec.nominal)};
         char text[80];
         std::snprintf(text, sizeof text, "M%g x %g%s", std::round(size.nominal * 100) / 100, size.pitch, spec.left ? " LH" : "");
         name = text;
@@ -836,13 +838,13 @@ Outcome thread(const Body& in, const TopoDS_Face& face, ThreadSpec spec, const s
         const double gap = hole ? spec.gap : -spec.gap, air = 0.05 * size.pitch, hair = 0.01 * size.pitch;
         double big = size.major() + gap, small = size.minor() + gap, flat = size.pitch / 8;
         if (small <= 0.05 * big) return failed("The pitch is too large for this diameter.");
-        if (hole ? small > radius * 1.25 || big < radius : big > radius + 1e-6 || big < radius * 0.75) return failed(std::string(text) + (hole ? " does not fit a hole of " : " does not fit a shaft of ") + [&] { char b[30]; std::snprintf(b, sizeof b, "%g mm.", 2 * radius); return std::string(b); }());
         // A thread stays just inside of the shaft, and a drilled hole keeps its diameter, as when it is really cut.
-        if (!hole && big > radius - hair) { flat += 2 * (big - radius + hair) / std::sqrt(3.); big = radius - hair; }
+        // A shaft or hole of another size gets the size of the thread: it becomes thinner or thicker first.
+        if (!hole && big > radius - hair && big < radius + hair) { flat += 2 * (big - radius + hair) / std::sqrt(3.); big = radius - hair; }
         if (hole && small < radius + hair && radius + hair < (small + big) / 2) small = radius + hair;
-        // A hole of the nominal size is filled up to the inner diameter first.
-        const bool fill = hole && small < radius && big < radius + 2 * hair;
-        if (fill && big > radius - hair) { flat += 2 * (big - radius + hair) / std::sqrt(3.); big = radius - hair; }
+        // A hole of the nominal size or a larger one is filled up to the inner diameter first, a shaft that is too thin as well.
+        const bool thicker = !hole && small - air > radius - hair, fill = thicker || (hole && small < radius && big < radius + 2 * hair);
+        if (hole && fill && big > radius - hair) { flat += 2 * (big - radius + hair) / std::sqrt(3.); big = radius - hair; }
         double start = 0, length = high;
         if (spec.length > 0) {
             length = std::min(spec.length, high - spec.offset);
@@ -851,7 +853,7 @@ Outcome thread(const Body& in, const TopoDS_Face& face, ThreadSpec spec, const s
         if (start < -1e-9 || length < size.pitch) return failed("The thread is shorter than one turn.");
         if (length / size.pitch > 200) return failed("This thread has too many turns. Use a larger pitch or a shorter length.");
         // The zone around the face is taken out, and a ring with the thread is put in its place.
-        const double smooth = fill ? small : hole ? std::max(big, radius) + air : small - air, free = fill ? radius : hole ? std::min(radius, small) - air : radius + air;
+        const double smooth = thicker ? std::max(small - air, radius + hair) : fill ? small : hole ? std::max(big, radius) + air : small - air, free = fill ? radius : hole ? std::min(radius, small) - air : radius + air;
         if (smooth <= 0.02 * big || free <= 0) return failed("The pitch is too large for this diameter.");
         const gp_Ax2 place(round.Axis().Location().Translated(gp_Vec(way) * (from + start)), way, round.XAxis().Direction());
         const auto cylinder = [&](double r) { return BRepPrimAPI_MakeCylinder(place, r, length).Shape(); };

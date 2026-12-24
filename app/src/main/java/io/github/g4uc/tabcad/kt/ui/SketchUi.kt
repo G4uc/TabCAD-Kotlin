@@ -107,7 +107,7 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
     val sketch = scene.sketch ?: return
     var sides by rememberSaveable { mutableStateOf("6") }
     var radius by rememberSaveable { mutableStateOf("5") }
-    var pen by rememberSaveable { mutableStateOf("2") }
+    val pen = work.freePen
     var snaps by rememberSaveable { mutableStateOf(true) }
     val focus = LocalFocusManager.current
     BackHandler { if (sketch.tool == 0 && sketch.selected == 0 && !scene.projecting) work.finishSketch() else { scene.project(false); scene.sketchDo(Native.SKETCH_ESCAPE) } }
@@ -124,11 +124,26 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
             Form.number(t)?.takeIf { it > 0 }?.let { scene.sketchDo(Native.SKETCH_RADIUS, it) }
         }
         if (sketch.tool == Command.Freehand.tool) {
-            fun choose(t: String) { pen = t; Form.number(t)?.takeIf { it >= 0 }?.let { scene.sketchDo(Native.SKETCH_WIDTH, it) } }
-            Label("Pen width", Modifier.padding(start = 12.dp, top = 6.dp))
-            Option(PEN, pen, { focus.clearFocus() }, 0.0, ::choose)
+            fun setPen() {
+                Form.number(pen.width)?.takeIf { it >= 0 }?.let { scene.sketchDo(Native.SKETCH_WIDTH, it) }
+                scene.sketchDo(Native.SKETCH_ERASER, if (pen.erases) Form.number(pen.rubber)?.takeIf { it > 0 } ?: 5.0 else 0.0)
+            }
+            fun choose(t: String) { if (pen.erases) pen.rubber = t else pen.width = t; setPen() }
+            val width = if (pen.erases) pen.rubber else pen.width
+            Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)) {
+                for (erases in listOf(false, true)) Pressable({ focus.clearFocus(); pen.erases = erases; setPen() }, Modifier.weight(1f).height(38.dp), lit = pen.erases == erases,
+                    border = if (pen.erases == erases) LocalPalette.current.accent else Color.Transparent, hint = if (erases) "Eraser" else "Pen") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Glyph(if (erases) "eraser" else "freehand", LocalPalette.current.text, LocalPalette.current.accent, 20.dp)
+                        Label(if (erases) "Eraser" else "Pen", Modifier.padding(start = 6.dp))
+                    }
+                }
+            }
+            Toggle("Join strokes", pen.joins) { pen.joins = !pen.joins; scene.sketchDo(Native.SKETCH_JOIN, if (pen.joins) 1.0 else 0.0) }
+            Label(if (pen.erases) "Eraser width" else "Pen width", Modifier.padding(start = 12.dp, top = 6.dp))
+            Option(PEN, width, { focus.clearFocus() }, if (pen.erases) 0.5 else 0.0, ::choose)
             Row(Modifier.padding(horizontal = 8.dp)) {
-                for (w in PENS) Pressable({ focus.clearFocus(); choose(w) }, Modifier.weight(1f).height(34.dp), lit = Form.number(pen) == Form.number(w), hint = if (w == "0") "Thin line" else "Pen $w mm") {
+                for (w in if (pen.erases) RUBBERS else PENS) Pressable({ focus.clearFocus(); choose(w) }, Modifier.weight(1f).height(34.dp), lit = Form.number(width) == Form.number(w), hint = if (w == "0") "Thin line" else if (pen.erases) "Eraser $w mm" else "Pen $w mm") {
                     Label(if (w == "0") "Line" else w, size = 12)
                 }
             }
@@ -139,7 +154,9 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
         LaunchedEffect(Unit) {
             Form.number(sides)?.let { scene.sketchDo(Native.SKETCH_SIDES, it) }
             Form.number(radius)?.let { scene.sketchDo(Native.SKETCH_RADIUS, it) }
-            Form.number(pen)?.takeIf { it >= 0 }?.let { scene.sketchDo(Native.SKETCH_WIDTH, it) }
+            Form.number(pen.width)?.takeIf { it >= 0 }?.let { scene.sketchDo(Native.SKETCH_WIDTH, it) }
+            pen.erases = false
+            scene.sketchDo(Native.SKETCH_JOIN, if (pen.joins) 1.0 else 0.0)
             scene.sketchDo(Native.SKETCH_GRID, if (snaps) 1.0 else 0.0)
         }
     }
@@ -148,6 +165,7 @@ private val SIDES = Size("sides", "Sides", "6", 1.0, "")
 private val CORNER = Size("radius", "Radius", "5", 1.0)
 private val PEN = Size("width", "Width", "2", 0.5)
 private val PENS = listOf("0", "1", "2", "5", "10") // 0 is a line without a width
+private val RUBBERS = listOf("1", "2", "5", "10", "20")
 
 @Composable
 private fun Option(field: Size, text: String, onDone: () -> Unit, least: Double = field.step, onText: (String) -> Unit) {

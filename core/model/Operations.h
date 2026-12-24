@@ -47,6 +47,7 @@ Outcome combineBodies(const Body& in, const TopoDS_Face& target, const std::vect
 Outcome split(const Body& in, const std::vector<TopoDS_Face>& of, const gp_Ax3& plane, const std::string& step);
 struct ThreadSpec {
     double nominal = 0, pitch = 0;       // 0 = the one that fits the face, and its coarse pitch
+    bool fine = false;                   // the finer one of the usual pitches
     bool left = false, otherEnd = false; // a part of the length starts at one end or at the other one
     double length = 0, offset = 0;       // 0 = everything
     double gap = 0;                      // taken from the material, so that printed parts turn easily

@@ -54,12 +54,14 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
 import io.github.g4uc.tabcad.kt.Choice
 import io.github.g4uc.tabcad.kt.Format
+import io.github.g4uc.tabcad.kt.Library
 import io.github.g4uc.tabcad.kt.Output
 import io.github.g4uc.tabcad.kt.Paper
 import io.github.g4uc.tabcad.kt.PrintCheck
 import io.github.g4uc.tabcad.kt.Sheet
 import io.github.g4uc.tabcad.kt.Workspace
 import io.github.g4uc.tabcad.kt.trace
+import kotlinx.coroutines.delay
 
 // The numbers of Side in core/drawing/Drawing.h
 private const val FRONT = 0
@@ -260,7 +262,11 @@ fun ExportWindow(work: Workspace, actions: Actions) {
     var output by rememberSaveable { mutableStateOf(Output.ThreeMf) }
     var quality by rememberSaveable { mutableStateOf(1) }
     var check by remember { mutableStateOf<PrintCheck?>(null) }
+    var name by remember(part) { mutableStateOf(part.name) }
+    var slow by remember { mutableStateOf(false) }
     LaunchedEffect(part, quality) { check = null; check = work.printCheck(part, quality) }
+    LaunchedEffect(check) { slow = false; if (check == null) { delay(4000); slow = true } }
+    val called = Library.clean(name).ifEmpty { part.name }
     Dialog(close) {
         Column(Modifier.widthIn(max = 480.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -269,21 +275,29 @@ fun ExportWindow(work: Workspace, actions: Actions) {
             }
             MenuLine()
             Column(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 18.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Label("Name", Modifier.width(96.dp), 14)
+                    TextBox(name, { name = it.take(80) }, "Model name", Modifier.weight(1f), "Name", {}, {}, letters = true)
+                }
                 Switcher("Format", Output.PRINT.map { it to it.title }, output) { output = it }
                 if (!part.isMesh) Switcher("Quality", listOf(0 to "Coarse", 1 to "Medium", 2 to "Fine"), quality) { quality = it }
                 val now = check
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).background(c.raised, Rounded).border(1.dp, if (now != null && now.open > 0) c.warning else c.line, Rounded).padding(12.dp), Arrangement.spacedBy(4.dp)) {
-                    if (now == null) Label("Checking the model…", color = c.dim)
+                    if (now == null) Label(if (slow) "Still checking. A model with threads takes a while…" else "Checking the model…", color = c.dim)
                     else {
                         Label(now.size.joinToString(" × ") { Format.number(it) } + " mm", size = 14)
                         Label("${Format.number(now.volume / 1000)} cm³, ${now.triangles} triangles", color = c.dim)
                         Label(if (now.open == 0) "The model is closed and can be printed." else "The model has holes (${now.open} open edges). The print may fail.", color = if (now.open == 0) c.text else c.warning, lines = 2)
                     }
                 }
-                Label("3MF keeps the units, so it is the best choice for a slicer.", size = 12, color = c.dim, lines = 2)
+                Label(when (output) {
+                    Output.Stl -> "STL works everywhere. It has no units: choose millimetres when the slicer asks."
+                    Output.Obj -> "OBJ is for other 3D programs. It has no units: they are millimetres."
+                    else -> "3MF keeps the units, so it is the best choice for a slicer."
+                }, size = 12, color = c.dim, lines = 2)
                 Row(Modifier.padding(top = 14.dp).align(Alignment.End), Arrangement.spacedBy(8.dp)) {
-                    DialogButton("Share…", { close(); actions.share(part, output, quality) })
-                    DialogButton("Save File…", { close(); actions.export(part, output, quality) }, primary = true)
+                    DialogButton("Share…", { close(); actions.share(part, output, quality, called) })
+                    DialogButton("Save File…", { close(); actions.export(part, output, quality, called) }, primary = true)
                 }
             }
         }

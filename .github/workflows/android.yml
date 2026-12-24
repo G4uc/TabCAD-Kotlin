@@ -1,9 +1,13 @@
 name: Android
+run-name: "${{ inputs.version || github.ref_name }} – ${{ inputs.device_test != '' && 'test na emulátore' || 'iba APK' }}"
 on:
   workflow_dispatch:
     inputs:
       device_test:
         description: Optional test script (gzip + base64) to run in an emulator
+        default: ''
+      version:
+        description: Version shown in the name of the run, for example v2.1
         default: ''
 permissions:
   contents: read

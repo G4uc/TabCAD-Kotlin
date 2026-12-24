@@ -626,11 +626,40 @@ bool Sketch::trim(int curveId, Dot near) {
     } else if (before) k.b = left;
     else k.a = right;
     // Rules about a length that is gone, and points nobody uses
-    rules.erase(std::remove_if(rules.begin(), rules.end(), [&](const SketchRule& r) {
-        return c.kind == CurveKind::Line && has(r.items, curveId) && (r.kind == Rule::Equal || r.kind == Rule::Midpoint || (isDimension(r.kind) && r.items.size() == 1));
-    }), rules.end());
+    forgetLengths(c);
     erase({});
     return true;
+}
+void Sketch::forgetLengths(const SketchCurve& c) {
+    rules.erase(std::remove_if(rules.begin(), rules.end(), [&](const SketchRule& r) {
+        return c.kind == CurveKind::Line && has(r.items, c.id) && (r.kind == Rule::Equal || r.kind == Rule::Midpoint || (isDimension(r.kind) && r.items.size() == 1));
+    }), rules.end());
+}
+
+void Sketch::cut(int curveId, const std::vector<std::pair<double, double>>& keep) {
+    const auto* found = curve(curveId);
+    if (!found || found->fixed) return;
+    const SketchCurve c = *found;
+    if (keep.empty()) { erase({curveId}); return; }
+    const bool line = c.kind == CurveKind::Line, closed = c.kind == CurveKind::Circle;
+    const double end = line ? 1 : sweep(*this, c);
+    std::vector<std::pair<int, int>> ends;
+    for (const auto& [from, to] : keep) {
+        const Dot p = along(*this, c, from), q = along(*this, c, to);
+        const int a = !closed && from <= 0 ? c.a : addPoint(p), b = !closed && to >= end ? c.b : addPoint(q);
+        ends.push_back({a, b});
+    }
+    auto& k = curves[size_t(curveIndex(curveId))];
+    if (closed) k.kind = CurveKind::Arc;
+    k.a = ends[0].first;
+    k.b = ends[0].second;
+    for (size_t i = 1; i < ends.size(); ++i) {
+        const int rest = line ? addLine(ends[i].first, ends[i].second, c.construction) : addArc(c.c, ends[i].first, ends[i].second, c.construction);
+        curves.back().ink = c.ink;
+        if (line) rules.push_back({m_next++, Rule::Collinear, {rest, curveId}, {}, 0, false, {}});
+    }
+    forgetLengths(c);
+    erase({});
 }
 
 std::string Sketch::roundCorner(int pointId, double r) {
@@ -705,9 +734,10 @@ std::string Sketch::text() const {
     std::ostringstream o;
     o.imbue(std::locale::classic());
     o.precision(17);
-    o << "sketch 1 " << m_next << ' ' << points.size() << ' ' << curves.size() << ' ' << rules.size() << '\n';
+    const bool inked = std::any_of(curves.begin(), curves.end(), [](const SketchCurve& c) { return c.ink != 0; }); // older versions of the app can read all others
+    o << "sketch " << (inked ? 2 : 1) << ' ' << m_next << ' ' << points.size() << ' ' << curves.size() << ' ' << rules.size() << '\n';
     for (const auto& p : points) o << p.id << ' ' << p.at.x << ' ' << p.at.y << ' ' << p.fixed << ' ' << p.own << '\n';
-    for (const auto& c : curves) o << c.id << ' ' << int(c.kind) << ' ' << c.a << ' ' << c.b << ' ' << c.c << ' ' << c.r << ' ' << c.construction << ' ' << c.fixed << '\n';
+    for (const auto& c : curves) { o << c.id << ' ' << int(c.kind) << ' ' << c.a << ' ' << c.b << ' ' << c.c << ' ' << c.r << ' ' << c.construction << ' ' << c.fixed; if (inked) o << ' ' << c.ink; o << '\n'; }
     for (const auto& r : rules) {
         o << r.id << ' ' << int(r.kind) << ' ' << r.value << ' ' << r.driven << ' ' << r.label.x << ' ' << r.label.y << ' ' << r.items.size();
         for (int i : r.items) o << ' ' << i;
@@ -723,7 +753,7 @@ bool Sketch::read(const std::string& text, Sketch& out) {
     size_t np = 0, nc = 0, nr = 0;
     Sketch s;
     s.points.clear();
-    if (!(in >> word >> version >> s.m_next >> np >> nc >> nr) || word != "sketch" || version != 1 || np > kMaxItems || nc > kMaxItems || nr > kMaxItems) return false;
+    if (!(in >> word >> version >> s.m_next >> np >> nc >> nr) || word != "sketch" || (version != 1 && version != 2) || np > kMaxItems || nc > kMaxItems || nr > kMaxItems) return false;
     std::vector<int> ids;
     const auto fine = [](double v) { return std::isfinite(v) && std::abs(v) < 1e7; };
     const auto fresh = [&](int id) { if (id < 1 || id >= s.m_next) return false; ids.push_back(id); return true; };
@@ -738,6 +768,7 @@ bool Sketch::read(const std::string& text, Sketch& out) {
         SketchCurve c;
         int kind = 0;
         if (!(in >> c.id >> kind >> c.a >> c.b >> c.c >> c.r >> c.construction >> c.fixed) || kind < 0 || kind > 2 || !fine(c.r) || !fresh(c.id)) return false;
+        if (version > 1 && (!(in >> c.ink) || c.ink < 0 || c.ink > int(kMaxItems))) return false;
         c.kind = CurveKind(kind);
         const bool ends = s.point(c.a) && s.point(c.b), centre = s.point(c.c) && c.r > 0;
         if (c.kind == CurveKind::Line ? !ends : c.kind == CurveKind::Circle ? !centre : !(ends && centre)) return false;

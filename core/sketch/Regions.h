@@ -24,6 +24,7 @@ struct Region {
 std::vector<Region> findRegions(const Sketch& s);
 // The same areas joined where they touch.
 std::vector<Region> joinRegions(const Sketch& s, const std::vector<Region>& all, const std::vector<int>& chosen);
+int winding(const Sketch& s, const Loop& l, Dot q); // how often the loop runs around a point that is not on it
 bool contains(const Sketch& s, const Region& r, Dot p);
 // The region with this key; the one around `inside` decides when there are several or none.
 int findRegion(const Sketch& s, const std::vector<Region>& all, const std::string& key, Dot inside);

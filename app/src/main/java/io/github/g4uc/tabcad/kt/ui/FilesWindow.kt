@@ -53,7 +53,7 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
     var files by remember { mutableStateOf<List<SavedFile>?>(null) }
     var folder by remember { mutableStateOf("") }
     val made = remember { mutableStateListOf<String>() } // folders that have no file yet
-    var name by remember { mutableStateOf(window.part?.name.orEmpty()) }
+    var name by remember { mutableStateOf(window.name) }
     var naming by remember { mutableStateOf<String?>(null) } // the name of a new folder, while it is entered
     LaunchedEffect(Unit) { files = work.savedFiles() }
 

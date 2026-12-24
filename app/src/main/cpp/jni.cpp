@@ -408,7 +408,7 @@ FN(jint, viewHover)(JNIEnv*, jobject, jlong h, jint tool, jfloat x, jfloat y, jb
 FN(void, viewPenSeen)(JNIEnv*, jobject, jlong h, jlong ms) { view(h).penSeen(ms); }
 FN(jint, viewLater)(JNIEnv*, jobject, jlong h, jlong ms) { return jint(view(h).later(ms)); }
 FN(jint, viewLaterDelay)(JNIEnv*, jobject, jlong h) { return view(h).laterDelay(); }
-FN(jboolean, viewHolding)(JNIEnv*, jobject, jlong h) { return view(h).holding(); }
+FN(jint, viewHolding)(JNIEnv*, jobject, jlong h) { return view(h).holding(); }
 FN(jintArray, viewSelection)(JNIEnv* env, jobject, jlong h) { return ints(env, view(h).selection()); }
 FN(jint, viewRevision)(JNIEnv*, jobject, jlong h) { return view(h).selectionRevision(); }
 // yaw, pitch, half height, target x y z, menu x y
@@ -475,6 +475,8 @@ FN(jstring, sketchAreas)(JNIEnv* env, jobject, jlong h) {
     return text(env, all);
 }
 FN(jintArray, areaIds)(JNIEnv* env, jobject, jlong h, jint step, jstring areas) { return ints(env, doc(h).areaIds(step, str(env, areas))); }
+// The items of the view that belong to an entry of the browser
+FN(jintArray, idsOf)(JNIEnv* env, jobject, jlong h, jstring entry) { return ints(env, doc(h).idsOf(str(env, entry))); }
 FN(jstring, sketchHint)(JNIEnv* env, jobject, jlong h) { const auto* e = view(h).editor(); return text(env, e ? e->hint() : ""); }
 FN(jstring, sketchMessage)(JNIEnv* env, jobject, jlong h) { auto* e = view(h).editor(); return message(env, e ? e->takeMessage() : ""); }
 FN(jstring, sketchText)(JNIEnv* env, jobject, jlong h) { const auto* e = view(h).editor(); return text(env, e ? e->sketch().text() : ""); }
@@ -511,6 +513,8 @@ FN(void, sketchDo)(JNIEnv*, jobject, jlong h, jint what, jdouble value) {
     case 6: e->setRadius(value); break;
     case 7: e->setGrid(value != 0); break;
     case 8: e->setWidth(value); break;
+    case 9: e->setEraser(value); break;
+    case 10: e->setJoin(value != 0); break;
     default: break;
     }
 }

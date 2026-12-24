@@ -73,7 +73,7 @@ public:
     Camera camera() const;
     std::vector<std::uint32_t> selection() const;
     std::uint32_t selected() const; // the last one, 0 = nothing
-    bool holding() const { return m_holdShown; }
+    int holding() const { return m_holdShown; } // 1: a finger rests on the glass; 2: it did when the pen came, and nobody tells when it is lifted
     std::uint32_t hovered() const;
     int selectionRevision() const;
 
@@ -86,9 +86,9 @@ public:
 private:
     using Lock = std::lock_guard<std::mutex>;
     enum class PickKind { Hover, Select };
-    struct Request { bool pending = false; Vec2 at; float radius = 0; PickKind kind = PickKind::Hover; bool add = false; };
+    struct Request { bool pending = false; Vec2 at; float radius = 0; PickKind kind = PickKind::Hover; bool add = false, assumed = false; };
     unsigned answer(const Request& r, std::uint32_t id);
-    unsigned request(Vec2 at, float radius, PickKind kind, bool add = false);
+    unsigned request(Vec2 at, float radius, PickKind kind, bool add = false, bool assumed = false);
     unsigned setHover(std::uint32_t id);
     unsigned pen(Action action, const std::vector<Vec2>& points, Extra extra, std::int64_t ms);
     unsigned mouse(Action action, const std::vector<Vec2>& points, Extra extra);
@@ -130,7 +130,9 @@ private:
     // pen and mouse
     Vec2 m_pressAt;
     std::int64_t m_penAt = kLongAgo, m_penCame = kLongAgo; // last seen, and since when it is near
-    bool m_penDragging = false, m_penContact = false, m_penButtonDown = false, m_penAdds = false;
+    bool m_penDragging = false, m_penContact = false, m_penButtonDown = false, m_penAdds = false, m_penAssumes = false, m_penMenu = false;
+    float m_penFar = 0;                    // how far it went since it came down
+    std::int64_t m_penSince = kLongAgo;
     // fingers
     Vec2 m_downAt, m_lastAt, m_secondAt;
     float m_lastSpread = 0;
@@ -139,7 +141,10 @@ private:
     std::int64_t m_goneAt = kLongAgo;      // the finger went away, maybe only because Android drops it when the pen comes
     bool m_goneByAndroid = false, m_isFree = false, m_leftHanded = false; // m_isFree: a finger of the hand without the pen
     std::int64_t m_heldUntil = kLongAgo;   // that finger counts as still there, because nobody tells when it is lifted
-    bool m_dragging = false, m_ignoreTouch = false, m_isHand = false, m_second = false, m_holdUsed = false, m_holdShown = false;
+    bool m_dragging = false, m_ignoreTouch = false, m_isHand = false, m_second = false, m_holdUsed = false;
+    int m_holdShown = 0;
+    Vec2 m_restedAt;                       // where the finger was that Android has dropped
+    std::int64_t m_droppedAt = kLongAgo;
     int m_laterDelay = 0;
 
     // OpenGL thread only; two of them can overlap for a moment when Android replaces the window

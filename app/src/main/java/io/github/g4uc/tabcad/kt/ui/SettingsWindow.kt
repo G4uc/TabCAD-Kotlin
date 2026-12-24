@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -67,6 +68,10 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
                 fun change(to: List<Command>) { if (sketch) settings.sketchMenu = to else settings.menu = to }
                 key(sketch) { MenuEditor(menu, Command.entries.filter { it.fits(sketch) }, ::change) }
                 DialogButton("Reset menu", { change(first) }, Modifier.align(Alignment.End), enabled = menu != first)
+                val context = LocalContext.current
+                val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
+                Spacer(Modifier.fillMaxWidth().padding(top = 18.dp).height(1.dp).background(c.line))
+                Label("TabCAD Kotlin, version $version", Modifier.padding(top = 10.dp).align(Alignment.CenterHorizontally), 12, c.dim)
             }
         }
     }

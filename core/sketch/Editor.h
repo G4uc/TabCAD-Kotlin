@@ -1,5 +1,5 @@
 #pragma once
-#include "Freehand.h"
+#include "InkShapes.h"
 #include "Regions.h"
 #include <memory>
 
@@ -28,6 +28,8 @@ public:
     void setSides(int n) { m_sides = n < 3 ? 3 : n > 64 ? 64 : n; }
     void setRadius(double r) { if (r > 0) m_radius = r; }
     void setWidth(double w) { if (w >= 0) m_width = w; } // of the freehand pen; 0 draws a line only
+    void setEraser(double w) { m_eraser = w > 0 ? w : 0; } // the freehand pen rubs out as wide as this; 0: it draws
+    void setJoin(bool joins) { m_join = joins; } // thick strokes that touch become one shape
     void setGrid(bool snaps) { m_grid = snaps; }
     void setReach(double dp) { m_reach = dp; } // of a tap: larger for a finger than for a pen
 
@@ -97,12 +99,13 @@ private:
     SketchTool m_tool = SketchTool::Select;
     Rule m_rule = Rule::Coincident;
     int m_sides = 6;
-    double m_radius = 5, m_reach = 8, m_width = 0;
-    bool m_grid = true, m_construction = false;
+    double m_radius = 5, m_reach = 8, m_width = 0, m_eraser = 0;
+    bool m_join = true, m_grid = true, m_construction = false;
 
-    struct Stroke { int curve; double width; std::vector<Dot> line; }; // `width` 0: a closed line
+    struct Stroke { std::vector<int> curves; std::vector<Dot> line; }; // without a width; `line` when it is closed
     std::vector<Dot> m_ink;       // the freehand stroke that is being drawn
     std::vector<Stroke> m_strokes; // the ones before it, since the tool was chosen
+    std::vector<int> m_inked;      // and the shapes of the thick pen
 
     std::vector<Snap> m_placed;  // points of the shape that is being drawn
     bool m_pressed = false, m_moved = false, m_first = false, m_add = false;

@@ -54,6 +54,8 @@ object Native {
     const val SKETCH_RADIUS = 6
     const val SKETCH_GRID = 7
     const val SKETCH_WIDTH = 8
+    const val SKETCH_ERASER = 9
+    const val SKETCH_JOIN = 10
 
     init { System.loadLibrary("tabcad") }
 
@@ -118,7 +120,7 @@ object Native {
     external fun viewPenSeen(view: Long, ms: Long)
     external fun viewLater(view: Long, ms: Long): Int
     external fun viewLaterDelay(view: Long): Int
-    external fun viewHolding(view: Long): Boolean
+    external fun viewHolding(view: Long): Int
     external fun viewSelection(view: Long): IntArray
     external fun viewRevision(view: Long): Int
     external fun viewSee(view: Long, line: DoubleArray, out: FloatArray)
@@ -134,6 +136,7 @@ object Native {
     external fun sketchPossible(view: Long): IntArray
     external fun sketchAreas(view: Long): String
     external fun areaIds(doc: Long, step: Int, areas: String): IntArray
+    external fun idsOf(doc: Long, entry: String): IntArray
     external fun sketchHint(view: Long): String
     external fun sketchMessage(view: Long): String?
     external fun sketchText(view: Long): String
