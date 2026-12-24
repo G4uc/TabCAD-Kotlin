@@ -31,6 +31,11 @@ template <class F> std::string guarded(F f) {
         return "This did not work.";
     }
 }
+std::vector<std::uint32_t> idList(JNIEnv* env, jintArray a) {
+    std::vector<std::uint32_t> v(size_t(env->GetArrayLength(a)));
+    env->GetIntArrayRegion(a, 0, jsize(v.size()), reinterpret_cast<jint*>(v.data()));
+    return v;
+}
 jstring message(JNIEnv* env, const std::string& s) { return s.empty() ? nullptr : env->NewStringUTF(s.c_str()); }
 
 // Works for files and for the pipes that cloud storage uses.
@@ -67,7 +72,7 @@ jlong create(std::unique_ptr<Document> (*make)()) {
 
 // ---- parts; all of these run on one thread ------------------------------------
 
-FN(jlong, newBlock)(JNIEnv*, jobject) { return create(&Document::block); }
+FN(jlong, newFile)(JNIEnv*, jobject) { return create(&Document::empty); }
 FN(jlong, newTestPart)(JNIEnv*, jobject) { return create(&Document::testPart); }
 
 // Returns 0 and puts the reason into error[0] when the file cannot be opened.
@@ -99,9 +104,20 @@ FN(jlong, checksum)(JNIEnv*, jobject, jint fd) {
     return readAll(fd, data, error) ? checksum(data) : 0;
 }
 
-FN(jstring, fillet)(JNIEnv* env, jobject, jlong h, jint edge, jint revision, jdouble radius) {
-    return message(env, guarded([&] { return doc(h).fillet(std::uint32_t(edge), revision, radius); }));
+FN(jstring, fillet)(JNIEnv* env, jobject, jlong h, jintArray ids, jint revision, jdouble radius, jboolean preview) {
+    const auto items = idList(env, ids);
+    return message(env, guarded([&] { return doc(h).fillet(items, revision, radius, preview); }));
 }
+FN(jboolean, filletWorks)(JNIEnv* env, jobject, jlong h, jintArray ids, jint revision, jdouble radius) {
+    const auto items = idList(env, ids);
+    bool works = false;
+    guarded([&] { works = doc(h).filletWorks(items, revision, radius); return std::string(); });
+    return works;
+}
+FN(jstring, box)(JNIEnv* env, jobject, jlong h, jdouble length, jdouble width, jdouble height, jboolean preview) {
+    return message(env, guarded([&] { return doc(h).box(length, width, height, preview); }));
+}
+FN(void, endPreview)(JNIEnv*, jobject, jlong h) { doc(h).endPreview(); }
 FN(jstring, goTo)(JNIEnv* env, jobject, jlong h, jint step) {
     return message(env, guarded([&] { return doc(h).goTo(step); }));
 }
@@ -120,6 +136,8 @@ FN(jobjectArray, labels)(JNIEnv* env, jobject, jlong h) {
 }
 FN(jint, step)(JNIEnv*, jobject, jlong h) { return doc(h).step(); }
 FN(jboolean, isMesh)(JNIEnv*, jobject, jlong h) { return doc(h).meshOnly(); }
+FN(jboolean, hasBody)(JNIEnv*, jobject, jlong h) { return !doc(h).noBody(); }
+FN(jboolean, timelineSaved)(JNIEnv*, jobject, jlong h) { return doc(h).timelineSaved(); }
 FN(jboolean, isNative)(JNIEnv*, jobject, jlong h) { return doc(h).native(); }
 
 // The view keeps this for itself, so a part can be closed at any time.
@@ -133,28 +151,36 @@ FN(jint, viewShow)(JNIEnv*, jobject, jlong h, jlong scene) { // takes over what 
     return jint(view(h).show(s ? *s : nullptr));
 }
 FN(jint, viewContentChanged)(JNIEnv*, jobject, jlong h) { return jint(view(h).contentChanged()); }
-FN(jint, viewStyle)(JNIEnv*, jobject, jlong h, jboolean dark, jboolean body, jboolean grid) {
-    return jint(view(h).setStyle({bool(dark), bool(body), bool(grid)}));
+FN(jint, viewPreviewChanged)(JNIEnv* env, jobject, jlong h, jintArray failed) { return jint(view(h).previewChanged(idList(env, failed))); }
+FN(jint, viewStyle)(JNIEnv*, jobject, jlong h, jboolean dark, jboolean body, jboolean grid, jboolean endless, jboolean contrast) {
+    return jint(view(h).setStyle({bool(dark), bool(body), bool(grid), bool(endless), bool(contrast)}));
 }
 FN(jint, viewFit)(JNIEnv*, jobject, jlong h) { return jint(view(h).fit()); }
 FN(jint, viewZoom)(JNIEnv*, jobject, jlong h, jfloat factor) { return jint(view(h).zoomBy(factor)); }
 FN(jint, viewOrbit)(JNIEnv*, jobject, jlong h, jfloat dx, jfloat dy) { return jint(view(h).orbitBy({dx, dy})); }
 FN(jint, viewAngles)(JNIEnv*, jobject, jlong h, jfloat yaw, jfloat pitch) { return jint(view(h).setAngles(yaw, pitch)); }
 FN(jint, viewClearSelection)(JNIEnv*, jobject, jlong h) { return jint(view(h).clearSelection()); }
-FN(jint, viewTouch)(JNIEnv* env, jobject, jlong h, jint action, jint tool, jfloatArray xy, jint count, jboolean button, jlong ms) {
+FN(jint, viewTouch)(JNIEnv* env, jobject, jlong h, jint action, jint tool, jfloatArray xy, jint count, jboolean button, jboolean add, jfloat contact, jlong ms) {
     float c[20];
     count = std::min(count, 10);
     env->GetFloatArrayRegion(xy, 0, count * 2, c);
     std::vector<Vec2> points;
     for (int i = 0; i < count; ++i) points.push_back({c[i * 2], c[i * 2 + 1]});
-    return jint(view(h).touch(Action(action), Tool(tool), points, button, ms));
+    return jint(view(h).touch(Action(action), Tool(tool), points, {bool(button), bool(add), contact}, ms));
 }
 FN(jint, viewHover)(JNIEnv*, jobject, jlong h, jint tool, jfloat x, jfloat y, jboolean inRange, jboolean button, jlong ms) {
     return jint(view(h).hover(Tool(tool), {x, y}, inRange, button, ms));
 }
 FN(void, viewPenSeen)(JNIEnv*, jobject, jlong h, jlong ms) { view(h).penSeen(ms); }
-FN(jint, viewLongPress)(JNIEnv*, jobject, jlong h) { return jint(view(h).longPress()); }
-FN(jint, viewSelected)(JNIEnv*, jobject, jlong h) { return jint(view(h).selected()); }
+FN(jint, viewLater)(JNIEnv*, jobject, jlong h, jlong ms) { return jint(view(h).later(ms)); }
+FN(jint, viewLaterDelay)(JNIEnv*, jobject, jlong h) { return view(h).laterDelay(); }
+FN(jboolean, viewHolding)(JNIEnv*, jobject, jlong h) { return view(h).holding(); }
+FN(jintArray, viewSelection)(JNIEnv* env, jobject, jlong h) {
+    const auto ids = view(h).selection();
+    jintArray a = env->NewIntArray(jsize(ids.size()));
+    env->SetIntArrayRegion(a, 0, jsize(ids.size()), reinterpret_cast<const jint*>(ids.data()));
+    return a;
+}
 FN(jint, viewRevision)(JNIEnv*, jobject, jlong h) { return view(h).selectionRevision(); }
 // yaw, pitch, half height, target x y z, menu x y
 FN(void, viewState)(JNIEnv* env, jobject, jlong h, jfloatArray out) {

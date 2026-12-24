@@ -1,0 +1,124 @@
+package io.github.g4uc.tabcad.kt.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import io.github.g4uc.tabcad.kt.Command
+import io.github.g4uc.tabcad.kt.Settings
+import io.github.g4uc.tabcad.kt.Workspace
+
+@Composable
+fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
+    val c = LocalPalette.current
+    val shape = RoundedCornerShape(6.dp)
+    Dialog(onClose) {
+        Column(Modifier.widthIn(max = 520.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
+            Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Label("Settings", Modifier.weight(1f), 17, bold = true)
+                IconButton("close", "Close settings", onClose)
+            }
+            MenuLine()
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 18.dp)) {
+                Title("DISPLAY")
+                Choice("Theme", listOf("" to "System", "light" to "Light", "dark" to "Dark"), settings.theme) { settings.theme = it }
+                Switch("High contrast", "Strong colours and thicker lines", settings.contrast) { settings.contrast = it }
+                Switch("Infinite grid", "The grid has no border and follows the zoom", settings.endlessGrid) { settings.endlessGrid = it }
+                Title("FILES")
+                Choice("Autosave after", Settings.AUTOSAVE_MINUTES.map { it to if (it == 0) "Off" else "$it min" }, settings.autosave) { settings.autosave = it; work.autosaveChanged() }
+                Label("Saves changes to the part's file. Parts that have no file yet are kept by the automatic backup.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 3)
+                Title("INPUT")
+                Switch("Pen mode", "On: the pen button opens the menu. Off: for tablets without a pen, the menu has its own button at the bottom.", settings.penMode) { settings.penMode = it }
+                Title("MENU")
+                Label("Tap a place to choose its command.", size = 12, color = c.dim)
+                MenuEditor(settings)
+                DialogButton("Reset menu", { settings.menu = Settings.DEFAULT_MENU }, Modifier.align(Alignment.End), enabled = settings.menu != Settings.DEFAULT_MENU)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Title(text: String) = Label(text, Modifier.padding(top = 18.dp, bottom = 4.dp), 11, LocalPalette.current.accent, bold = true)
+
+@Composable
+private fun Switch(name: String, about: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    val c = LocalPalette.current
+    Pressable({ onChange(!on) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics { contentDescription = "$name ${if (on) "on" else "off"}" }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                Label(name, size = 14)
+                Label(about, size = 12, color = c.dim, lines = 3)
+            }
+            Box(Modifier.size(44.dp, 24.dp).background(if (on) c.accent else c.raised, CircleShape).border(1.dp, if (on) c.accent else c.dim, CircleShape)) {
+                Spacer(Modifier.align(Alignment.CenterStart).offset(if (on) 23.dp else 3.dp).size(18.dp).background(if (on) c.onAccent else c.dim, CircleShape))
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> Choice(name: String, options: List<Pair<T, String>>, now: T, onChange: (T) -> Unit) {
+    val c = LocalPalette.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label(name, Modifier.weight(1f), 14)
+        Row(Modifier.background(c.raised, Rounded).border(1.dp, c.line, Rounded)) {
+            for ((value, text) in options) {
+                val lit = value == now
+                Pressable({ onChange(value) }, Modifier.widthIn(min = 48.dp).height(36.dp), idle = if (lit) c.accent else c.raised) {
+                    Label(text, Modifier.padding(horizontal = 9.dp), color = if (lit) c.onAccent else c.text, bold = lit)
+                }
+            }
+        }
+    }
+}
+
+/** The marking menu as it will look, every place can be tapped. */
+@Composable
+private fun MenuEditor(settings: Settings) {
+    val c = LocalPalette.current
+    var choosing by remember { mutableStateOf(-1) }
+    Box(Modifier.fillMaxWidth().height(190.dp), Alignment.Center) {
+        Spacer(Modifier.size(28.dp).border(2.dp, c.accent, CircleShape))
+        settings.menu.forEachIndexed { i, command ->
+            val (x, y) = MENU_PLACES[i]
+            Box(Modifier.offset(x.dp, y.dp)) {
+                Pressable({ choosing = i }, Modifier.size(96.dp, 40.dp), idle = c.raised, border = if (command == Command.None) c.off else c.line, lit = choosing == i) {
+                    Label(command.title, color = if (command == Command.None) c.off else c.text)
+                }
+                MenuPopup(choosing == i, { choosing = -1 }) {
+                    for (option in Command.entries) MenuItem(option.title) {
+                        settings.menu = settings.menu.toMutableList().also { it[i] = option }
+                        choosing = -1
+                    }
+                }
+            }
+        }
+    }
+}

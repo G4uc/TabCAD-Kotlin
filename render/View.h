@@ -13,35 +13,43 @@ enum class Action { Down = 0, Move = 1, Up = 2, Cancel = 3 };
 
 // The 3D view: camera, selection and input. Input comes from the UI thread in dp,
 // drawing and picking from the OpenGL thread.
+//
+// A tap selects one item. While one finger rests on the glass, taps of the pen or of
+// another finger add and remove items instead.
 class View {
 public:
     enum Change : unsigned {
         Redraw = 1,           // draw a frame
         Pick = 2,             // call pick() on the OpenGL thread
         Menu = 4,             // open the marking menu at menuAt()
-        StartLongPress = 8,   // call longPress() after half a second
-        StopLongPress = 16,
-        Selection = 32,       // the selected item is different
+        Later = 8,            // call later() after laterDelay(), in place of an earlier request
+        Selection = 16,       // other items are selected
+        Holding = 32,         // holding() is different
     };
 
     // ---- UI thread; every call returns what has to happen next
     unsigned show(std::shared_ptr<Scene> scene);
     unsigned contentChanged();
+    unsigned previewChanged(std::vector<std::uint32_t> failed); // these items are shown red
     unsigned setStyle(SceneStyle style);
     unsigned fit();
     unsigned zoomBy(float factor);
     unsigned orbitBy(Vec2 d);
     unsigned setAngles(float yaw, float pitch);
     unsigned clearSelection();
+    struct Extra { bool button = false, add = false; float contact = 0; }; // Ctrl or Shift is down; size of the largest touch
     // `points` are the ones still touching; none after the last one is lifted.
-    unsigned touch(Action action, Tool tool, const std::vector<Vec2>& points, bool button, std::int64_t ms);
+    unsigned touch(Action action, Tool tool, const std::vector<Vec2>& points, Extra extra, std::int64_t ms);
     unsigned hover(Tool tool, Vec2 at, bool inRange, bool button, std::int64_t ms);
     void penSeen(std::int64_t ms); // the pen is near, wherever it is: the hand must not draw
-    unsigned longPress();
+    unsigned later(std::int64_t ms);
+    int laterDelay() const { return m_laterDelay; }
 
     Vec2 menuAt() const { return m_pressAt; }
     Camera camera() const;
-    std::uint32_t selected() const;
+    std::vector<std::uint32_t> selection() const;
+    std::uint32_t selected() const; // the last one, 0 = nothing
+    bool holding() const { return m_holdShown; }
     std::uint32_t hovered() const;
     int selectionRevision() const;
 
@@ -53,34 +61,46 @@ public:
 
 private:
     enum class PickKind { Hover, Select };
-    struct Request { bool pending = false; Vec2 at; float radius = 0; PickKind kind = PickKind::Hover; };
-    unsigned request(Vec2 at, float radius, PickKind kind);
+    struct Request { bool pending = false; Vec2 at; float radius = 0; PickKind kind = PickKind::Hover; bool add = false; };
+    unsigned request(Vec2 at, float radius, PickKind kind, bool add = false);
     unsigned setHover(std::uint32_t id);
-    unsigned pen(Action action, const std::vector<Vec2>& points, bool button);
-    unsigned mouse(Action action, const std::vector<Vec2>& points, bool button);
-    unsigned finger(Action action, const std::vector<Vec2>& points, std::int64_t ms);
+    unsigned pen(Action action, const std::vector<Vec2>& points, Extra extra, std::int64_t ms);
+    unsigned mouse(Action action, const std::vector<Vec2>& points, Extra extra);
+    unsigned finger(Action action, const std::vector<Vec2>& points, Extra extra, std::int64_t ms);
     unsigned penButton(bool down, Vec2 at);
-    unsigned reset();
+    void cancel(std::int64_t ms);
+    bool resting(std::int64_t ms) const;
+    bool handNear(Vec2 pen) const;
+    unsigned updateHold(std::int64_t ms);
     bool penActive(std::int64_t ms) const { return m_penContact || ms - m_penAt < kPenHoldMs; }
     void upload();
+    void include(const Mesh& mesh);
 
     static constexpr std::int64_t kPenHoldMs = 600; // the palm stays ignored this long after the pen leaves
+    static constexpr std::int64_t kLongAgo = -1000000;
 
     mutable std::mutex m_mutex;
     std::shared_ptr<Scene> m_scene;
     Camera m_camera;
     SceneStyle m_style;
-    std::uint32_t m_hover = 0, m_selected = 0;
-    int m_marksRevision = -1; // the model that m_hover and m_selected belong to
+    Marks m_marks;
+    int m_marksRevision = -1; // the model that m_marks belong to
     Request m_pick;
     Vec2 m_size{1, 1}; // dp
 
-    // input
-    Vec2 m_pressAt, m_lastAt;
+    // pen and mouse
+    Vec2 m_pressAt;
+    std::int64_t m_penAt = kLongAgo, m_penCame = kLongAgo; // last seen, and since when it is near
+    bool m_penDragging = false, m_penContact = false, m_penButtonDown = false, m_penAdds = false;
+    // fingers
+    Vec2 m_downAt, m_lastAt, m_secondAt;
     float m_lastSpread = 0;
     size_t m_touchCount = 0;
-    std::int64_t m_penAt = -1000000;
-    bool m_dragging = false, m_longPressed = false, m_ignoreTouch = false, m_penContact = false, m_penButtonDown = false;
+    std::int64_t m_downSince = kLongAgo, m_secondSince = kLongAgo;
+    std::int64_t m_cancelledAt = kLongAgo; // Android took a resting finger away, which it does when the pen touches
+    std::int64_t m_heldUntil = kLongAgo;   // that finger counts as still there, because nobody tells when it is lifted
+    bool m_dragging = false, m_ignoreTouch = false, m_isHand = false, m_second = false, m_holdUsed = false, m_holdShown = false;
+    int m_laterDelay = 0;
 
     // OpenGL thread only; two of them can overlap for a moment when Android replaces the window
     std::mutex m_gl;
@@ -88,6 +108,7 @@ private:
     Vec2 m_px{1, 1};
     float m_density = 1;
     int m_uploaded = -1;
+    std::shared_ptr<const Mesh> m_uploadedPreview;
 };
 
 } // namespace tabcad

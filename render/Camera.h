@@ -20,11 +20,12 @@ struct Camera {
     Vec3 right() const { return {-std::sin(rad(yaw)), std::cos(rad(yaw)), 0}; }
     Vec3 up() const { return cross(direction(), right()); }
 
+    float depth() const { return sceneRadius * 8.f; } // the eye is this far away, twice as far is still visible
+
     Mat4 viewProjection(Vec2 size) const {
         const float aspect = size.x / std::max(1.f, size.y);
-        const float depth = sceneRadius * 8.f; // the eye is this far away, twice as far is still visible
         const Vec3 r = right(), u = up(), d = direction();
-        const float sx = 1.f / (halfHeight * aspect), sy = 1.f / halfHeight, sz = -1.f / depth;
+        const float sx = 1.f / (halfHeight * aspect), sy = 1.f / halfHeight, sz = -1.f / depth();
         Mat4 m;
         const Vec3 rows[3] = {r * sx, u * sy, d * sz};
         for (int i = 0; i < 3; ++i) {

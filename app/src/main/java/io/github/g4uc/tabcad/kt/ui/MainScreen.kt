@@ -1,9 +1,7 @@
 package io.github.g4uc.tabcad.kt.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,10 +30,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -48,21 +42,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import io.github.g4uc.tabcad.kt.Format
+import io.github.g4uc.tabcad.kt.Command
 import io.github.g4uc.tabcad.kt.Part
+import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.Workspace
 
 /** Space above and below the 3D view, which is a separate Android view underneath. */
@@ -75,6 +61,7 @@ interface Actions {
     fun save(part: Part)
     fun saveAs(part: Part)
     fun exportStl(part: Part)
+    val settings: Settings
     fun toggleTheme()
     fun close(part: Part)
     val closing: Part?
@@ -93,12 +80,15 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
             Column(Modifier.weight(1f)) {
                 Spacer(Modifier.windowInsetsTopHeight(insets).fillMaxWidth().background(palette.bar))
                 TopBar(work, actions)
-                Ribbon(work)
+                Ribbon(work, actions)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     Browser(work, Modifier.padding(8.dp))
                     CubeAndCommand(work)
-                    NavigationBar(work, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
-                    MarkingMenu(work, maxWidth.value, maxHeight.value)
+                    NavigationBar(work, actions.settings.penMode, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+                    if (work.scene.holding) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
+                        Label("Selecting several: ${work.scene.selection.lowercase()}", Modifier.padding(12.dp, 8.dp), color = palette.accent, bold = true)
+                    }
+                    MarkingMenu(work, actions, maxWidth.value, maxHeight.value)
                 }
                 Timeline(work)
                 Spacer(Modifier.windowInsetsBottomHeight(insets).fillMaxWidth().background(palette.panel))
@@ -115,18 +105,22 @@ private fun TopBar(work: Workspace, actions: Actions) {
     val part = work.current
     var fileMenu by remember { mutableStateOf(false) }
     var newMenu by remember { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    if (settingsOpen) SettingsWindow(actions.settings, work) { settingsOpen = false }
     Row(Modifier.fillMaxWidth().height(44.dp).background(c.bar).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
             IconButton("menu", "File", { fileMenu = true })
             MenuPopup(fileMenu, { fileMenu = false }) {
                 fun item(action: () -> Unit) = { fileMenu = false; action() }
-                MenuItem("New Block", onClick = item(work::newBlock))
+                MenuItem("New File", onClick = item(work::newFile))
                 MenuItem("Open…", onClick = item(actions::open))
                 MenuLine()
                 MenuItem("Save", part?.canEdit == true, item { part?.let(actions::save) })
                 MenuItem("Save As…", part?.canEdit == true, item { part?.let(actions::saveAs) })
-                MenuItem("Export STL…", part?.busy == false, item { part?.let(actions::exportStl) })
+                MenuItem("Export STL…", part?.busy == false && part.hasBody, item { part?.let(actions::exportStl) })
                 MenuItem("Close", part != null, item { part?.let(actions::close) })
+                MenuLine()
+                MenuItem("Settings…", onClick = item { settingsOpen = true })
             }
         }
         IconButton("save", "Save", { part?.let(actions::save) }, enabled = part?.canEdit == true)
@@ -142,7 +136,7 @@ private fun TopBar(work: Workspace, actions: Actions) {
             IconButton("plus", "New or open", { newMenu = true })
             MenuPopup(newMenu, { newMenu = false }) {
                 fun item(action: () -> Unit) = { newMenu = false; action() }
-                MenuItem("New Block", onClick = item(work::newBlock))
+                MenuItem("New File", onClick = item(work::newFile))
                 MenuItem("Test Part with Round Pocket", onClick = item(work::newTestPart))
                 MenuItem("Open…", onClick = item(actions::open))
                 if (work.recent.isNotEmpty()) MenuLine()
@@ -168,7 +162,7 @@ private fun Tab(part: Part, active: Boolean, onSelect: () -> Unit, onClose: () -
 private val IntrinsicTab = 170.dp
 
 @Composable
-private fun Ribbon(work: Workspace) {
+private fun Ribbon(work: Workspace, actions: Actions) {
     val c = LocalPalette.current
     val part = work.current
     Box(Modifier.fillMaxWidth().height(112.dp).background(c.panel)) {
@@ -183,17 +177,21 @@ private fun Ribbon(work: Workspace) {
                 RibbonTool("sketch", "Create Sketch", enabled = false)
                 RibbonTool("extrude", "Extrude", enabled = false)
                 RibbonTool("revolve", "Revolve", enabled = false)
-                RibbonTool("block", "New Block", work::newBlock)
+                Tool(Command.Box, work, actions)
             }
             Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
             Group("MODIFY") {
-                RibbonTool("fillet", if (part?.busy == true) "Working…" else "Fillet", { work.filletOpen = true }, enabled = part?.canEdit == true, lit = work.filletOpen)
+                Tool(Command.Fillet, work, actions)
                 RibbonTool("shell", "Shell", enabled = false)
             }
         }
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.line))
     }
 }
+
+@Composable
+private fun Tool(command: Command, work: Workspace, actions: Actions) =
+    RibbonTool(command.glyph, command.title, { command.run(work, actions) }, command.enabled(work), work.command == command)
 
 @Composable
 private fun Group(title: String, tools: @Composable () -> Unit) {
@@ -217,7 +215,7 @@ private fun Browser(work: Workspace, modifier: Modifier) {
         Spacer(Modifier.fillMaxWidth().height(1.dp).background(c.line))
         Entry(0, "folder", work.current?.name ?: "")
         Entry(1, "grid", "Grid", scene.gridVisible, scene::toggleGrid)
-        Entry(1, "block", if (work.current?.isMesh == true) "Mesh1" else "Body1", scene.bodyVisible, scene::toggleBody)
+        if (work.current?.hasBody == true) Entry(1, "block", if (work.current?.isMesh == true) "Mesh1" else "Body1", scene.bodyVisible, scene::toggleBody)
     }
 }
 
@@ -240,50 +238,12 @@ private fun BoxScope.CubeAndCommand(work: Workspace) {
             ViewCube(scene, Modifier.align(Alignment.Center))
             IconButton("home", "Home view", scene::fit, size = 32.dp)
         }
-        if (work.filletOpen) FilletWindow(work, Modifier.padding(top = 8.dp))
-    }
-}
-
-/** Command window like Fusion's: selection, value, OK and Cancel. */
-@Composable
-private fun FilletWindow(work: Workspace, modifier: Modifier) {
-    val c = LocalPalette.current
-    val focus = LocalFocusManager.current
-    val picked = work.scene.edgeSelected
-    var text by rememberSaveable { mutableStateOf("2") }
-    val value = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it <= 1000 }
-    val ready = picked && value != null && work.current?.canEdit == true
-    fun step(d: Double) { text = Format.number(((value ?: 0.0) + d).coerceIn(0.5, 1000.0)) }
-    fun ok() { if (ready) { focus.clearFocus(); work.fillet(value!!) } }
-    BackHandler { focus.clearFocus(); work.filletOpen = false }
-    Panel(modifier.width(262.dp)) {
-        Box(Modifier.fillMaxWidth().height(32.dp).background(c.bar, Rounded), Alignment.CenterStart) { Label("FILLET", Modifier.padding(start = 12.dp), 12, bold = true) }
-        Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label("Edge", Modifier.width(80.dp))
-            Box(Modifier.weight(1f).height(32.dp).background(if (picked) c.hover else c.raised, Rounded).border(1.dp, if (picked) c.line else c.accent, Rounded), Alignment.Center) {
-                Label(if (picked) "1 selected" else "Select an edge")
-            }
-        }
-        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label("Radius", Modifier.width(72.dp))
-            IconButton("minus", "Smaller", { step(-0.5) })
-            BasicTextField(
-                text, { t -> text = t.filter { it.isDigit() || it == '.' || it == ',' }.take(8) },
-                Modifier.weight(1f).height(34.dp).background(c.raised, Rounded).border(1.dp, if (value != null) c.line else c.warning, Rounded).semantics { contentDescription = "Radius in millimetres" },
-                textStyle = TextStyle(color = c.text, fontSize = 14.sp, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(c.accent),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { ok() },
-                decorationBox = { field -> Box(contentAlignment = Alignment.Center) { field() } })
-            IconButton("plus", "Larger", { step(0.5) })
-        }
-        Row(Modifier.align(Alignment.End).padding(12.dp), Arrangement.spacedBy(8.dp)) {
-            DialogButton(if (work.current?.busy == true) "Working…" else "OK", ::ok, primary = true, enabled = ready)
-            DialogButton("Cancel", { focus.clearFocus(); work.filletOpen = false })
-        }
+        CommandWindow(work, Modifier.padding(top = 8.dp))
     }
 }
 
 @Composable
-private fun NavigationBar(work: Workspace, modifier: Modifier) {
+private fun NavigationBar(work: Workspace, penMode: Boolean, modifier: Modifier) {
     val scene = work.scene
     Panel(modifier) {
         Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
@@ -291,32 +251,8 @@ private fun NavigationBar(work: Workspace, modifier: Modifier) {
             IconButton("plus", "Zoom in", { scene.zoom(1.3f) })
             IconButton("minus", "Zoom out", { scene.zoom(1 / 1.3f) })
             IconButton("grid", "Grid", scene::toggleGrid, lit = scene.gridVisible)
+            if (!penMode) IconButton("wheel", "Commands", scene::openMenu)
         }
-    }
-}
-
-/** Marking menu: pen button, right click or a long press. */
-@Composable
-private fun MarkingMenu(work: Workspace, width: Float, height: Float) {
-    val scene = work.scene
-    val at = scene.menuAt ?: return
-    val c = LocalPalette.current
-    val part = work.current
-    val x = at.x.coerceIn(120f, maxOf(120f, width - 120))
-    val y = at.y.coerceIn(90f, maxOf(90f, height - 90))
-    fun close() { scene.menuAt = null }
-    BackHandler { close() }
-    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } }) {
-        Spacer(Modifier.at((x - 14).dp, (y - 14).dp).size(28.dp).border(2.dp, c.accent, CircleShape))
-        @Composable
-        fun item(name: String, dx: Float, dy: Float, enabled: Boolean, action: () -> Unit) =
-            Pressable({ close(); action() }, Modifier.at((x + dx - 46).dp, (y + dy - 20).dp).size(92.dp, 40.dp), enabled, idle = c.panel, border = c.line) {
-                Label(name, color = if (enabled) c.text else c.off)
-            }
-        item("Fillet", 0f, -58f, part?.canEdit == true) { work.filletOpen = true }
-        item("Fit", 76f, 0f, true, scene::fit)
-        item("Undo", 0f, 58f, part?.canUndo == true, work::undo)
-        item("Clear", -76f, 0f, true, scene::clearSelection)
     }
 }
 
@@ -333,7 +269,7 @@ private fun Timeline(work: Workspace) {
                 itemsIndexed(part?.labels ?: emptyList()) { i, label ->
                     val active = i == part?.step
                     Pressable({ work.goTo(i) }, Modifier.size(40.dp, 38.dp).alpha(if (i > (part?.step ?: 0)) 0.45f else 1f), lit = active, hint = label, idle = c.raised, border = if (active) c.accent else c.line) {
-                        Glyph(if (label.startsWith("Fillet")) "fillet" else "block", c.text, c.accent, 22.dp)
+                        Glyph(if (label.startsWith("Fillet")) "fillet" else if (label == "New file") "file" else "block", c.text, c.accent, 22.dp)
                     }
                 }
             }

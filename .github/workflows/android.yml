@@ -82,8 +82,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { android: 14, api: '34' }     # what the tablet runs now
-    name: emulator (Android ${{ matrix.android }})
+          - { android: 14, api: '34', part: 1 }     # what the tablet runs now
+          - { android: 14, api: '34', part: 2 }     # the same, other half of the test
+    name: emulator (Android ${{ matrix.android }}, part ${{ matrix.part }})
     steps:
       - name: Prepare test
         env:
@@ -107,10 +108,10 @@ jobs:
           profile: pixel_c
           ram-size: 4096M
           emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash device-test.sh test.apk
+          script: bash device-test.sh test.apk ${{ matrix.part }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: emulator-${{ matrix.api }}
+          name: emulator-${{ matrix.api }}-${{ matrix.part }}
           path: emulator-out
           retention-days: 7

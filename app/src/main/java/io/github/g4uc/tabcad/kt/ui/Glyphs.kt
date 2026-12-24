@@ -57,6 +57,9 @@ private class Icon {
     fun draw(name: String) {
         when (name) {
             "block" -> { shape(12f, 3f, 20f, 7f, 12f, 11f, 4f, 7f, filled = true); shape(4f, 7f, 12f, 11f, 12f, 21f, 4f, 17f); shape(20f, 7f, 12f, 11f, 12f, 21f, 20f, 17f) }
+            "cube" -> { shape(12f, 3f, 20f, 7f, 12f, 11f, 4f, 7f); shape(4f, 7f, 12f, 11f, 12f, 21f, 4f, 17f, filled = true); shape(20f, 7f, 12f, 11f, 12f, 21f, 20f, 17f) }
+            "file" -> { shape(6f, 3f, 14f, 3f, 19f, 8f, 19f, 21f, 6f, 21f, filled = true); line(14f, 3f, 14f, 8f, 19f, 8f) }
+            "wheel" -> { circle(12f, 12f, 3f); for ((x, y) in listOf(12f to 4f, 20f to 12f, 12f to 20f, 4f to 12f)) circle(x, y, 2f, solid) }
             "sketch" -> { shape(4f, 8f, 15f, 4f, 20f, 16f, 9f, 20f, filled = true); line(8f, 16f, 14f, 9f) }
             "extrude" -> { shape(4f, 15f, 12f, 12f, 20f, 15f, 12f, 19f, filled = true); line(12f, 12f, 12f, 3f); line(9f, 6f, 12f, 3f, 15f, 6f) }
             "revolve" -> { line(12f, 2f, 12f, 22f); val o = Rect(4f, 8f, 20f, 16f); ink.addOval(o); fill.addOval(o); line(17f, 14f, 20f, 12f, 21f, 16f) }

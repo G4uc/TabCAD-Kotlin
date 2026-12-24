@@ -3,6 +3,7 @@ package io.github.g4uc.tabcad.kt
 import android.annotation.SuppressLint
 import android.content.Context
 import android.opengl.GLSurfaceView
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.widget.FrameLayout
 import java.util.concurrent.atomic.AtomicBoolean
@@ -81,15 +82,18 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
             else -> return true
         }
         var count = 0
+        var contact = 0f
         for (i in 0 until e.pointerCount) {
+            contact = maxOf(contact, e.getTouchMajor(i) / density)
             if (leaving && i == e.actionIndex || count == 10) continue
             points[count * 2] = e.getX(i) / density
             points[count * 2 + 1] = e.getY(i) / density
             ++count
         }
         val tool = tool(e, e.actionIndex)
+        val adds = e.metaState and (KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) != 0
         if (action == 0) scene.touched()
-        scene.perform(Native.viewTouch(scene.handle, action, tool, points, count, button(e), e.eventTime))
+        scene.perform(Native.viewTouch(scene.handle, action, tool, points, count, button(e), adds, contact, e.eventTime))
         describePen(e, tool, if (action >= 2) "up" else "down")
         return true
     }

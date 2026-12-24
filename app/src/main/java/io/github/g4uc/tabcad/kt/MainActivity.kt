@@ -1,6 +1,5 @@
 package io.github.g4uc.tabcad.kt
 
-import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
@@ -13,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,17 +21,15 @@ import androidx.core.view.WindowCompat
 import io.github.g4uc.tabcad.kt.ui.Actions
 import io.github.g4uc.tabcad.kt.ui.BOTTOM_HEIGHT
 import io.github.g4uc.tabcad.kt.ui.CloseAnswer
-import io.github.g4uc.tabcad.kt.ui.DarkPalette
-import io.github.g4uc.tabcad.kt.ui.LightPalette
 import io.github.g4uc.tabcad.kt.ui.MainScreen
 import io.github.g4uc.tabcad.kt.ui.TOP_HEIGHT
+import io.github.g4uc.tabcad.kt.ui.paletteFor
 
 class MainActivity : ComponentActivity(), Actions {
     private val work get() = (application as TabCadApp).workspace
-    private val settings by lazy { getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    override val settings get() = (application as TabCadApp).settings
     private lateinit var view: SceneView
 
-    private var theme by mutableStateOf("") // empty = like the system
     private var dark = false
     override var closing by mutableStateOf<Part?>(null)
     private var saving: Part? = null // the part a file picker was opened for
@@ -50,18 +48,19 @@ class MainActivity : ComponentActivity(), Actions {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         window.isNavigationBarContrastEnforced = false
-        theme = settings.getString("theme", "") ?: ""
         view = SceneView(this, work.scene)
         val controls = ComposeView(this).apply {
             setContent {
                 val system = isSystemInDarkTheme()
-                val now = if (theme.isEmpty()) system else theme == "dark"
-                LaunchedEffect(now) {
-                    dark = now
-                    work.scene.setDark(now)
+                val now = if (settings.theme.isEmpty()) system else settings.theme == "dark"
+                val endless = settings.endlessGrid
+                val contrast = settings.contrast
+                SideEffect { dark = now }
+                LaunchedEffect(now, endless, contrast) {
+                    work.scene.setStyle(now, endless, contrast)
                     WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = !now; isAppearanceLightNavigationBars = !now }
                 }
-                MainScreen(work, this@MainActivity, if (now) DarkPalette else LightPalette)
+                MainScreen(work, this@MainActivity, paletteFor(now, contrast))
             }
         }
         val root = RootView(this, work.scene)
@@ -122,8 +121,7 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     override fun toggleTheme() {
-        theme = if (dark) "light" else "dark"
-        settings.edit().putString("theme", theme).apply()
+        settings.theme = if (dark) "light" else "dark"
     }
 
     // ---- keyboard ----------------------------------------------------------------
@@ -135,11 +133,11 @@ class MainActivity : ComponentActivity(), Actions {
             KeyEvent.KEYCODE_Y -> work.redo()
             KeyEvent.KEYCODE_S -> if (event.isShiftPressed) saveAs(part) else save(part)
             KeyEvent.KEYCODE_O -> open()
-            KeyEvent.KEYCODE_N -> work.newBlock()
+            KeyEvent.KEYCODE_N -> work.newFile()
             KeyEvent.KEYCODE_W -> close(part)
             KeyEvent.KEYCODE_TAB -> work.select(work.parts[(work.parts.indexOf(part) + 1) % work.parts.size])
             else -> return super.onKeyDown(keyCode, event)
-        } else if (keyCode == KeyEvent.KEYCODE_F && part.canEdit) work.filletOpen = true
+        } else if (keyCode == KeyEvent.KEYCODE_F) Command.Fillet.run(work, this)
         else return super.onKeyDown(keyCode, event)
         return true
     }

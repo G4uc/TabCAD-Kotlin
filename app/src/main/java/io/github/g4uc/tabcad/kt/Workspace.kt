@@ -40,12 +40,14 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     var dirty by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var isMesh by mutableStateOf(false)
+    var hasBody by mutableStateOf(true)
     var labels by mutableStateOf(emptyList<String>())
     var step by mutableIntStateOf(0)
     var message by mutableStateOf("")
         private set
     var changes = 0
     var backedUp = -1
+    var autosave: Job? = null
     var closed = false // kernel thread only
     val canUndo get() = !busy && step > 0
     val canRedo get() = !busy && step < labels.size - 1
@@ -53,19 +55,26 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     fun say(text: String) { message = text; trace("message $text") }
 }
 
+/** How the open command would end; [failed] means that it cannot be done with this value. */
+class Preview(val failed: Boolean = false, val searching: Boolean = false, val largest: Double? = null)
+
 class Recent(val uri: Uri, val name: String)
 
 /**
  * The open parts, files and automatic backup. Call it from the UI thread; the slow
  * work happens on one background thread, because the geometry kernel wants it so.
  */
-class Workspace(private val context: Context) {
+class Workspace(private val context: Context, private val settings: Settings) {
     val scene = Scene3D()
     val parts = mutableStateListOf<Part>()
     var current by mutableStateOf<Part?>(null)
         private set
     var problem by mutableStateOf<String?>(null)
-    var filletOpen by mutableStateOf(false)
+    /** The command whose window is open. */
+    var command by mutableStateOf<Command?>(null)
+        private set
+    var preview by mutableStateOf(Preview())
+        private set
     /** Set while the start waits for an answer: open the last parts again (true) or start without them? */
     var reopen by mutableStateOf<CompletableDeferred<Boolean>?>(null)
         private set
@@ -80,6 +89,7 @@ class Workspace(private val context: Context) {
     private val startMark = File(context.filesDir, "starting")
     private val backupLock = Mutex()
     private var backupJob: Job? = null
+    private var previewJob: Job? = null
     private var shown: Part? = null
     private val restored = scope.launch { restore() }
 
@@ -105,13 +115,14 @@ class Workspace(private val context: Context) {
         val labels = Native.labels(handle).toList()
         val step = Native.step(handle)
         val isMesh = Native.isMesh(handle)
+        val hasBody = Native.hasBody(handle)
     }
-    private fun refresh(part: Part, s: Snapshot) { part.labels = s.labels; part.step = s.step; part.isMesh = s.isMesh }
+    private fun refresh(part: Part, s: Snapshot) { part.labels = s.labels; part.step = s.step; part.isMesh = s.isMesh; part.hasBody = s.hasBody }
 
     fun select(part: Part) {
         if (part === current) return
+        closeCommand()
         current = part
-        filletOpen = false
         trace("tabs ${parts.size} current ${part.name}")
         scope.launch {
             val error = onKernel(part, null) { Native.setActive(it, true) }
@@ -127,7 +138,7 @@ class Workspace(private val context: Context) {
     }
     private suspend fun rest(part: Part) { onKernel(part, null) { if (part === current) null else Native.setActive(it, false) } }
 
-    fun newBlock() = create("Untitled", "New block 60 × 40 × 20 mm", Native::newBlock)
+    fun newFile() = create("Untitled", "New file", Native::newFile)
     fun newTestPart() = create("Test part", "Select an edge, then use Fillet", Native::newTestPart)
     private fun create(name: String, message: String, make: () -> Long) = launch { createNow(name, message, make) }
     private suspend fun createNow(name: String, message: String, make: () -> Long) {
@@ -142,7 +153,8 @@ class Workspace(private val context: Context) {
         parts.removeAt(index)
         scope.launch(kernel) { part.closed = true; Native.free(part.handle); File(sessionDir, part.id).delete() }
         if (shown === part) shown = null
-        if (parts.isEmpty()) newBlock()
+        part.autosave?.cancel()
+        if (parts.isEmpty()) newFile()
         else if (current === part) select(parts[index.coerceAtMost(parts.size - 1)])
         scheduleBackup()
     }
@@ -162,16 +174,18 @@ class Workspace(private val context: Context) {
             part.changes++
             part.say(done)
             if (shown === part) scene.contentChanged()
-            if (done.startsWith("Fillet")) filletOpen = false
+            closeCommand()
             scheduleBackup()
+            scheduleAutosave(part)
         }
     }
     fun fillet(radius: Double) {
-        val part = current ?: return
-        val edge = scene.selected
+        val ids = scene.selected.toIntArray()
         val revision = Native.viewRevision(scene.handle)
-        edit(part, "Fillet ${Format.number(radius)} mm applied") { Native.fillet(it, edge, revision, radius) }
+        edit(current ?: return, "Fillet ${Format.number(radius)} mm applied") { Native.fillet(it, ids, revision, radius, false) }
     }
+    fun box(length: Double, width: Double, height: Double) =
+        current?.let { edit(it, "Box created") { doc -> Native.box(doc, length, width, height, false) } }
     fun goTo(step: Int, message: String? = null) {
         val part = current ?: return
         if (step == part.step || step !in part.labels.indices) return
@@ -179,6 +193,59 @@ class Workspace(private val context: Context) {
     }
     fun undo() { current?.let { goTo(it.step - 1, "Undone") } }
     fun redo() { current?.let { goTo(it.step + 1, "Redone") } }
+
+    // ---- commands with a preview ---------------------------------------------------
+
+    fun start(command: Command) { if (command.enabled(this)) this.command = command }
+    fun closeCommand() {
+        if (command == null) return
+        command = null
+        endPreview()
+    }
+    fun endPreview() {
+        previewJob?.cancel()
+        preview = Preview()
+        val part = current ?: return
+        scope.launch {
+            onKernel(part, Unit) { Native.endPreview(it) }
+            if (shown === part) scene.previewChanged(emptyList())
+        }
+    }
+
+    /** Only the newest value counts: a waiting one is dropped, a running one is not shown any more. */
+    private fun startPreview(show: (Long) -> String?, whenFailed: suspend (Part) -> Unit) {
+        val part = current ?: return
+        previewJob?.cancel()
+        previewJob = launch {
+            val error = onKernel(part, null) { show(it) }
+            trace("preview ${error ?: "shown"}")
+            if (error == null) { preview = Preview(); scene.previewChanged(emptyList()) } else whenFailed(part)
+        }
+    }
+    fun previewBox(length: Double, width: Double, height: Double) =
+        startPreview({ Native.box(it, length, width, height, true) }) { preview = Preview(failed = true) }
+
+    fun previewFillet(radius: Double) {
+        val ids = scene.selected.toIntArray()
+        val revision = Native.viewRevision(scene.handle)
+        startPreview({ Native.fillet(it, ids, revision, radius, true) }) { part ->
+            suspend fun works(items: IntArray, r: Double) = onKernel(part, false) { Native.filletWorks(it, items, revision, r) }
+            preview = Preview(failed = true, searching = true)
+            scene.previewChanged(ids.toList())
+            if (ids.size in 2..20) { // which of them are in the way?
+                val wrong = ids.filter { !works(intArrayOf(it), radius) }
+                if (wrong.isNotEmpty()) scene.previewChanged(wrong)
+            }
+            var good = 0.0
+            var bad = radius
+            var tries = 0
+            while (bad - good > maxOf(0.02, bad * 0.01) && ++tries <= 18) { val r = (good + bad) / 2; if (works(ids, r)) good = r else bad = r }
+            val unit = if (good >= 1) 10.0 else 100.0
+            val round = kotlin.math.floor(good * unit) / unit
+            preview = Preview(failed = true, largest = if (round > 0 && works(ids, round)) round else good.takeIf { it > 0 })
+            trace("largest ${preview.largest}")
+        }
+    }
 
     // ---- files -------------------------------------------------------------------
 
@@ -264,23 +331,47 @@ class Workspace(private val context: Context) {
 
     /** Saves to the part's own file when there is one; [then] runs only after success. */
     fun save(part: Part, then: () -> Unit = {}) { part.uri?.let { saveTo(part, it, then) } }
-    fun saveTo(part: Part, uri: Uri, then: () -> Unit = {}) = launch {
-        if (!part.canEdit || part !in parts) return@launch
+    fun saveTo(part: Part, uri: Uri, then: () -> Unit = {}) = launch { saveNow(part, uri, false, then) }
+    private suspend fun saveNow(part: Part, uri: Uri, quiet: Boolean, then: () -> Unit) {
+        if (!part.canEdit || part !in parts) return
         part.busy = true
+        val changes = part.changes
         backup() // a failed write must never cost the only copy
         val ok = write(part, uri, Native.TABCAD)
+        val whole = onKernel(part, true) { Native.timelineSaved(it) }
         part.busy = false
-        if (part !in parts) return@launch
-        if (!ok) { problem = "The file could not be saved. Your part is still open."; return@launch }
+        if (part !in parts) return
+        if (!ok) {
+            if (quiet) { part.say("Autosave failed, use Save"); scheduleAutosave(part) } else problem = "The file could not be saved. Your part is still open."
+            return
+        }
         val name = withContext(Dispatchers.IO) { keepAccess(uri); displayName(uri) }
         part.uri = uri
         part.name = baseName(name)
-        part.dirty = false
-        part.say("Saved")
+        part.dirty = part.changes != changes
+        part.autosave?.cancel()
+        part.autosave = null
+        part.say(if (whole) (if (quiet) "Saved automatically" else "Saved") else "Saved, but the timeline is too large for a file")
         remember(uri, name)
         scheduleBackup()
         then()
     }
+
+    /** Saves a changed part to its own file after the time from the settings. */
+    private fun scheduleAutosave(part: Part) {
+        if (settings.autosave == 0 || part.uri == null || !part.dirty || part.autosave != null) return
+        part.autosave = launch {
+            delay(settings.autosave * 60_000L)
+            while (part.busy) delay(1000)
+            part.autosave = null // from here on nothing may cancel it
+            val uri = part.uri
+            if (uri != null && part.dirty) scope.launch { saveNow(part, uri, true) {} }
+        }
+    }
+    fun autosaveChanged() {
+        for (part in parts) { part.autosave?.cancel(); part.autosave = null; scheduleAutosave(part) }
+    }
+
     fun exportStl(part: Part, uri: Uri) = launch {
         if (part.busy || part !in parts) return@launch
         part.busy = true
@@ -389,6 +480,7 @@ class Workspace(private val context: Context) {
             part.uri = t.optString("uri").takeIf { it.isNotEmpty() }?.let(Uri::parse)
             part.dirty = t.optBoolean("dirty")
             part.backedUp = part.changes
+            scheduleAutosave(part)
             trace("restored ${part.name} dirty ${part.dirty}")
         }
         val kept = parts.map { it.id }.toSet()

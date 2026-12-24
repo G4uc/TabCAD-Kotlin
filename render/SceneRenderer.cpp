@@ -31,8 +31,7 @@ const char* kFaceFrag = R"(
 in vec3 vNormal;
 flat in uint vId;
 uniform bool uIds;
-uniform uint uHover;
-uniform uint uSelected;
+uniform vec3 uColor;
 uniform vec3 uEye;
 uniform vec3 uUp;
 out vec4 color;
@@ -44,10 +43,7 @@ void main() {
     vec3 n = normalize(vNormal);
     float head = max(dot(n, uEye), 0.0);
     float top = max(dot(n, normalize(uEye + uUp * 1.5)), 0.0);
-    vec3 base = vec3(0.66, 0.69, 0.73);
-    if (vId == uSelected) base = vec3(0.35, 0.62, 0.92);
-    else if (vId == uHover) base = vec3(0.62, 0.76, 0.90);
-    color = vec4(base * (0.35 + 0.35 * head + 0.40 * top), 1.0);
+    color = vec4(uColor * (0.35 + 0.35 * head + 0.40 * top), 1.0);
 }
 )";
 
@@ -60,9 +56,6 @@ layout(location=2) in uint aId;
 uniform mat4 uMvp;
 uniform vec2 uViewport;
 uniform float uWidth;
-uniform uint uHover;
-uniform uint uSelected;
-uniform bool uIds;
 uniform float uBias;
 flat out uint vId;
 void main() {
@@ -72,15 +65,12 @@ void main() {
     vec2 d = (b.xy - a.xy) * uViewport;
     float len = length(d);
     d = len > 1e-6 ? d / len : vec2(1.0, 0.0);
-    float w = uWidth;
-    bool marked = aId != 0u && (aId == uSelected || aId == uHover);
-    if (!uIds && marked) w *= 2.4;
     float end = float(gl_VertexID >> 1);
     float side = float(gl_VertexID & 1) * 2.0 - 1.0;
     vec4 p = mix(a, b, end);
     vec2 off = vec2(-d.y, d.x) * side + d * (end * 2.0 - 1.0) * 0.5;
-    p.xy += off * w / uViewport;
-    p.z -= (marked && !uIds) ? uBias * 1.5 : uBias; // pull in front of the adjacent faces
+    p.xy += off * uWidth / uViewport;
+    p.z -= uBias; // pull in front of the adjacent faces
     gl_Position = p;
 }
 )";
@@ -88,17 +78,69 @@ void main() {
 const char* kLineFrag = R"(
 flat in uint vId;
 uniform bool uIds;
-uniform uint uHover;
-uniform uint uSelected;
 uniform vec3 uColor;
 out vec4 color;
 void main() {
     if (uIds) color = vec4(float(vId & 255u), float((vId >> 8) & 255u), float((vId >> 16) & 255u), 255.0) / 255.0;
-    else if (vId != 0u && vId == uSelected) color = vec4(0.05, 0.42, 0.90, 1.0);
-    else if (vId != 0u && vId == uHover) color = vec4(0.25, 0.62, 0.98, 1.0);
     else color = vec4(uColor, 1.0);
 }
 )";
+
+// The whole screen projected onto the ground. With parallel projection every value
+// is linear across it, so four corners are enough.
+const char* kGridVert = R"(
+uniform vec2 uOrigin;
+uniform vec2 uDx;
+uniform vec2 uDy;
+uniform vec2 uDepth;
+out vec2 vAt;
+out float vDepth;
+void main() {
+    vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+    vAt = uOrigin + uDx * c.x + uDy * c.y;
+    vDepth = uDepth.x + uDepth.y * c.y;
+    gl_Position = vec4(c, 0.0, 1.0);
+}
+)";
+
+const char* kGridFrag = R"(
+in vec2 vAt;
+in float vDepth;
+uniform vec2 uBase;  // vAt is relative to this point, which keeps it exact far from the origin
+uniform vec2 uPixel; // millimetres per pixel across the lines of each direction
+uniform float uStep;
+uniform float uMinor;
+uniform float uWidth;
+uniform vec3 uColor;
+out vec4 color;
+float lines(float step) {
+    vec2 mm = abs(fract(vAt / step - 0.5) - 0.5) * step;
+    vec2 c = clamp(uWidth * 0.5 + 0.5 - mm / uPixel, 0.0, 1.0) * (1.0 - smoothstep(0.08, 0.25, uPixel / step)); // too dense at a flat angle
+    return max(c.x, c.y);
+}
+void main() {
+    float a = max(lines(uStep) * uMinor, lines(uStep * 10.0));
+    vec3 rgb = uColor;
+    vec2 axis = clamp(uWidth * 0.8 + 0.5 - abs(vAt + uBase) / uPixel, 0.0, 1.0);
+    if (axis.y > 0.0) { rgb = vec3(0.80, 0.27, 0.25); a = axis.y; }
+    else if (axis.x > 0.0) { rgb = vec3(0.30, 0.62, 0.28); a = axis.x; }
+    if (a < 0.01) discard;
+    color = vec4(rgb, a);
+    gl_FragDepth = clamp(vDepth * 0.5 + 0.5 + 0.0002, 0.0, 1.0); // never cut off, and just behind a face lying on the ground
+}
+)";
+
+struct Look { Vec3 back, face, edge, grid, selectedFace, hoverFace, selected, hover, failed; float width; };
+const Look& look(SceneStyle s) {
+    static const Look light{{0.905f, 0.922f, 0.940f}, {0.66f, 0.69f, 0.73f}, {0.13f, 0.15f, 0.18f}, {0.800f, 0.827f, 0.855f}, {0.35f, 0.62f, 0.92f},
+                            {0.62f, 0.76f, 0.90f}, {0.05f, 0.42f, 0.90f}, {0.25f, 0.62f, 0.98f}, {0.88f, 0.10f, 0.10f}, 1.4f};
+    static const Look dark = [] { Look l = light; l.back = {0.165f, 0.188f, 0.220f}; l.grid = {0.235f, 0.262f, 0.300f}; return l; }();
+    static const Look strongLight{{1, 1, 1}, {0.82f, 0.82f, 0.82f}, {0, 0, 0}, {0.55f, 0.55f, 0.55f}, {0.25f, 0.50f, 1.0f},
+                                  {1.0f, 0.78f, 0.35f}, {0, 0.15f, 1.0f}, {0.90f, 0.40f, 0}, {0.85f, 0, 0}, 2.2f};
+    static const Look strongDark{{0, 0, 0}, {0.40f, 0.40f, 0.40f}, {1, 1, 1}, {0.42f, 0.42f, 0.42f}, {0.10f, 0.50f, 1.0f},
+                                 {0.80f, 0.62f, 0.10f}, {0.20f, 0.80f, 1.0f}, {1.0f, 0.82f, 0}, {1.0f, 0.25f, 0.25f}, 2.2f};
+    return s.contrast ? (s.dark ? strongDark : strongLight) : s.dark ? dark : light;
+}
 
 GLuint compile(GLenum type, const char* body) {
     const char* parts[] = {kHeader, body};
@@ -140,14 +182,20 @@ SceneRenderer::Program SceneRenderer::build(const char* vertex, const char* frag
     p.id = id;
     p.mvp = glGetUniformLocation(id, "uMvp");
     p.ids = glGetUniformLocation(id, "uIds");
-    p.hover = glGetUniformLocation(id, "uHover");
-    p.selected = glGetUniformLocation(id, "uSelected");
     p.eye = glGetUniformLocation(id, "uEye");
     p.up = glGetUniformLocation(id, "uUp");
     p.viewport = glGetUniformLocation(id, "uViewport");
     p.width = glGetUniformLocation(id, "uWidth");
     p.color = glGetUniformLocation(id, "uColor");
     p.bias = glGetUniformLocation(id, "uBias");
+    p.origin = glGetUniformLocation(id, "uOrigin");
+    p.dx = glGetUniformLocation(id, "uDx");
+    p.dy = glGetUniformLocation(id, "uDy");
+    p.depth = glGetUniformLocation(id, "uDepth");
+    p.base = glGetUniformLocation(id, "uBase");
+    p.pixel = glGetUniformLocation(id, "uPixel");
+    p.step = glGetUniformLocation(id, "uStep");
+    p.minor = glGetUniformLocation(id, "uMinor");
     return p;
 }
 
@@ -155,27 +203,31 @@ void SceneRenderer::init() {
     *this = SceneRenderer();
     m_faces = build(kFaceVert, kFaceFrag);
     m_lines = build(kLineVert, kLineFrag);
-    for (Buffer* b : {&m_faceBuffer, &m_lineBuffer, &m_gridBuffer}) {
+    m_grid = build(kGridVert, kGridFrag);
+    for (Buffer* b : {&m_faceBuffer, &m_lineBuffer, &m_gridBuffer, &m_previewFaces, &m_previewLines}) {
         glGenVertexArrays(1, &b->vao);
         glGenBuffers(1, &b->vbo);
     }
+    glGenVertexArrays(1, &m_emptyVao);
 }
 
 void SceneRenderer::setMesh(const Mesh& mesh) {
-    glBindVertexArray(m_faceBuffer.vao);
-    glBindBuffer(GL_ARRAY_BUFFER, m_faceBuffer.vbo);
-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(mesh.triangles.size() * sizeof(TriVertex)), mesh.triangles.data(), GL_STATIC_DRAW);
-    m_faceBuffer.count = int(mesh.triangles.size());
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(TriVertex), at(offsetof(TriVertex, p)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(TriVertex), at(offsetof(TriVertex, n)));
-    glEnableVertexAttribArray(2);
-    glVertexAttribIPointer(2, 1, GL_UNSIGNED_INT, sizeof(TriVertex), at(offsetof(TriVertex, id)));
+    uploadFaces(m_faceBuffer, mesh.triangles);
     uploadLines(m_lineBuffer, mesh.segments);
+    const auto index = [](const auto& items, Ranges& ranges) { // items with the same id follow each other
+        ranges.clear();
+        for (size_t i = 0; i < items.size(); ++i) {
+            Range& r = ranges[items[i].id];
+            if (!r.count) r.first = int(i);
+            ++r.count;
+        }
+    };
+    index(mesh.triangles, m_faceRanges);
+    index(mesh.segments, m_edgeRanges);
 
     // Ground grid on the XY plane, about ten times the size of the part.
-    const float reach = std::max({std::abs(mesh.min[0]), std::abs(mesh.max[0]), std::abs(mesh.min[1]), std::abs(mesh.max[1]), 1.f});
+    const float size = std::max({std::abs(mesh.min[0]), std::abs(mesh.max[0]), std::abs(mesh.min[1]), std::abs(mesh.max[1])});
+    const float reach = mesh.triangles.empty() ? 50.f : std::max(size, 1.f);
     const float step = std::pow(10.f, std::floor(std::log10(reach * 0.7f)));
     const int n = 10 * int(std::ceil(reach * 1.5f / (step * 10.f)));
     std::vector<Segment> grid;
@@ -187,66 +239,143 @@ void SceneRenderer::setMesh(const Mesh& mesh) {
     uploadLines(m_gridBuffer, grid);
 }
 
+void SceneRenderer::setPreview(const Mesh* mesh) {
+    m_preview = mesh;
+    uploadFaces(m_previewFaces, mesh ? mesh->triangles : std::vector<TriVertex>());
+    uploadLines(m_previewLines, mesh ? mesh->segments : std::vector<Segment>());
+}
+
+void SceneRenderer::uploadFaces(Buffer& b, const std::vector<TriVertex>& triangles) {
+    glBindVertexArray(b.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, b.vbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(triangles.size() * sizeof(TriVertex)), triangles.data(), GL_STATIC_DRAW);
+    b.count = int(triangles.size());
+    for (GLuint i = 0; i < 3; ++i) glEnableVertexAttribArray(i);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(TriVertex), at(offsetof(TriVertex, p)));
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(TriVertex), at(offsetof(TriVertex, n)));
+    glVertexAttribIPointer(2, 1, GL_UNSIGNED_INT, sizeof(TriVertex), at(offsetof(TriVertex, id)));
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+// OpenGL ES 3.0 cannot start at a later instance, so the pointers move instead.
+void SceneRenderer::pointLines(int first) {
+    const size_t start = size_t(first) * sizeof(Segment);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Segment), at(start + offsetof(Segment, a)));
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Segment), at(start + offsetof(Segment, b)));
+    glVertexAttribIPointer(2, 1, GL_UNSIGNED_INT, sizeof(Segment), at(start + offsetof(Segment, id)));
+}
+
 void SceneRenderer::uploadLines(Buffer& b, const std::vector<Segment>& segments) {
     glBindVertexArray(b.vao);
     glBindBuffer(GL_ARRAY_BUFFER, b.vbo);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(segments.size() * sizeof(Segment)), segments.data(), GL_STATIC_DRAW);
     b.count = int(segments.size());
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Segment), at(offsetof(Segment, a)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Segment), at(offsetof(Segment, b)));
-    glEnableVertexAttribArray(2);
-    glVertexAttribIPointer(2, 1, GL_UNSIGNED_INT, sizeof(Segment), at(offsetof(Segment, id)));
-    for (GLuint i = 0; i < 3; ++i) glVertexAttribDivisor(i, 1);
+    for (GLuint i = 0; i < 3; ++i) { glEnableVertexAttribArray(i); glVertexAttribDivisor(i, 1); }
+    pointLines(0);
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
-void SceneRenderer::drawLines(const Mat4& mvp, Vec2 px, float width, bool ids, std::uint32_t hover, std::uint32_t selected,
-                              Vec3 color, float bias, const Buffer& b) {
-    if (!b.count) return;
-    glUseProgram(m_lines.id);
-    glUniformMatrix4fv(m_lines.mvp, 1, GL_FALSE, mvp.m);
-    glUniform1i(m_lines.ids, ids);
-    glUniform2f(m_lines.viewport, px.x, px.y);
-    glUniform1f(m_lines.width, width);
-    glUniform3f(m_lines.color, color.x, color.y, color.z);
-    glUniform1f(m_lines.bias, bias);
-    glUniform1ui(m_lines.hover, hover);
-    glUniform1ui(m_lines.selected, selected);
+void SceneRenderer::drawFaces(const Frame& f, Vec3 color, const Buffer& b, Range r) {
+    if (!r.count) return;
+    glUseProgram(m_faces.id);
+    glUniformMatrix4fv(m_faces.mvp, 1, GL_FALSE, f.mvp.m);
+    glUniform1i(m_faces.ids, f.ids);
+    glUniform3f(m_faces.color, color.x, color.y, color.z);
+    glUniform3f(m_faces.eye, f.eye.x, f.eye.y, f.eye.z);
+    glUniform3f(m_faces.up, f.up.x, f.up.y, f.up.z);
     glBindVertexArray(b.vao);
-    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, b.count);
+    glDrawArrays(GL_TRIANGLES, r.first, r.count);
     glBindVertexArray(0);
 }
 
-void SceneRenderer::drawBody(const Camera& cam, const Mat4& mvp, Vec2 px, float lineWidth, bool ids, std::uint32_t hover,
-                             std::uint32_t selected, bool body) {
-    glViewport(0, 0, GLsizei(px.x), GLsizei(px.y));
+void SceneRenderer::drawLines(const Frame& f, Vec3 color, float width, float bias, const Buffer& b, Range r) {
+    if (!r.count) return;
+    glUseProgram(m_lines.id);
+    glUniformMatrix4fv(m_lines.mvp, 1, GL_FALSE, f.mvp.m);
+    glUniform1i(m_lines.ids, f.ids);
+    glUniform2f(m_lines.viewport, f.px.x, f.px.y);
+    glUniform1f(m_lines.width, width);
+    glUniform3f(m_lines.color, color.x, color.y, color.z);
+    glUniform1f(m_lines.bias, bias);
+    glBindVertexArray(b.vao);
+    if (r.first) { glBindBuffer(GL_ARRAY_BUFFER, b.vbo); pointLines(r.first); }
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, r.count);
+    if (r.first) { pointLines(0); glBindBuffer(GL_ARRAY_BUFFER, 0); }
+    glBindVertexArray(0);
+}
+
+void SceneRenderer::begin(const Frame& f) {
+    glViewport(0, 0, GLsizei(f.px.x), GLsizei(f.px.y));
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (!body) return;
-    const Vec3 eye = cam.direction(), up = cam.up();
-    glUseProgram(m_faces.id);
-    glUniformMatrix4fv(m_faces.mvp, 1, GL_FALSE, mvp.m);
-    glUniform1i(m_faces.ids, ids);
-    glUniform1ui(m_faces.hover, hover);
-    glUniform1ui(m_faces.selected, selected);
-    glUniform3f(m_faces.eye, eye.x, eye.y, eye.z);
-    glUniform3f(m_faces.up, up.x, up.y, up.z);
-    glBindVertexArray(m_faceBuffer.vao);
-    glDrawArrays(GL_TRIANGLES, 0, m_faceBuffer.count);
-    drawLines(mvp, px, lineWidth, ids, hover, selected, {0.13f, 0.15f, 0.18f}, 0.0008f, m_lineBuffer);
 }
 
-void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, std::uint32_t hover, std::uint32_t selected, SceneStyle style) {
-    if (style.dark) glClearColor(0.165f, 0.188f, 0.220f, 1.f);
-    else glClearColor(0.905f, 0.922f, 0.940f, 1.f);
-    const Mat4 mvp = cam.viewProjection(px);
-    drawBody(cam, mvp, px, 1.4f * density, false, hover, selected, style.body);
-    if (style.grid)
-        drawLines(mvp, px, 0.7f * density, false, 0, 0, style.dark ? Vec3{0.235f, 0.262f, 0.300f} : Vec3{0.800f, 0.827f, 0.855f}, 0.f, m_gridBuffer);
+void SceneRenderer::drawBody(const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines) {
+    drawFaces(f, face, faces, {0, faces.count});
+    drawLines(f, edge, lineWidth, 0.0008f, lines, {0, lines.count});
+}
+
+void SceneRenderer::drawMarks(const Frame& f, float density, const Marks& marks, SceneStyle style) {
+    const Look& l = look(style);
+    const auto range = [](const Ranges& r, std::uint32_t id) { const auto i = r.find(id); return i == r.end() ? Range() : i->second; };
+    const auto mark = [&](std::uint32_t id, Vec3 face, Vec3 edge, float width, float bias) {
+        if (id & kEdgeBit) drawLines(f, edge, width * density, bias, m_lineBuffer, range(m_edgeRanges, id));
+        else if (id && !m_preview) drawFaces(f, face, m_faceBuffer, range(m_faceRanges, id)); // the previewed body has other faces
+    };
+    const float thick = l.width * 2.4f;
+    for (const auto id : marks.selected) mark(id, l.selectedFace, l.selected, m_preview ? l.width : thick, 0.0012f);
+    for (const auto id : marks.failed) mark(id, l.failed, l.failed, thick, 0.0014f);
+    const bool known = std::find(marks.selected.begin(), marks.selected.end(), marks.hover) != marks.selected.end();
+    if (known && !m_preview) return;
+    if (m_preview) glDisable(GL_DEPTH_TEST); // the edge may be inside the new shape now
+    mark(marks.hover, l.hoverFace, l.hover, m_preview ? l.width * 1.4f : thick, 0.0016f);
+    glEnable(GL_DEPTH_TEST);
+}
+
+void SceneRenderer::drawEndlessGrid(const Camera& cam, const Frame& f, float density, Vec3 color) {
+    const Vec3 d = cam.direction(), r = cam.right(), u = cam.up();
+    if (std::abs(d.z) < 0.01f) return; // seen from the side the ground is only a line
+    const float hy = cam.halfHeight, hx = hy * f.px.x / std::max(1.f, f.px.y);
+    const float back = -cam.target.z / d.z, perY = -u.z * hy / d.z; // along the view, from the target to the ground
+    const Vec3 middle = cam.target + d * back, dx = r * hx, dy = u * hy + d * perY;
+    const float mm = 2 * hy / std::max(1.f, f.px.y), closest = 10 * density * mm; // lines are at least 10 dp apart
+    const float step = std::pow(10.f, std::ceil(std::log10(closest) - 1e-4f));
+    const float block = step * 10, bx = std::round(middle.x / block) * block, by = std::round(middle.y / block) * block;
+    glUseProgram(m_grid.id);
+    glUniform2f(m_grid.origin, middle.x - bx, middle.y - by);
+    glUniform2f(m_grid.dx, dx.x, dx.y);
+    glUniform2f(m_grid.dy, dy.x, dy.y);
+    glUniform2f(m_grid.depth, -back / cam.depth(), -perY / cam.depth());
+    glUniform2f(m_grid.base, bx, by);
+    glUniform2f(m_grid.pixel, 2 * std::hypot(dx.x / f.px.x, dy.x / f.px.y), 2 * std::hypot(dx.y / f.px.x, dy.y / f.px.y));
+    glUniform1f(m_grid.step, step);
+    glUniform1f(m_grid.minor, std::clamp(std::log10(step / closest), 0.f, 1.f)); // fades in, so zooming never jumps
+    glUniform1f(m_grid.width, density);
+    glUniform3f(m_grid.color, color.x, color.y, color.z);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+    glDepthMask(GL_FALSE);
+    glBindVertexArray(m_emptyVao);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindVertexArray(0);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+}
+
+void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style) {
+    const Look& l = look(style);
+    const Frame f{cam.viewProjection(px), px, cam.direction(), cam.up(), false};
+    glClearColor(l.back.x, l.back.y, l.back.z, 1.f);
+    begin(f);
+    if (style.body) {
+        drawBody(f, l.face, l.edge, l.width * density, m_preview ? m_previewFaces : m_faceBuffer, m_preview ? m_previewLines : m_lineBuffer);
+        drawMarks(f, density, marks, style);
+    }
+    if (style.grid && style.endless) drawEndlessGrid(cam, f, density, l.grid);
+    else if (style.grid) drawLines(f, l.grid, 0.7f * density, -0.0004f, m_gridBuffer, {0, m_gridBuffer.count});
 }
 
 std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radius, float density, SceneStyle style) {
@@ -279,7 +408,9 @@ std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radiu
     crop.m[13] = -cy * crop.m[5];
     glDisable(GL_DITHER);
     glClearColor(0, 0, 0, 0);
-    drawBody(cam, crop * cam.viewProjection(px), {float(n), float(n)}, 2.f * density, true, 0, 0, true);
+    const Frame f{crop * cam.viewProjection(px), {float(n), float(n)}, cam.direction(), cam.up(), true};
+    begin(f);
+    drawBody(f, {}, {}, 2.f * density, m_faceBuffer, m_lineBuffer);
     std::vector<unsigned char> buf(size_t(n) * n * 4);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, n, n, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());

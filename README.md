@@ -15,10 +15,14 @@ Compose on top of a small C++ core.
 ## Features so far
 
 - Fusion-style layout with light and dark themes
-- Several parts open at once in tabs, automatic backup, recent files
+- High contrast mode, infinite grid, view cube with sides, edges and corners
+- Several parts open at once in tabs, automatic backup, autosave, recent files
 - Opens `.tabcad`, `.brep` and `.stl` (view only), saves `.tabcad`, exports STL
-- Edge and face selection by pen, finger or mouse, robust fillet, timeline
-- Pen hover, pen button and palm rejection through standard Android events
+- The whole timeline is saved in the `.tabcad` file
+- Selection by pen, finger or mouse; hold one finger on the screen to select several
+- Box and robust fillet with a live preview
+- Pen hover, pen button with a customisable menu, and palm rejection through
+  standard Android events; everything also works without a pen
 
 Sketching, extrude and the other modelling tools come next.
 

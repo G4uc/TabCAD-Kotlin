@@ -5,7 +5,8 @@ import android.util.Log
 
 /** Open parts live as long as the process, so a new window finds them as they were. */
 class TabCadApp : Application() {
-    val workspace by lazy { Workspace(this) }
+    val settings by lazy { Settings(this) }
+    val workspace by lazy { Workspace(this, settings) }
 }
 
 /** Off unless switched on with `adb shell setprop log.tag.TabCAD DEBUG`. */
