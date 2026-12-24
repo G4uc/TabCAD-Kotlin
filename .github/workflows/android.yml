@@ -85,6 +85,7 @@ jobs:
           - { android: 14, api: '34', part: 1 }     # what the tablet runs now
           - { android: 14, api: '34', part: 2 }     # the same, other parts of the test
           - { android: 14, api: '34', part: 3 }
+          - { android: 14, api: '34', part: 4 }
     name: emulator (Android ${{ matrix.android }}, part ${{ matrix.part }})
     steps:
       - name: Prepare test

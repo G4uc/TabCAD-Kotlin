@@ -14,11 +14,15 @@ Kotlin and Jetpack Compose on top of a small C++ core.
 
 **Sketch**
 - Line, rectangle, circle, arc, polygon, slot, point; trim, fillet, mirror, project edges of the body
+- Freehand drawing with a thin or a thick pen: strokes become smooth lines and arcs, thick ones can be extruded at once
 - Constraints and dimensions, also with expressions; closed areas are found automatically
 
 **Model**
-- Extrude, revolve, sweep, loft, box, shell, fillet, chamfer; join, cut, intersect, new body
-- Live preview, and the largest radius that works when a fillet is too large
+- Extrude with taper, revolve, sweep, loft, box, shell, fillet, chamfer; join, cut, intersect, new body
+- Real metric threads with a clearance for printing, move and copy, arrows to pull in the view
+- Measure faces, edges, corners and what is between them
+- Several bodies; folders and components in the browser
+- Live preview, and the largest value that works when a fillet or a wall is too large
 - Parameters with expressions such as `width / 2 + 3 mm`
 - Timeline: edit, suppress, delete or insert steps; everything after them follows
 
@@ -29,7 +33,8 @@ Kotlin and Jetpack Compose on top of a small C++ core.
 **Tablet**
 - Pen hover, pen button with a customisable menu, palm rejection through standard Android events;
   everything also works without a pen
-- Hold one finger on the screen to select several items
+- Hold one finger on the screen to select several items, for right- and left-handed people
+- A small number keypad instead of the keyboard
 - View cube with sides, edges and corners, infinite grid, light, dark and high contrast themes
 - Several parts open at once in tabs, automatic backup, autosave, recent files
 - Opens `.tabcad`, `.brep` and `.stl` (view only)
