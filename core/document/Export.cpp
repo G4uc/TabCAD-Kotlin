@@ -121,11 +121,12 @@ std::string threeMfBytes(const Indexed& m) {
 }
 } // namespace
 
+// Finer than a printer can print would only make the file large.
 std::shared_ptr<const Mesh> meshFor(const TopoDS_Shape& shape, Quality quality) {
     switch (quality) {
-    case Quality::Coarse: return buildMesh(shape, 0.2, 0.5);
-    case Quality::Fine: return buildMesh(shape, 0.01, 0.1);
-    default: return buildMesh(shape);
+    case Quality::Coarse: return buildMesh(shape, 0.3, 0.6);
+    case Quality::Fine: return buildMesh(shape, 0.02, 0.2);
+    default: return buildMesh(shape, 0.1, 0.35);
     }
 }
 

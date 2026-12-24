@@ -4,7 +4,9 @@
 
 namespace tabcad {
 namespace {
-constexpr float kFingerRadius = 14, kPenRadius = 6, kMouseRadius = 5; // dp
+constexpr float kFingerRadius = 20, kPenRadius = 12, kMouseRadius = 8; // dp, for picking; see also SceneRenderer::pick()
+constexpr float kFingerReach = 14, kPenReach = 8, kMouseReach = 7;    // dp, in a sketch
+constexpr float kFreeSide = 40;                                       // dp, from the pen to a finger of the other hand
 constexpr float kFingerSlop = 9, kPenSlop = 5;                        // dp
 constexpr float kBigTouch = 140;                                      // dp, 22 mm: the side of a hand
 constexpr float kHandReach = 500;                                     // dp, 8 cm: from the pen tip to the resting hand
@@ -195,7 +197,7 @@ unsigned View::sketchPen(Action action, const std::vector<Vec2>& points, bool ad
 // ---- input ----------------------------------------------------------------------
 
 unsigned View::request(Vec2 at, float radius, PickKind kind, bool add) {
-    if (m_editor && !m_picking) return kind == PickKind::Select ? sketchTap(at, add, radius) : 0;
+    if (m_editor && !m_picking) return kind == PickKind::Select ? sketchTap(at, add, radius == kFingerRadius ? kFingerReach : kPenReach) : 0;
     const Request r{true, at, radius, kind, add || m_adding};
     if (kind == PickKind::Select) {
         if (m_taps.size() < 8) m_taps.push_back(r);
@@ -224,11 +226,20 @@ unsigned View::penButton(bool down, Vec2 at) {
 
 // One finger that stays in place, on purpose and not as a part of the hand with the pen.
 bool View::resting(std::int64_t ms) const {
+    if (m_isFree && m_touchCount) return !m_dragging;
     return (m_touchCount == 1 || m_second) && !m_dragging && !m_isHand && ms - m_downSince >= kRestMs;
 }
 bool View::handNear(Vec2 pen) const {
     const Vec2 d = m_downAt - pen;
     return m_penCame - m_downSince < kTogetherMs && d.y > 0 && length(d) < kHandReach;
+}
+bool View::onFreeSide(Vec2 pen) const { return (m_leftHanded ? m_downAt.x - pen.x : pen.x - m_downAt.x) > kFreeSide; }
+void View::penNear(Vec2 pen, std::int64_t ms) {
+    if (m_touchCount && !m_isHand && !m_isFree) { if (onFreeSide(pen)) m_isFree = true; else if (handNear(pen)) m_isHand = true; }
+    // Android drops the fingers when the pen comes. One on the free side is most likely still there.
+    if (m_goneAt == kLongAgo || !onFreeSide(pen)) return;
+    if (m_goneByAndroid ? ms - m_goneAt < 400 : ms - m_goneAt < 150 && std::abs(m_goneAt - m_penCame) < 150) m_heldUntil = ms + kKeepMs;
+    if (ms > m_goneAt) m_goneAt = kLongAgo;
 }
 unsigned View::updateHold(std::int64_t ms) {
     const bool rests = resting(ms);
@@ -246,7 +257,8 @@ unsigned View::later(std::int64_t ms) {
 }
 
 void View::cancel(std::int64_t ms) {
-    m_cancelledAt = resting(ms) ? ms : kLongAgo;
+    m_goneAt = m_touchCount && !m_dragging && !m_isHand ? ms : kLongAgo;
+    m_goneByAndroid = true;
     m_touchCount = 0;
     m_dragging = m_second = m_ignoreTouch = false;
 }
@@ -256,8 +268,8 @@ unsigned View::touch(Action action, Tool tool, const std::vector<Vec2>& points, 
     if (isPen) penSeen(ms);
     Lock l(m_mutex);
     unsigned change = 0;
-    if (action == Action::Cancel && isPen) { m_penContact = m_penDragging = m_penButtonDown = false; if (m_editor) change = sketchPen(action, points, false, kPenRadius + 2); }
-    else if (action == Action::Cancel) { cancel(ms); if (m_editor && m_stroke) change = sketchPen(action, points, false, kFingerRadius); }
+    if (action == Action::Cancel && isPen) { m_penContact = m_penDragging = m_penButtonDown = false; if (m_editor) change = sketchPen(action, points, false, kPenReach); }
+    else if (action == Action::Cancel) { cancel(ms); if (m_editor && m_stroke) change = sketchPen(action, points, false, kFingerReach); }
     else if (isPen) change = pen(action, points, extra, ms);
     else if (tool == Tool::Finger) change = finger(action, points, extra, ms);
     else change = mouse(action, points, extra);
@@ -269,7 +281,7 @@ unsigned View::pen(Action action, const std::vector<Vec2>& points, Extra extra, 
     const bool draws = m_editor && !m_picking;
     if (action == Action::Up || points.empty()) {
         if (draws && m_stroke) {
-            change = sketchPen(action, points, false, kPenRadius + 2);
+            change = sketchPen(action, points, false, kPenReach);
             if (m_heldUntil > ms) m_heldUntil = ms + kKeepMs;
         } else if (m_penContact && !m_penDragging && !m_penButtonDown) {
             change = request(m_pressAt, kPenRadius, PickKind::Select, m_penAdds || extra.add);
@@ -279,21 +291,18 @@ unsigned View::pen(Action action, const std::vector<Vec2>& points, Extra extra, 
         return change;
     }
     const Vec2 at = points[0];
-    if (m_touchCount && handNear(at)) m_isHand = true;
+    penNear(at, ms);
     if (action == Action::Down) {
         m_penContact = true;
         m_penDragging = m_penButtonDown; // the menu was opened just before the tip came down
         m_pressAt = at;
-        const bool taken = ms - m_cancelledAt < 150 && !handNear(at);
-        m_cancelledAt = kLongAgo;
-        if (taken) m_heldUntil = ms + kKeepMs;
         m_penAdds = ms < m_heldUntil || resting(ms);
         m_holdUsed = m_holdUsed || m_penAdds;
     }
     if (length(at - m_pressAt) > kPenSlop) m_penDragging = true;
     if (extra.button != m_penButtonDown) { change |= penButton(extra.button, at); m_penDragging = true; }
     if (m_penButtonDown) return change;
-    if (draws) return change | sketchPen(action, points, m_penAdds || extra.add, kPenRadius + 2);
+    if (draws) return change | sketchPen(action, points, m_penAdds || extra.add, kPenReach);
     return change | request(at, kPenRadius, PickKind::Hover);
 }
 
@@ -304,13 +313,13 @@ unsigned View::hover(Tool tool, Vec2 at, bool inRange, bool button, std::int64_t
     if (!inRange) { m_penButtonDown = m_penButtonDown && isPen && button; m_pick.pending = false; if (m_editor) { m_editor->leave(); return setHover(0) | Drawing; } return setHover(0); }
     unsigned change = 0;
     if (isPen) {
-        if (m_touchCount && handNear(at)) m_isHand = true;
+        penNear(at, ms);
         change = penButton(button, at) | updateHold(ms);
         if (m_penButtonDown) return change;
     }
     if (Dot p; m_editor && !m_picking) {
         if (!drawsAt(at, p)) return change;
-        m_editor->setReach(isPen ? kPenRadius + 2 : kMouseRadius + 2);
+        m_editor->setReach(isPen ? kPenReach : kMouseReach);
         m_editor->hover(p, dpSize());
         return change | Drawing;
     }
@@ -319,24 +328,28 @@ unsigned View::hover(Tool tool, Vec2 at, bool inRange, bool button, std::int64_t
 
 unsigned View::finger(Action action, const std::vector<Vec2>& points, Extra extra, std::int64_t ms) {
     if (action == Action::Down && points.size() == 1) {
-        m_dragging = m_ignoreTouch = m_second = m_holdUsed = m_isHand = false;
+        m_dragging = m_ignoreTouch = m_second = m_holdUsed = m_isHand = m_isFree = false;
         m_touchCount = 0;
-        m_heldUntil = m_cancelledAt = kLongAgo;
+        m_goneAt = kLongAgo;
+        if (!penActive(ms)) m_heldUntil = kLongAgo; // otherwise it may be the hand with the pen
         m_downAt = points[0];
         m_downSince = ms;
     }
     m_isHand = m_isHand || extra.contact > kBigTouch;
+    if (extra.contact > kBigTouch && points.size() == 1) m_isFree = false;
     if (penActive(ms)) m_ignoreTouch = true;
     if (m_ignoreTouch) { // never turns or selects, but it can still rest while the pen taps
+        if (points.empty() && m_touchCount == 1 && !m_dragging && !m_isHand) { m_goneAt = ms; m_goneByAndroid = false; }
         m_touchCount = points.size();
-        if (points.size() != 1 || length(points[0] - m_downAt) > 2 * kFingerSlop) m_dragging = true;
+        if (points.empty() || points.size() == 1 || !m_isFree) // the hand with the pen may land beside the finger that holds
+            if (points.size() != 1 || length(points[0] - m_downAt) > (m_isFree ? 3 : 2) * kFingerSlop) m_dragging = true;
         m_second = false;
         return 0;
     }
 
     if (m_editor && !m_picking && m_fingerDraws) { // one finger draws, a second one takes over the view
-        if (action == Action::Down && points.size() == 1) { m_touchCount = 1; return sketchPen(action, points, extra.add, kFingerRadius); }
-        if (m_stroke && points.size() <= 1) { if (points.empty()) m_touchCount = 0; return sketchPen(points.empty() ? Action::Up : Action::Move, points, false, kFingerRadius); }
+        if (action == Action::Down && points.size() == 1) { m_touchCount = 1; return sketchPen(action, points, extra.add, kFingerReach); }
+        if (m_stroke && points.size() <= 1) { if (points.empty()) m_touchCount = 0; return sketchPen(points.empty() ? Action::Up : Action::Move, points, false, kFingerReach); }
         if (m_stroke) { m_editor->cancelStroke(); m_stroke = false; m_dragging = true; m_touchCount = 0; }
         else if (points.size() <= 1) { m_touchCount = points.size(); return 0; } // what is left of a gesture
     }
@@ -386,7 +399,7 @@ unsigned View::finger(Action action, const std::vector<Vec2>& points, Extra extr
 }
 
 unsigned View::mouse(Action action, const std::vector<Vec2>& points, Extra extra) {
-    if (m_editor && !m_picking && (m_stroke || (action == Action::Down && !extra.button))) return sketchPen(action, points, extra.add, kMouseRadius + 2);
+    if (m_editor && !m_picking && (m_stroke || (action == Action::Down && !extra.button))) return sketchPen(action, points, extra.add, kMouseReach);
     if (action == Action::Up || points.empty()) return m_penDragging ? 0u : request(m_pressAt, kMouseRadius, PickKind::Select, extra.add);
     const Vec2 at = points[0];
     if (action == Action::Down) {
@@ -478,14 +491,16 @@ void View::draw() {
     SceneStyle style;
     Marks marks;
     GridPlane plane;
+    bool usedAreas;
     {
         Lock l(m_mutex);
+        usedAreas = m_pickable & PickUsed;
         if (m_editor) plane = {m_origin, m_x, m_y, true};
         camera = m_camera;
         style = m_style;
         if (m_marksRevision == m_uploaded) marks = m_marks;
     }
-    m_renderer.draw(camera, m_px, m_density, marks, style, plane);
+    m_renderer.draw(camera, m_px, m_density, marks, style, plane, usedAreas);
 }
 
 } // namespace tabcad

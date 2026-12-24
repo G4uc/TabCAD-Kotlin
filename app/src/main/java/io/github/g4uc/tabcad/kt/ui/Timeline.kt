@@ -47,9 +47,10 @@ fun Timeline(work: Workspace) {
                 IconButton("last", "Go to the end", { work.goTo(last) }, enabled = free && now < last, size = 34.dp)
             }
             val steps = rememberLazyListState()
-            LaunchedEffect(now) { steps.animateScrollToItem(now) }
+            val hidden = if (part?.steps?.firstOrNull()?.kind == "new") 1 else 0 // an empty file is no step of its own
+            LaunchedEffect(now) { steps.animateScrollToItem(maxOf(0, now - hidden)) }
             LazyRow(Modifier.weight(1f), steps, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                itemsIndexed(part?.steps ?: emptyList()) { i, step -> StepButton(work, i, step, i == now, i > now, free) }
+                itemsIndexed(part?.steps.orEmpty().drop(hidden)) { k, step -> (k + hidden).let { i -> StepButton(work, i, step, i == now, i > now, free) } }
             }
             Label(part?.message ?: "", Modifier.widthIn(max = 330.dp), 12, c.dim)
             Spacer(Modifier.size(1.dp, 24.dp).background(c.line))
@@ -68,7 +69,7 @@ private fun StepButton(work: Workspace, i: Int, step: StepInfo, marker: Boolean,
     val edited = work.form?.step == i || work.sketch?.step == i
     Box {
         Pressable({ open = true }, Modifier.size(40.dp, 38.dp).alpha(if (later || step.suppressed) 0.45f else 1f), free, marker || edited, step.label + if (wrong) ", has a problem" else "", c.raised, if (wrong) c.warning else if (marker || edited) c.accent else c.line) {
-            Glyph(if (step.kind == "new") "file" else kind?.glyph ?: "block", c.text, if (wrong) c.warning else c.accent, 22.dp)
+            Glyph(kind?.glyph ?: "block", c.text, if (wrong) c.warning else c.accent, 22.dp)
             if (step.suppressed) Glyph("close", c.warning, c.warning, 34.dp)
             if (wrong) Glyph("warning", c.warning, c.warning, 15.dp, Modifier.align(Alignment.TopEnd))
         }

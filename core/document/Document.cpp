@@ -81,6 +81,11 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
     auto all = std::make_shared<Mesh>(*buildMesh(body.shape));
     m_areas.clear();
     m_curves.clear();
+    std::vector<TriVertex> used;
+    const auto isUsed = [&](size_t from, const std::string& name) {
+        for (size_t k = from; k < base(); ++k) if (const auto& f = *steps()[k]->feature; !f.suppressed) for (const auto& i : f.items) if (i.name == name) return true;
+        return false;
+    };
     for (size_t i = 0; i < base(); ++i) {
         const Step& s = *steps()[i];
         if (!s.sketch || !visible(int(i)) || int(i) == m_draftStep) continue;
@@ -89,7 +94,8 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
             for (const auto& r : *s.regions) {
                 m_areas.push_back({{}, "r:" + id + ":" + r.key, gp_Pnt(r.inside.x, r.inside.y, 0)});
                 const auto flatMesh = buildMesh(profileFace(*s.sketch, r, s.plane).face);
-                for (auto v : flatMesh->triangles) { v.id = kAreaBit | std::uint32_t(m_areas.size()); all->areas.push_back(v); }
+                auto& to = isUsed(i + 1, m_areas.back().name) ? used : all->areas;
+                for (auto v : flatMesh->triangles) { v.id = kAreaBit | std::uint32_t(m_areas.size()); to.push_back(v); }
             }
             for (const auto& c : s.sketch->curves) {
                 m_curves.push_back({{}, "c:" + id + ":" + std::to_string(c.id), {}});
@@ -105,6 +111,8 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
         } catch (const Standard_Failure&) { // an area that cannot be shown can still be missing
         }
     }
+    all->freeAreas = int(all->areas.size());
+    all->areas.insert(all->areas.end(), used.begin(), used.end());
     if (body.empty() && !all->curves.empty()) { // the camera fits what there is
         for (int k = 0; k < 3; ++k) { all->min[k] = 1e30f; all->max[k] = -1e30f; }
         for (const auto& c : all->curves) for (int k = 0; k < 3; ++k) { all->min[k] = std::min({all->min[k], c.a[k], c.b[k]}); all->max[k] = std::max({all->max[k], c.a[k], c.b[k]}); }

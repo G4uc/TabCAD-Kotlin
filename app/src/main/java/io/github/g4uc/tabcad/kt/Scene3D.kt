@@ -113,7 +113,9 @@ class Scene3D {
     fun orbit(dx: Float, dy: Float) { turn?.cancel(); perform(Native.viewOrbit(handle, dx, dy)) }
     fun clearSelection() = perform(Native.viewClearSelection(handle))
     fun select(ids: List<Int>, others: List<Int> = emptyList()) = perform(Native.viewSelect(handle, ids.toIntArray(), others.toIntArray()))
-    fun pickable(kinds: Int, adding: Boolean = false) = Native.viewPickable(handle, kinds, adding)
+    /** A command that takes areas may take one a second time. */
+    fun pickable(kinds: Int, adding: Boolean = false) = Native.viewPickable(handle, if (kinds != Native.ALL && kinds and Native.AREAS != 0) kinds or Native.USED else kinds, adding)
+    fun setLeftHanded(left: Boolean) = Native.viewHand(handle, left)
     fun touched() { turn?.cancel() }
     fun firstSize() { if (!sized) { sized = true; fit() } }
 

@@ -335,6 +335,7 @@ FN(jint, viewOrbit)(JNIEnv*, jobject, jlong h, jfloat dx, jfloat dy) { return ji
 FN(jint, viewAngles)(JNIEnv*, jobject, jlong h, jfloat yaw, jfloat pitch) { return jint(view(h).setAngles(yaw, pitch)); }
 FN(jint, viewClearSelection)(JNIEnv*, jobject, jlong h) { return jint(view(h).clearSelection()); }
 FN(jint, viewSelect)(JNIEnv* env, jobject, jlong h, jintArray ids, jintArray others) { return jint(view(h).select(idList(env, ids), idList(env, others))); }
+FN(void, viewHand)(JNIEnv*, jobject, jlong h, jboolean left) { view(h).setLeftHanded(left); }
 FN(void, viewPickable)(JNIEnv*, jobject, jlong h, jint kinds, jboolean adding) { view(h).setPickable(unsigned(kinds)); view(h).setAdding(adding); }
 FN(jint, viewTouch)(JNIEnv* env, jobject, jlong h, jint action, jint tool, jfloatArray xy, jint count, jboolean button, jboolean add, jfloat contact, jlong ms) {
     float c[20];

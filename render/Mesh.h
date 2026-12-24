@@ -19,7 +19,8 @@ struct Segment { float a[3]; float b[3]; std::uint32_t id; };
 struct Mesh {
     std::vector<TriVertex> triangles;
     std::vector<Segment> segments;
-    std::vector<TriVertex> areas; // sketches
+    std::vector<TriVertex> areas; // sketches; first those that no later step uses
+    int freeAreas = 0;            // so many of these corners
     std::vector<Segment> curves;
     float min[3] = {0, 0, 0};
     float max[3] = {0, 0, 0};

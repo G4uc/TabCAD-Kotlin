@@ -14,7 +14,8 @@ struct SceneStyle {
 };
 struct GridPlane { Vec3 origin, x{1, 0, 0}, y{0, 1, 0}; bool sketch = false; }; // the ground, or an open sketch
 // What a tap may find
-enum Pickable : unsigned { PickFaces = 1, PickEdges = 2, PickAreas = 4, PickCurves = 8, PickAll = 15 };
+enum Pickable : unsigned { PickFaces = 1, PickEdges = 2, PickAreas = 4, PickCurves = 8, PickAll = 15,
+    PickUsed = 16 }; // also areas that already became a body; otherwise they are neither shown nor found
 // Highlighted items of the model, which stay visible above the preview of a command.
 struct Marks {
     std::uint32_t hover = 0;
@@ -31,8 +32,9 @@ public:
     bool ready() const { return m_faces.id != 0; }
     void setMesh(const Mesh& mesh);
     void setPreview(const Mesh* mesh); // drawn in place of the model, but never picked
-    void draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane = {});
-    // The nearest edge or curve inside `radius` wins, otherwise the face right under the point.
+    void draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane = {}, bool usedAreas = false);
+    // The nearest edge or curve inside `radius` wins, otherwise the area or face right under the point.
+    // Between edges that are close together only a tap right on one of them finds it.
     std::uint32_t pick(const Camera& cam, Vec2 px, Vec2 at, int radius, float density, SceneStyle style, unsigned kinds = PickAll);
 
 private:
@@ -62,7 +64,7 @@ private:
     Ranges m_faceRanges, m_edgeRanges, m_areaRanges, m_curveRanges;
     bool m_preview = false;
     GLuint m_pickFbo = 0, m_pickColor = 0, m_pickDepth = 0;
-    int m_pickSize = 0;
+    int m_pickSize = 0, m_freeAreas = 0;
 };
 
 } // namespace tabcad

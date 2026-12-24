@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity(), Actions {
                 val endless = settings.endlessGrid
                 val contrast = settings.contrast
                 SideEffect { dark = now }
+                LaunchedEffect(settings.leftHanded) { work.scene.setLeftHanded(settings.leftHanded) }
                 LaunchedEffect(now, endless, contrast) {
                     work.scene.setStyle(now, endless, contrast)
                     WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = !now; isAppearanceLightNavigationBars = !now }

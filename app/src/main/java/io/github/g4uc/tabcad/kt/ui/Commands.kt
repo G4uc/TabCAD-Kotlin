@@ -49,6 +49,7 @@ import io.github.g4uc.tabcad.kt.Choice
 import io.github.g4uc.tabcad.kt.Command
 import io.github.g4uc.tabcad.kt.Form
 import io.github.g4uc.tabcad.kt.Format
+import io.github.g4uc.tabcad.kt.Limit
 import io.github.g4uc.tabcad.kt.Kind
 import io.github.g4uc.tabcad.kt.Role
 import io.github.g4uc.tabcad.kt.Scene3D
@@ -88,7 +89,7 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
                 form.kind.roles.isNotEmpty() -> Label("Hold a finger on the screen to select more.", note, 11, c.dim, lines = 2)
             }
             if (preview.failed && preview.searching) Label("Looking for the largest value…", note, 11, c.dim)
-            if (preview.failed && largest != null) DialogButton("Use the largest: ${Format.number(largest)} mm", { form.kind.limit?.let { form.values[it] = Format.number(largest) } }, note.fillMaxWidth())
+            if (preview.failed && largest != null) DialogButton("Use the largest: ${Limit.shown(largest)} mm", { form.kind.limit?.let { form.values[it] = Limit.text(largest) } }, note.fillMaxWidth())
             Row(Modifier.align(Alignment.End).padding(12.dp), Arrangement.spacedBy(8.dp)) {
                 DialogButton(if (work.current?.busy == true) "Working…" else "OK", ok, primary = true, enabled = form.ready && !preview.failed && work.current?.canEdit == true)
                 DialogButton("Cancel", cancel)

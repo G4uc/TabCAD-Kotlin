@@ -27,6 +27,8 @@ class Settings(context: Context) {
     var autosave by saved(store.getInt("autosave", 0)) { putInt("autosave", it) }
     /** Off: there is no pen, so its button must not be needed for anything. */
     var penMode by saved(store.getBoolean("penMode", hasPen())) { putBoolean("penMode", it) }
+    /** Which hand has the pen: a finger of the other one is held on the screen to select several. */
+    var leftHanded by saved(store.getBoolean("leftHanded", false)) { putBoolean("leftHanded", it) }
     /** Commands of the marking menu, clockwise from the top. */
     var menu by saved(readMenu(store.getString("menu", null), DEFAULT_MENU)) { list -> putString("menu", list.joinToString(",") { it.name }) }
 

@@ -22,6 +22,7 @@ object Native {
     const val AREAS = 4
     const val CURVES = 8
     const val ALL = 15
+    const val USED = 16 // also areas that already became a body
 
     // Kinds of files for write()
     const val TABCAD = 0
@@ -99,6 +100,7 @@ object Native {
     external fun viewAngles(view: Long, yaw: Float, pitch: Float): Int
     external fun viewClearSelection(view: Long): Int
     external fun viewSelect(view: Long, ids: IntArray, others: IntArray): Int
+    external fun viewHand(view: Long, left: Boolean)
     external fun viewPickable(view: Long, kinds: Int, adding: Boolean)
     external fun viewTouch(view: Long, action: Int, tool: Int, xy: FloatArray, count: Int, button: Boolean, add: Boolean, contact: Float, ms: Long): Int
     external fun viewHover(view: Long, tool: Int, x: Float, y: Float, inRange: Boolean, button: Boolean, ms: Long): Int

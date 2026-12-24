@@ -1,4 +1,5 @@
 #include "Operations.h"
+#include "Shell.h"
 #include "core/kernel/Fillet.h"
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -379,7 +380,7 @@ Outcome shell(const Body& in, const std::vector<TopoDS_Face>& open, double thick
                     make.MakeThickSolidByJoin(s.Current(), removed, -thickness, 1e-4, BRepOffset_Skin, Standard_False, Standard_False, join, Standard_True);
                     if (!make.IsDone()) continue;
                     const TopoDS_Shape result = onlySolids(make.Shape());
-                    if (!sound(result) || volumeOf(result) >= before * (1 - 1e-7)) continue;
+                    if (!sound(result) || volumeOf(result) >= before * (1 - 1e-7) || !wallsAreRight(s.Current(), removed, result, thickness)) continue;
                     hollow = result;
                     for (int i = 1; i <= faces.Extent(); ++i) if (const auto* n = old.find(faces(i)))
                         for (const auto& f : make.Generated(faces(i))) if (f.ShapeType() == TopAbs_FACE) names.set(f, step + ":" + shortened(*n));
@@ -387,7 +388,11 @@ Outcome shell(const Body& in, const std::vector<TopoDS_Face>& open, double thick
                 } catch (const Standard_Failure&) {
                 }
             }
-            if (hollow.IsNull()) return failed("This thickness is not possible here. Try a smaller one.");
+            if (hollow.IsNull()) {
+                hollow = wallsOf(s.Current(), removed, thickness);
+                if (hollow.IsNull() || !sound(hollow) || !wallsAreRight(s.Current(), removed, hollow, thickness)) return failed("This thickness is not possible here. Try a smaller one.");
+                if (volumeOf(hollow) >= before * (1 - 1e-7)) return failed("Nothing would be hollow with this thickness. Try a smaller one.");
+            }
             for (TopExp_Explorer h(hollow, TopAbs_SOLID); h.More(); h.Next()) builder.Add(all, h.Current());
             any = true;
         }

@@ -255,7 +255,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun goTo(step: Int) {
         val part = current ?: return
         if (step == part.step || step !in part.steps.indices) return
-        history(Native.GO_TO, step, "Showing ${part.steps[step].label}")
+        history(Native.GO_TO, step, "Showing ${part.steps[step].let { if (it.kind == "new") "the empty part" else it.label }}")
     }
     fun delete(step: Int) = history(Native.DELETE, step, "Step deleted")
     fun suppress(step: Int, on: Boolean) = history(if (on) Native.SUPPRESS else Native.BRING_BACK, step, if (on) "Step suppressed" else "Step is back")
@@ -465,11 +465,29 @@ class Workspace(private val context: Context, private val settings: Settings) {
         }
         var good = 0.0
         var bad: Double = value
-        var tries = 0
-        while (bad - good > maxOf(0.02, bad * 0.01) && ++tries <= 18) { val v = (good + bad) / 2; if (works(ids, v)) good = v else bad = v }
-        val unit = if (good >= 1) 10.0 else 100.0
-        val round = kotlin.math.floor(good * unit) / unit
-        preview = Preview(error, largest = if (round > 0 && works(ids, round)) round else good.takeIf { it > 0 })
+        suspend fun closeIn(gap: (Double) -> Double, most: Int) {
+            var tries = 0
+            while (bad - good > gap(bad) && ++tries <= most) { val v = (good + bad) / 2; if (works(ids, v)) good = v else bad = v }
+        }
+        closeIn({ maxOf(0.02, it * 0.01) }, 18)
+        // Some sizes fail although larger ones are possible.
+        for (k in listOf(1.1, 1.3, 1.6, 2.0, 3.0)) {
+            val v = good * k
+            if (good <= 0 || v >= value) break
+            if (v > bad && works(ids, v)) { good = v; bad = value; closeIn({ maxOf(0.02, it * 0.01) }, 18) }
+        }
+        if (good <= 0) { preview = Preview(error); return }
+        preview = Preview(error, searching = true, largest = Limit.below(good))
+        // The limit is mostly a round number, which itself may be just too much.
+        for (unit in listOf(1.0, 10.0, 100.0)) {
+            val round = kotlin.math.floor(bad * unit + 1e-9) / unit
+            if (round <= good) continue
+            if (round < bad && works(ids, round)) { good = round; continue }
+            bad = minOf(bad, round)
+            if (works(ids, round - Limit.STEP)) { good = round - Limit.STEP; break }
+        }
+        closeIn({ 2 * Limit.STEP }, 24)
+        preview = Preview(error, largest = Limit.below(good).takeIf { it == good || works(ids, it) } ?: good)
         trace("largest ${preview.largest}")
     }
 
@@ -837,6 +855,14 @@ class Workspace(private val context: Context, private val settings: Settings) {
     }
 }
 
+/** Largest possible values. They are kept in full: 1.999999, not 2 and not 1.9. */
+object Limit {
+    const val STEP = 1e-6
+    fun below(v: Double): Double = java.math.BigDecimal(v + STEP / 1000).setScale(6, java.math.RoundingMode.FLOOR).toDouble()
+    fun text(v: Double): String = java.math.BigDecimal(v).setScale(6, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    /** For reading: 1.999999 is shown as 1.99… */
+    fun shown(v: Double): String = text(v).let { if (it.endsWith("9999")) it.trimEnd('9').let { start -> if (start.endsWith(".")) start + "99…" else start + "9…" } else Format.number(v) }
+}
 object Format {
     fun number(v: Double): String = java.math.BigDecimal(v).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 }

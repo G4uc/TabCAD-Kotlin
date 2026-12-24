@@ -15,6 +15,8 @@
 namespace tabcad {
 namespace {
 
+constexpr float kSureDistance = 6; // dp; so close to an edge the edge is meant
+
 const char* kHeader = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
 
 const char* kFaceVert = R"(
@@ -219,6 +221,7 @@ void SceneRenderer::setMesh(const Mesh& mesh) {
     uploadFaces(m_faceBuffer, mesh.triangles);
     uploadLines(m_lineBuffer, mesh.segments);
     uploadFaces(m_areaBuffer, mesh.areas);
+    m_freeAreas = mesh.freeAreas;
     uploadLines(m_curveBuffer, mesh.curves);
     const auto index = [](const auto& items, Ranges& ranges) { // items with the same id follow each other
         ranges.clear();
@@ -392,7 +395,7 @@ void SceneRenderer::drawEndlessGrid(const Camera& cam, const Frame& f, float den
     glDisable(GL_BLEND);
 }
 
-void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane) {
+void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane, bool usedAreas) {
     const Look& l = look(style);
     const Frame f{cam.viewProjection(px), px, cam.direction(), cam.up(), false};
     glClearColor(l.back.x, l.back.y, l.back.z, 1.f);
@@ -400,7 +403,7 @@ void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks&
     if (style.body) {
         drawBody(f, l.face, l.edge, l.width * density, m_preview ? m_previewFaces : m_faceBuffer, m_preview ? m_previewLines : m_lineBuffer);
     }
-    drawAreas(f, l.selected, {0, m_areaBuffer.count}, 0.16f);
+    drawAreas(f, l.selected, {0, usedAreas ? m_areaBuffer.count : m_freeAreas}, 0.16f);
     drawLines(f, l.selected, l.width * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
     if (style.body) drawMarks(f, density, marks, style);
     if (plane.sketch || (style.grid && style.endless)) drawEndlessGrid(cam, f, density, l.grid, plane);
@@ -438,28 +441,45 @@ std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radiu
     glDisable(GL_DITHER);
     glClearColor(0, 0, 0, 0);
     const Frame f{crop * cam.viewProjection(px), {float(n), float(n)}, cam.direction(), cam.up(), true};
+    const auto idAt = [](const unsigned char* p) { return std::uint32_t(p[0] | (p[1] << 8) | (p[2] << 16)); };
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+
+    // First what lies right under the point. Areas are only looked for here, so that they never hide an edge.
+    std::uint32_t face = 0;
     begin(f);
     drawFaces(f, {}, m_faceBuffer, {0, m_faceBuffer.count}); // always: they hide what is behind them
-    if (kinds & PickAreas) drawAreas(f, {}, {0, m_areaBuffer.count}, 1);
+    if (kinds & (PickAreas | PickFaces)) {
+        if (kinds & PickAreas) drawAreas(f, {}, {0, kinds & PickUsed ? m_areaBuffer.count : m_freeAreas}, 1);
+        unsigned char middle[4];
+        glReadPixels(radius, radius, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, middle);
+        face = idAt(middle);
+        if (!(face & kAreaBit) && !(kinds & PickFaces)) face = 0;
+        if (kinds & PickAreas) { begin(f); drawFaces(f, {}, m_faceBuffer, {0, m_faceBuffer.count}); }
+    }
     if (kinds & PickEdges) drawLines(f, {}, 2.f * density, 0.0008f, m_lineBuffer, {0, m_lineBuffer.count});
     if (kinds & PickCurves) drawLines(f, {}, 2.f * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
     std::vector<unsigned char> buf(size_t(n) * n * 4);
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, n, n, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
     glEnable(GL_DITHER);
     glBindFramebuffer(GL_FRAMEBUFFER, GLuint(previous));
 
-    std::uint32_t face = 0, edge = 0;
-    int best = radius * radius + 1;
+    struct Near { std::uint32_t id; int d, dx, dy; };
+    std::vector<Near> lines; // the nearest point of each
     for (int y = 0; y < n; ++y)
         for (int x = 0; x < n; ++x) {
-            const unsigned char* p = &buf[(size_t(y) * n + x) * 4];
-            const std::uint32_t id = p[0] | (p[1] << 8) | (p[2] << 16);
+            const std::uint32_t id = idAt(&buf[(size_t(y) * n + x) * 4]);
             const int dx = x - radius, dy = y - radius, d = dx * dx + dy * dy;
-            if ((id & (kEdgeBit | kCurveBit)) && d < best) { best = d; edge = id; }
-            if (d == 0 && !(id & (kEdgeBit | kCurveBit)) && ((id & kAreaBit) || (kinds & PickFaces))) face = id;
+            if (!(id & (kEdgeBit | kCurveBit)) || d > radius * radius) continue;
+            const auto known = std::find_if(lines.begin(), lines.end(), [&](const Near& l) { return l.id == id; });
+            if (known == lines.end()) lines.push_back({id, d, dx, dy});
+            else if (d < known->d) *known = {id, d, dx, dy};
         }
-    return edge ? edge : face;
+    if (lines.empty()) return face;
+    const Near best = *std::min_element(lines.begin(), lines.end(), [](const Near& a, const Near& b) { return a.d < b.d; });
+    const float sure = kSureDistance * density;
+    if (face && float(best.d) > sure * sure) // between two edges the face is meant
+        for (const auto& l : lines) if (l.id != best.id && l.d < 4 * best.d && l.dx * best.dx + l.dy * best.dy < 0) return face;
+    return best.id;
 }
 
 } // namespace tabcad

@@ -48,6 +48,8 @@ public:
     unsigned closeSketch();
     unsigned lookAtSketch();
     void setPickable(unsigned kinds) { Lock l(m_mutex); m_pickable = kinds; } // of Pickable
+    // The resting finger belongs to the hand without the pen: left of the pen, or right of it for left-handers.
+    void setLeftHanded(bool on) { Lock l(m_mutex); m_leftHanded = on; }
     void setPicking(bool on) { Lock l(m_mutex); m_picking = on; }
     SketchEditor* editor() const { return m_editor.get(); } // null when no sketch is open
     std::vector<Mark> sketchMarks() const; // points in dp
@@ -91,6 +93,8 @@ private:
     unsigned sketchPen(Action action, const std::vector<Vec2>& points, bool add, double reach);
     bool resting(std::int64_t ms) const;
     bool handNear(Vec2 pen) const;
+    bool onFreeSide(Vec2 pen) const;
+    void penNear(Vec2 pen, std::int64_t ms); // whose finger is it?
     unsigned updateHold(std::int64_t ms);
     bool penActive(std::int64_t ms) const { return m_penContact || ms - m_penAt < kPenHoldMs; }
     void upload();
@@ -125,7 +129,8 @@ private:
     float m_lastSpread = 0;
     size_t m_touchCount = 0;
     std::int64_t m_downSince = kLongAgo, m_secondSince = kLongAgo;
-    std::int64_t m_cancelledAt = kLongAgo; // Android took a resting finger away, which it does when the pen touches
+    std::int64_t m_goneAt = kLongAgo;      // the finger went away, maybe only because Android drops it when the pen comes
+    bool m_goneByAndroid = false, m_isFree = false, m_leftHanded = false; // m_isFree: a finger of the hand without the pen
     std::int64_t m_heldUntil = kLongAgo;   // that finger counts as still there, because nobody tells when it is lifted
     bool m_dragging = false, m_ignoreTouch = false, m_isHand = false, m_second = false, m_holdUsed = false, m_holdShown = false;
     int m_laterDelay = 0;
