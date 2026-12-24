@@ -39,6 +39,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     Corner("Fillet", "fillet", Place.Sketch, tool = 9),
     Mirror("Mirror", "mirror", Place.Sketch, tool = 10),
     Dimension("Dimension", "dimension", Place.Sketch, tool = 11),
+    Freehand("Freehand", "freehand", Place.Sketch, tool = 13),
     Project("Project", "project", Place.Sketch),
     Coincident("Coincident", "coincident", Place.Sketch, rule = 0),
     Horizontal("Horizontal", "horizontal", Place.Sketch, rule = 2),

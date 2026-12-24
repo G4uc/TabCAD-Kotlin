@@ -112,9 +112,10 @@ std::string keyOf(const Region& r) {
     for (int i : ids) k += (k.empty() ? "" : ",") + std::to_string(i);
     return k;
 }
-bool pointInside(const Sketch& s, Region& r) {
+bool pointInside(const Sketch& s, Region& r, size_t every) {
     double best = -1;
-    for (const auto& p : r.outer) for (double f : {.5, .27, .81}) {
+    for (size_t i = 0; i < r.outer.size(); i += every) for (double f : {.5, .27, .81}) {
+        const Piece& p = r.outer[i];
         const Dot m = at(s, p, f), d = at(s, p, f + 1e-4) - at(s, p, f - 1e-4);
         const Dot n = Dot{-d.y, d.x} * (1 / size(d));
         for (double step = std::sqrt(r.area); step > 1e-5 && step > best; step /= 2) {
@@ -153,7 +154,7 @@ std::vector<Region> build(Graph& g) {
         }
         if (best >= 0) { regions[size_t(best)].area += signedArea(s, o); regions[size_t(best)].holes.push_back(std::move(o)); }
     }
-    for (auto& r : regions) { r.key = keyOf(r); if (!pointInside(s, r)) r.area = 0; }
+    for (auto& r : regions) { r.key = keyOf(r); if (!pointInside(s, r, r.outer.size() / 24 + 1) && !pointInside(s, r, 1)) r.area = 0; }
     regions.erase(std::remove_if(regions.begin(), regions.end(), [](const Region& r) { return r.area <= 0; }), regions.end());
     return regions;
 }
@@ -171,11 +172,12 @@ std::vector<Region> findRegions(const Sketch& s) {
     for (const auto& c : real.curves) {
         const double end = c.kind == CurveKind::Line ? 1 : sweep(real, c);
         const bool closed = c.kind == CurveKind::Circle;
+        const Box box = boxOf(real, c);
         std::vector<double> cuts;
         for (const auto& x : crossings(real, c.id)) cuts.push_back(x.t);
         for (const auto& o : real.curves) if (o.id != c.id) for (int p : {o.a, o.b}) { // also ends that only touch it
             double t = 0;
-            if (p && distanceTo(real, c, real.at(p), &t) < kJoin) cuts.push_back(t);
+            if (p && box.holds(real.at(p)) && distanceTo(real, c, real.at(p), &t) < kJoin) cuts.push_back(t);
         }
         if (!closed) { cuts.push_back(0); cuts.push_back(end); }
         std::sort(cuts.begin(), cuts.end());

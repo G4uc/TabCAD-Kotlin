@@ -494,6 +494,7 @@ FN(void, sketchDo)(JNIEnv*, jobject, jlong h, jint what, jdouble value) {
     case 5: e->setSides(int(value)); break;
     case 6: e->setRadius(value); break;
     case 7: e->setGrid(value != 0); break;
+    case 8: e->setWidth(value); break;
     default: break;
     }
 }

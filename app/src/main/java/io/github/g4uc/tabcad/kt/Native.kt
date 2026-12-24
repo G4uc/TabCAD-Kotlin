@@ -53,6 +53,7 @@ object Native {
     const val SKETCH_SIDES = 5
     const val SKETCH_RADIUS = 6
     const val SKETCH_GRID = 7
+    const val SKETCH_WIDTH = 8
 
     init { System.loadLibrary("tabcad") }
 

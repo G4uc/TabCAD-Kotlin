@@ -18,6 +18,7 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
     private val density = resources.displayMetrics.density
     private val pickQueued = AtomicBoolean()
     private val points = FloatArray(20)
+    private val past = FloatArray(2)
     private var frames = 0
 
     init {
@@ -93,6 +94,12 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
         val tool = tool(e, e.actionIndex)
         val adds = e.metaState and (KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) != 0
         if (action == 0) scene.touched()
+        // A hand draws smoother with every point the pen has sent since the last frame
+        if (action == 1 && e.pointerCount == 1 && scene.sketch?.tool == Command.Freehand.tool) for (h in 0 until e.historySize) {
+            past[0] = e.getHistoricalX(h) / density
+            past[1] = e.getHistoricalY(h) / density
+            Native.viewTouch(scene.handle, action, tool, past, 1, button(e), adds, contact, e.getHistoricalEventTime(h))
+        }
         scene.perform(Native.viewTouch(scene.handle, action, tool, points, count, button(e), adds, contact, e.eventTime))
         describePen(e, tool, if (action >= 2) "up" else "down")
         return true

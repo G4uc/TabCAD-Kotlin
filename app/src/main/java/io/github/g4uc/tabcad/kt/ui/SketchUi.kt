@@ -53,7 +53,7 @@ import io.github.g4uc.tabcad.kt.Scene3D
 import io.github.g4uc.tabcad.kt.Size
 import io.github.g4uc.tabcad.kt.Workspace
 
-private val DRAW = listOf(Command.Line, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Slot, Command.Point, Command.Project)
+private val DRAW = listOf(Command.Freehand, Command.Line, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Slot, Command.Point, Command.Project)
 private val MODIFY = listOf(Command.Dimension, Command.Trim, Command.Corner, Command.Mirror, Command.Delete)
 private val CONSTRAIN = Command.entries.filter { it.rule >= 0 }
 
@@ -107,6 +107,7 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
     val sketch = scene.sketch ?: return
     var sides by rememberSaveable { mutableStateOf("6") }
     var radius by rememberSaveable { mutableStateOf("5") }
+    var pen by rememberSaveable { mutableStateOf("2") }
     var snaps by rememberSaveable { mutableStateOf(true) }
     val focus = LocalFocusManager.current
     BackHandler { if (sketch.tool == 0 && sketch.selected == 0 && !scene.projecting) work.finishSketch() else { scene.project(false); scene.sketchDo(Native.SKETCH_ESCAPE) } }
@@ -122,25 +123,38 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
             radius = t
             Form.number(t)?.takeIf { it > 0 }?.let { scene.sketchDo(Native.SKETCH_RADIUS, it) }
         }
+        if (sketch.tool == Command.Freehand.tool) {
+            fun choose(t: String) { pen = t; Form.number(t)?.takeIf { it >= 0 }?.let { scene.sketchDo(Native.SKETCH_WIDTH, it) } }
+            Label("Pen width", Modifier.padding(start = 12.dp, top = 6.dp))
+            Option(PEN, pen, { focus.clearFocus() }, 0.0, ::choose)
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                for (w in PENS) Pressable({ focus.clearFocus(); choose(w) }, Modifier.weight(1f).height(34.dp), lit = Form.number(pen) == Form.number(w), hint = if (w == "0") "Thin line" else "Pen $w mm") {
+                    Label(if (w == "0") "Line" else w, size = 12)
+                }
+            }
+        }
         DialogButton("Look At", scene::lookAtSketch, Modifier.padding(10.dp).fillMaxWidth())
     }
     key(work.sketch) { // a new editor starts with its own values
         LaunchedEffect(Unit) {
             Form.number(sides)?.let { scene.sketchDo(Native.SKETCH_SIDES, it) }
             Form.number(radius)?.let { scene.sketchDo(Native.SKETCH_RADIUS, it) }
+            Form.number(pen)?.takeIf { it >= 0 }?.let { scene.sketchDo(Native.SKETCH_WIDTH, it) }
             scene.sketchDo(Native.SKETCH_GRID, if (snaps) 1.0 else 0.0)
         }
     }
 }
 private val SIDES = Size("sides", "Sides", "6", 1.0, "")
 private val CORNER = Size("radius", "Radius", "5", 1.0)
+private val PEN = Size("width", "Width", "2", 0.5)
+private val PENS = listOf("0", "1", "2", "5", "10") // 0 is a line without a width
 
 @Composable
-private fun Option(field: Size, text: String, onDone: () -> Unit, onText: (String) -> Unit) {
+private fun Option(field: Size, text: String, onDone: () -> Unit, least: Double = field.step, onText: (String) -> Unit) {
     val number = Form.number(text)
     Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Label(field.label, Modifier.width(52.dp).padding(start = 6.dp))
-        IconButton("minus", "Smaller ${field.label.lowercase()}", { number?.let { onText(Format.number((it - field.step).coerceAtLeast(field.step))) } }, size = 34.dp)
+        IconButton("minus", "Smaller ${field.label.lowercase()}", { number?.let { onText(Format.number((it - field.step).coerceAtLeast(least))) } }, size = 34.dp)
         ValueField(text, onText, "${field.label} value", Modifier.weight(1f), field.unit, number == null, onDone = onDone)
         IconButton("plus", "Larger ${field.label.lowercase()}", { number?.let { onText(Format.number(it + field.step)) } }, size = 34.dp)
     }

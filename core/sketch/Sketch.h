@@ -106,6 +106,12 @@ private:
     int cutPoint(Dot at, int cutter);
 };
 
+struct Box { // around a curve, a little too large
+    Dot low, high;
+    bool meets(const Box& o) const { return low.x <= o.high.x && o.low.x <= high.x && low.y <= o.high.y && o.low.y <= high.y; }
+    bool holds(Dot p) const { return low.x <= p.x && p.x <= high.x && low.y <= p.y && p.y <= high.y; }
+};
+Box boxOf(const Sketch& s, const SketchCurve& c);
 struct Crossing { Dot at; double t; int with; }; // t: 0..1 along a line, degrees from the start along a circle or arc
 std::vector<Crossing> crossings(const Sketch& s, int curveId);
 Dot along(const Sketch& s, const SketchCurve& c, double t); // the same t

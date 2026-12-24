@@ -44,7 +44,14 @@ Dual length(const DualDot& a) { return length(a.x, a.y); }
 double turn(double degrees) { degrees = std::fmod(degrees, 360); return degrees < 0 ? degrees + 360 : degrees; }
 double direction(Dot d) { return std::atan2(d.y, d.x) * 180 / kPi; }
 Dot polar(Dot c, double r, double degrees) { return {c.x + r * std::cos(degrees * kPi / 180), c.y + r * std::sin(degrees * kPi / 180)}; }
-template <class T> int findIndex(const std::vector<T>& v, int id) { for (size_t i = 0; i < v.size(); ++i) if (v[i].id == id) return int(i); return -1; }
+template <class T> int findIndex(const std::vector<T>& v, int id) {
+    if (id <= 0) return -1;
+    // Nearly always in order, as new ones go to the end
+    const auto near = std::lower_bound(v.begin(), v.end(), id, [](const T& t, int i) { return t.id < i; });
+    if (near != v.end() && near->id == id) return int(near - v.begin());
+    for (size_t i = 0; i < v.size(); ++i) if (v[i].id == id) return int(i);
+    return -1;
+}
 bool has(const std::vector<int>& v, int id) { return std::find(v.begin(), v.end(), id) != v.end(); }
 } // namespace
 
@@ -503,12 +510,29 @@ double distanceTo(const Sketch& s, const SketchCurve& c, Dot p, double* where) {
     return size(along(s, c, t) - p);
 }
 
+Box boxOf(const Sketch& s, const SketchCurve& c) {
+    constexpr double kMore = 1e-5;
+    if (c.kind == CurveKind::Circle) { const Dot m = s.at(c.c), r{c.r + kMore, c.r + kMore}; return {m - r, m + r}; }
+    const Dot a = s.at(c.a), b = s.at(c.b);
+    Box box{{std::min(a.x, b.x), std::min(a.y, b.y)}, {std::max(a.x, b.x), std::max(a.y, b.y)}};
+    if (c.kind == CurveKind::Arc) {
+        const Dot m = s.at(c.c), d = b - a;
+        for (const Dot w : {Dot{c.r, 0}, Dot{0, c.r}, Dot{-c.r, 0}, Dot{0, -c.r}}) {
+            const Dot q = m + w; // on the arc, when it is on the right of the straight way from a to b
+            if (size(d) > 1e-6 && cross(d, q - a) > 1e-6 * size(d)) continue;
+            box = {{std::min(box.low.x, q.x), std::min(box.low.y, q.y)}, {std::max(box.high.x, q.x), std::max(box.high.y, q.y)}};
+        }
+    }
+    return {box.low - Dot{kMore, kMore}, box.high + Dot{kMore, kMore}};
+}
+
 std::vector<Crossing> crossings(const Sketch& s, int curveId) {
     std::vector<Crossing> out;
     const auto* c = s.curve(curveId);
     if (!c) return out;
+    const Box box = boxOf(s, *c);
     for (const auto& o : s.curves) {
-        if (o.id == c->id) continue;
+        if (o.id == c->id || !box.meets(boxOf(s, o))) continue;
         std::vector<Dot> hits;
         const auto lineCircle = [&](Dot a, Dot b, Dot m, double r) {
             const Dot d = b - a, f = a - m;
@@ -538,7 +562,17 @@ std::vector<Crossing> crossings(const Sketch& s, int curveId) {
                 }
             }
         }
+        // Two curves that go on smoothly into each other meet only there. Rounding would find that place
+        // a little beside it, or a second one.
+        std::vector<Dot> joints;
+        if (c->kind != CurveKind::Circle && o.kind != CurveKind::Circle && !(cl && ol)) for (int p : {c->a, c->b}) for (int q : {o.a, o.b}) {
+            const Dot at = s.at(p);
+            if (size(at - s.at(q)) > 1e-6) continue;
+            const auto way = [&](const SketchCurve& k) { const Dot w = k.kind == CurveKind::Line ? s.at(k.b) - s.at(k.a) : Dot{s.at(k.c).y - at.y, at.x - s.at(k.c).x}; return w * (1 / size(w)); };
+            if (std::abs(cross(way(*c), way(o))) < 1e-4) joints.push_back(at);
+        }
         for (const Dot& h : hits) {
+            if (std::any_of(joints.begin(), joints.end(), [&](Dot j) { return size(h - j) < 0.01; })) continue;
             double t = 0;
             if (distanceTo(s, *c, h, &t) < 1e-6 && distanceTo(s, o, h) < 1e-6) out.push_back({h, t, o.id});
         }
