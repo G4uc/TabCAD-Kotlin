@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_background">#1F5F4A</color>
+    <color name="window">#F7F8F9</color>
+    <style name="Theme.TabCAD" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+        <item name="android:colorAccent">#0B84BF</item>
+    </style>
+</resources>

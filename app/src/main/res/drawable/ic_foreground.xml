@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A block with a round cut, seen from above. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#E6EDF5" android:pathData="M54,30 L78,42 L54,54 L30,42 Z" />
+    <path android:fillColor="#9DB4CE" android:pathData="M30,42 L54,54 L54,80 L30,68 Z" />
+    <path android:fillColor="#6F8CAD" android:pathData="M78,42 L54,54 L54,80 L78,68 Z" />
+    <path android:fillColor="#F2A541" android:pathData="M54,46 A9,5 0 0 1 63,49.5 A10,10 0 0 1 54,64 A10,10 0 0 1 45,49.5 A9,5 0 0 1 54,46 Z" />
+</vector>

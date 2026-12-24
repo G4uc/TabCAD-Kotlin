@@ -1,0 +1,26 @@
+#pragma once
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS_Shape.hxx>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace tabcad {
+
+// Picking ids: 0 = nothing, face i = i, edge i = i | kEdgeBit (indices from 1,
+// matching TopExp::MapShapes order on the source shape).
+constexpr std::uint32_t kEdgeBit = 0x800000u;
+
+struct TriVertex { float p[3]; float n[3]; std::uint32_t id; };
+struct Segment { float a[3]; float b[3]; std::uint32_t id; };
+
+struct Mesh {
+    std::vector<TriVertex> triangles;
+    std::vector<Segment> segments;
+    float min[3] = {0, 0, 0};
+    float max[3] = {0, 0, 0};
+};
+
+std::shared_ptr<const Mesh> buildMesh(const TopoDS_Shape& shape, double deflection = 0.05);
+
+} // namespace tabcad

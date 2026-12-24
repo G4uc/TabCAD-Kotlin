@@ -35,3 +35,84 @@ jobs:
         with:
           path: ~/occt/${{ matrix.abi }}
           key: occt-${{ matrix.abi }}-${{ hashFiles('scripts/build-occt-android.sh') }}
+
+  apk:
+    needs: occt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/occt/arm64-v8a
+          key: occt-arm64-v8a-${{ hashFiles('scripts/build-occt-android.sh') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/occt/x86_64
+          key: occt-x86_64-${{ hashFiles('scripts/build-occt-android.sh') }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - name: Build APK
+        run: TABCAD_OCCT_ROOT="$HOME/occt" gradle --no-daemon --console=plain :app:assembleRelease
+      - name: Collect APK
+        run: |
+          BT="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          for ABI in arm64-v8a x86_64; do
+            OUT="TabCAD-Kotlin-$ABI-unsigned.apk"
+            "$BT/zipalign" -P 16 -f 4 "app/build/outputs/apk/release/app-$ABI-release-unsigned.apk" "$OUT"
+          done
+          "$BT/aapt2" dump badging "$OUT" | grep -E '^package|sdkVersion|targetSdk|uses-permission|native-code'
+          ls -l TabCAD-*.apk; unzip -lv TabCAD-Kotlin-arm64-v8a-unsigned.apk | sort -k3 -n -r | head -12
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: TabCAD-*.apk
+          retention-days: 14
+
+  emulator:
+    needs: apk
+    if: inputs.device_test != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { android: 14, api: 34, image: '34' }     # what the tablet runs now
+          - { android: 17, api: 37, image: '37.0' }   # its LineageOS 24
+    name: emulator (Android ${{ matrix.android }})
+    steps:
+      - name: Prepare test
+        env:
+          SCRIPT: ${{ inputs.device_test }}
+        run: printf %s "$SCRIPT" | base64 -d | gunzip > device-test.sh
+      - uses: actions/download-artifact@v4
+        with: { name: apk }
+      - name: Sign with a throwaway key
+        run: |
+          "$JAVA_HOME_17_X64/bin/keytool" -genkeypair -keystore tmp.p12 -storetype PKCS12 -storepass throwaway -alias t -keyalg RSA -keysize 2048 -validity 2 -dname CN=test
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" sign --ks tmp.p12 --ks-pass pass:throwaway --out test.apk TabCAD-Kotlin-x86_64-unsigned.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          system-image-api-level: ${{ matrix.image }}
+          target: default
+          arch: x86_64
+          profile: pixel_c
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash device-test.sh test.apk
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-${{ matrix.api }}
+          path: emulator-out
+          retention-days: 7

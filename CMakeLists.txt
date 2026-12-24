@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.22)
+project(TabCAD VERSION 0.0.1 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+if(ANDROID)
+  # One folder per ABI, made by scripts/build-occt-android.sh
+  set(TABCAD_OCCT_ROOT "" CACHE PATH "Folder with the static OpenCASCADE builds")
+  set(OCCT_INCLUDE_DIR ${TABCAD_OCCT_ROOT}/${ANDROID_ABI}/include/opencascade)
+  link_directories(${TABCAD_OCCT_ROOT}/${ANDROID_ABI}/lib)
+  add_compile_options(-ffunction-sections -fdata-sections -fvisibility=hidden)
+  add_link_options(-Wl,--gc-sections -Wl,-z,max-page-size=16384)
+else()
+  find_path(OCCT_INCLUDE_DIR Standard.hxx PATH_SUFFIXES opencascade REQUIRED)
+endif()
+
+add_library(tabcad_core STATIC
+  core/kernel/Fillet.cpp core/kernel/ShapeIO.cpp core/document/Document.cpp core/document/FileFormats.cpp
+  render/Mesh.cpp render/SceneRenderer.cpp render/View.cpp)
+target_compile_options(tabcad_core PRIVATE -Wall -Wextra)
+target_include_directories(tabcad_core PUBLIC ${CMAKE_SOURCE_DIR})
+target_include_directories(tabcad_core SYSTEM PUBLIC ${OCCT_INCLUDE_DIR})
+if(ANDROID)
+  set(TABCAD_GL GLESv3)
+else()
+  set(TABCAD_GL GLESv2 EGL)
+endif()
+target_link_libraries(tabcad_core PUBLIC
+  "$<LINK_GROUP:RESCAN,TKFillet,TKBool,TKBO,TKPrim,TKMesh,TKShHealing,TKTopAlgo,TKGeomAlgo,TKBRep,TKGeomBase,TKG3d,TKG2d,TKMath,TKernel>"
+  ${TABCAD_GL} z)
+
+if(ANDROID)
+  add_library(tabcad SHARED app/src/main/cpp/jni.cpp)
+  target_link_libraries(tabcad PRIVATE tabcad_core EGL log)
+  target_link_options(tabcad PRIVATE -Wl,--exclude-libs,ALL)
+elseif(EXISTS ${CMAKE_SOURCE_DIR}/tests/CMakeLists.txt) # tests are kept out of the public repository
+  enable_testing()
+  add_subdirectory(tests)
+endif()
