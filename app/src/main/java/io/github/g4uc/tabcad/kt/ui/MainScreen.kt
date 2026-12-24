@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.g4uc.tabcad.kt.Command
+import io.github.g4uc.tabcad.kt.FileWindow
 import io.github.g4uc.tabcad.kt.Kind
 import io.github.g4uc.tabcad.kt.Output
 import io.github.g4uc.tabcad.kt.Part
@@ -60,6 +61,7 @@ const val BOTTOM_HEIGHT = 46
 /** What needs the Activity: file pickers, theme, closing with a question. */
 interface Actions {
     fun open()
+    fun otherPlace(window: FileWindow, name: String)
     fun save(part: Part)
     fun saveAs(part: Part)
     fun export(part: Part, output: Output, quality: Int = 1)
@@ -107,6 +109,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
         }
         ParametersWindow(work)
         ExportWindow(work, actions)
+        FilesWindow(work, actions)
         Questions(work, actions)
     }
 }

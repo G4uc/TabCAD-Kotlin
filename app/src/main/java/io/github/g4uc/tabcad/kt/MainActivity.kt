@@ -105,20 +105,26 @@ class MainActivity : ComponentActivity(), Actions {
 
     // ---- files -----------------------------------------------------------------
 
-    override fun open() = openPicker.launch(arrayOf("*/*"))
+    override fun open() { work.files = FileWindow(null) }
+    /** Android's own picker, for every other place that it knows */
+    override fun otherPlace(window: FileWindow, name: String) {
+        saving = window.part
+        val part = window.part
+        val kind = window.output
+        when {
+            part == null -> openPicker.launch(arrayOf("*/*"))
+            kind == null -> { closeAfterSave = window.thenClose; savePicker.launch(name) }
+            else -> { output = kind; quality = window.quality; exportPicker.launch(name) }
+        }
+    }
     override fun save(part: Part) = save(part, false)
     private fun save(part: Part, thenClose: Boolean) {
         if (!part.canEdit) return
         if (part.uri != null) work.save(part) { if (thenClose) work.close(part) }
-        else { saving = part; closeAfterSave = thenClose; savePicker.launch(part.name + ".tabcad") }
+        else work.files = FileWindow(part, thenClose = thenClose)
     }
-    override fun saveAs(part: Part) { saving = part; closeAfterSave = false; savePicker.launch(part.name + ".tabcad") }
-    override fun export(part: Part, output: Output, quality: Int) {
-        saving = part
-        this.output = output
-        this.quality = quality
-        exportPicker.launch(part.name + output.extension)
-    }
+    override fun saveAs(part: Part) { work.files = FileWindow(part) }
+    override fun export(part: Part, output: Output, quality: Int) { work.files = FileWindow(part, output, quality) }
     override fun share(part: Part, output: Output, quality: Int) {
         work.share(part, output, quality) { file ->
             val uri = FileProvider.getUriForFile(this, "$packageName.files", file)

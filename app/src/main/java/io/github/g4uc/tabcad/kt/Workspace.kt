@@ -76,6 +76,13 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     fun say(text: String) { message = text; trace("message $text") }
 }
 
+/** The window for files: opens one, or saves [part] with this [output] (null = the part itself). */
+class FileWindow(val part: Part?, val output: Output? = null, val quality: Int = 1, val thenClose: Boolean = false) {
+    val saves get() = part != null
+    val extension get() = output?.extension ?: PART_EXTENSION
+}
+const val PART_EXTENSION = ".tabcad"
+
 /** How the open command would end; with an [error] it cannot be done like this. */
 class Preview(val error: String? = null, val searching: Boolean = false, val largest: Double? = null) { val failed get() = error != null }
 
@@ -114,6 +121,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     var sheet by mutableStateOf<Sheet?>(null)
         private set
     var exportOpen by mutableStateOf(false)
+    var files by mutableStateOf<FileWindow?>(null)
     var preview by mutableStateOf(Preview())
         private set
     /** Where the arrow of the open command starts, and its direction */
@@ -728,6 +736,22 @@ class Workspace(private val context: Context, private val settings: Settings) {
     // ---- files -------------------------------------------------------------------
 
     private val resolver get() = context.contentResolver
+    private val library = Library(context.contentResolver)
+
+    suspend fun savedFiles(): List<SavedFile> = withContext(Dispatchers.IO) { runCatching(library::files).getOrDefault(emptyList()) }
+
+    /** Saves what the window is about, into [old] or into a new file. */
+    fun saveInto(window: FileWindow, folder: String, name: String, old: Uri?) {
+        val part = window.part ?: return
+        launch {
+            val uri = old ?: withContext(Dispatchers.IO) { runCatching { library.create(folder, name) }.getOrNull() }
+            if (uri == null) { problem = "Android does not allow a file with this name here. Try another name, or Other Place."; return@launch }
+            var done = false
+            if (window.output == null) saveNow(part, uri, false) { done = true; if (window.thenClose) close(part) }
+            else done = exportNow(part, uri, window.output, window.quality)
+            if (!done && old == null) withContext(Dispatchers.IO) { library.drop(uri) }
+        }
+    }
 
     private fun displayName(uri: Uri): String {
         val name = runCatching {
@@ -863,12 +887,14 @@ class Workspace(private val context: Context, private val settings: Settings) {
         for (part in parts) { part.autosave?.cancel(); part.autosave = null; scheduleAutosave(part) }
     }
 
-    fun export(part: Part, uri: Uri, output: Output, quality: Int) = launch {
-        if (part.busy || part !in parts) return@launch
+    fun export(part: Part, uri: Uri, output: Output, quality: Int) = launch { exportNow(part, uri, output, quality) }
+    private suspend fun exportNow(part: Part, uri: Uri, output: Output, quality: Int): Boolean {
+        if (part.busy || part !in parts) return false
         part.busy = true
         val ok = write(part, uri, output.kind, quality)
         part.busy = false
         if (ok) part.say("${output.title} exported") else problem = "The ${output.title} file could not be written."
+        return ok
     }
     /** Makes a file for another app; [then] gets it. */
     fun share(part: Part, output: Output, quality: Int, then: (File) -> Unit) = launch {
