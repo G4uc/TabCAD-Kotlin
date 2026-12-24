@@ -17,7 +17,6 @@ const char* glyph(Rule r) { // the name of its icon
     return isDimension(r) ? "" : names[int(r)];
 }
 }
-}
 
 SketchEditor::SketchEditor(Sketch s, Parameters parameters) : m_sketch(std::move(s)), m_parameters(std::move(parameters)) { changed(); }
 
