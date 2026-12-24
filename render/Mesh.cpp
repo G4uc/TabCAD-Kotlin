@@ -1,23 +1,32 @@
 #include "Mesh.h"
 
+#include <BRepBndLib.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
 #include <Poly_PolygonOnTriangulation.hxx>
 #include <Poly_Triangulation.hxx>
+#include <Standard_Failure.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <algorithm>
+#include <cmath>
 #include <gp_Trsf.hxx>
 
 namespace tabcad {
 
-std::shared_ptr<const Mesh> buildMesh(const TopoDS_Shape& shape, double deflection) {
+static std::shared_ptr<const Mesh> build(const TopoDS_Shape& shape, double deflection) {
     auto mesh = std::make_shared<Mesh>();
     if (shape.IsNull()) return mesh;
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box, Standard_False);
+    if (box.IsVoid() || box.IsOpen()) return mesh;
+    // Parts over a metre need no finer triangles than this; it keeps the memory use bounded.
+    deflection = std::max(deflection, std::sqrt(box.SquareExtent()) * 5e-5);
     BRepMesh_IncrementalMesh(shape, deflection, Standard_False, 0.2, Standard_True);
 
     TopTools_IndexedMapOfShape faces;
@@ -81,6 +90,15 @@ std::shared_ptr<const Mesh> buildMesh(const TopoDS_Shape& shape, double deflecti
             }
     }
     return mesh;
+}
+
+std::shared_ptr<const Mesh> buildMesh(const TopoDS_Shape& shape, double deflection) {
+    try {
+        return build(shape, deflection);
+    } catch (const Standard_Failure&) {
+    } catch (const std::exception&) {
+    }
+    return std::make_shared<Mesh>();
 }
 
 } // namespace tabcad

@@ -354,6 +354,7 @@ class Workspace(private val context: Context) {
                 }.getOrDefault(0L)
             }
             if (handle == 0L) continue
+            withContext(kernel) { Native.setActive(handle, false) } // only the visible part keeps its triangles
             val part = add(handle, t.optString("name", "Part"), id)
             part.uri = t.optString("uri").takeIf { it.isNotEmpty() }?.let(Uri::parse)
             part.dirty = t.optBoolean("dirty")

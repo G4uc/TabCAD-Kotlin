@@ -35,7 +35,11 @@ std::unique_ptr<Document> Document::open(const std::string& data, std::string& e
     LoadedFile f = parseFile(data);
     error = f.error;
     if (!error.empty()) return nullptr;
-    std::unique_ptr<Document> d(f.mesh ? new Document(f.mesh) : new Document(f.shape, "Imported body"));
+    if (f.mesh) return std::unique_ptr<Document>(new Document(f.mesh));
+    const auto mesh = buildMesh(f.shape);
+    if (mesh->triangles.empty()) { error = "The file is damaged and cannot be displayed."; return nullptr; }
+    std::unique_ptr<Document> d(new Document(f.shape, "Imported body"));
+    d->m_scene->setMesh(mesh, false);
     d->m_native = f.native;
     return d;
 }
@@ -57,6 +61,7 @@ std::string Document::fillet(std::uint32_t edgeId, int revision, double radius) 
     const OpResult r = filletEdges(body, {TopoDS::Edge(edges(index))}, radius);
     if (!r.ok) return r.error;
     const auto mesh = buildMesh(r.shape);
+    if (mesh->triangles.empty()) return "The result cannot be displayed. The part is unchanged.";
     m_steps.resize(size_t(m_at) + 1);
     char label[48];
     std::snprintf(label, sizeof label, "Fillet %g mm", radius);
