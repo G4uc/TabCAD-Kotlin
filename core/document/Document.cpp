@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <functional>
 #include <locale>
 #include <sstream>
 
@@ -37,6 +38,7 @@ std::unique_ptr<Document> Document::with(const TopoDS_Shape& shape, const char* 
     auto s = std::make_shared<Step>();
     s->feature = f;
     s->body = baseBody(shape, "0");
+    s->bodies = solidsOf(s->body);
     s->label = name;
     Model m;
     m.steps.push_back(s);
@@ -76,6 +78,124 @@ bool Document::visible(int step) const {
     return true;
 }
 
+const Body& Document::seen(const Body& body) const {
+    const auto hidden = hiddenBodies();
+    if (body.empty() || hidden.empty()) return body;
+    for (const auto& s : m_seen) if (s.of.IsSame(body.shape) && s.hidden == hidden) return s.body;
+    m_seen.push_front({body.shape, hidden, without(body, hidden)});
+    if (m_seen.size() > 4) m_seen.pop_back();
+    return m_seen.front().body;
+}
+
+// ---- the browser -----------------------------------------------------------------------
+
+std::string Document::home(const std::string& id) const {
+    const std::string g = look("in." + id);
+    return g.empty() || look("group." + g).empty() ? "" : g;
+}
+bool Document::folded(std::string id) const {
+    for (int k = 0; k < 10 && !(id = home(id)).empty(); ++k) if (look("hide." + id) == "1") return true;
+    return false;
+}
+std::vector<std::string> Document::hiddenBodies() const {
+    std::vector<std::string> all;
+    const auto& values = steps()[0]->feature->values;
+    if (std::none_of(values.begin(), values.end(), [](const auto& v) { return v.first.rfind("hide.", 0) == 0; })) return all;
+    for (size_t i = 0; i < steps().size(); ++i) for (const auto& b : steps()[i]->bodies)
+        if ((look("hide." + b.key) == "1" || folded(b.key)) && std::find(all.begin(), all.end(), b.key) == all.end()) all.push_back(b.key);
+    return all;
+}
+std::string Document::title(int step) const {
+    const auto& s = *steps()[size_t(step)];
+    const std::string name = s.isSketch() ? look("name.s" + std::to_string(s.feature->id)) : "";
+    return name.empty() ? s.label : name;
+}
+std::vector<Document::Entry> Document::browser() const {
+    std::vector<Entry> out;
+    if (meshOnly()) return out;
+    std::vector<std::string> met; // every body so far; its place is its number
+    for (size_t i = 0; i < base(); ++i) for (const auto& b : steps()[i]->bodies) if (std::find(met.begin(), met.end(), b.key) == met.end()) met.push_back(b.key);
+    auto bodies = steps()[base() - 1]->bodies;
+    const auto place = [&](const Solids& b) { return std::find(met.begin(), met.end(), b.key) - met.begin(); };
+    std::sort(bodies.begin(), bodies.end(), [&](const Solids& a, const Solids& b) { return place(a) < place(b); });
+    std::map<std::string, std::vector<Entry>> inside; // by what is around them
+    for (const auto& b : bodies) {
+        const std::string name = look("name." + b.key);
+        inside[home(b.key)].push_back({"body", b.key, name.empty() ? "Body" + std::to_string(place(b) + 1) : name, 0, look("hide." + b.key) != "1", -1});
+    }
+    for (size_t i = 1; i < base(); ++i) {
+        const auto& s = *steps()[i];
+        if (!s.isSketch() || s.feature->suppressed) continue;
+        const std::string id = "s" + std::to_string(s.feature->id);
+        std::string around = home(id);
+        for (size_t k = i + 1; k < base() && around.empty(); ++k) if (model().uses(k, s.feature->id)) // the first body that it made a part of
+            for (const auto& b : bodies) if (std::binary_search(b.steps.begin(), b.steps.end(), steps()[k]->feature->id)) { around = b.key; break; }
+        inside[around].push_back({"sketch", id, title(int(i)), 0, visible(int(i)), int(i)});
+    }
+    for (const auto& [k, v] : steps()[0]->feature->values) if (k.rfind("group.", 0) == 0) {
+        const std::string id = k.substr(6), name = look("name." + id);
+        inside[home(id)].push_back({v, id, name.empty() ? v == "folder" ? "Folder" : "Component" : name, 0, look("hide." + id) != "1", -1});
+    }
+    const std::function<void(const std::string&, int)> add = [&](const std::string& around, int depth) {
+        if (depth > 8) return;
+        for (Entry e : inside[around]) { e.depth = depth; out.push_back(e); if (e.kind != "sketch") add(e.id, depth + 1); }
+    };
+    add("", 0);
+    return out;
+}
+void Document::setLook(State& s, const std::map<std::string, std::string>& values) {
+    auto step = std::make_shared<Step>(*s.model.steps[0]);
+    auto f = std::make_shared<Feature>(*step->feature);
+    for (const auto& [k, v] : values) if (v.empty()) f->values.erase(k); else f->values[k] = v;
+    step->feature = f;
+    s.model.steps[0] = step;
+}
+std::string Document::arrange(const std::string& command) {
+    if (meshOnly()) return kNoMesh;
+    std::istringstream in(command);
+    std::string what, id, rest;
+    in >> what >> id;
+    std::getline(in >> std::ws, rest);
+    for (char& c : rest) if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+    State next = m_history[m_now];
+    if (what == "new") {
+        if (id != "folder" && id != "component") return "Unknown command.";
+        int n = 1, same = 1;
+        while (!look("group.g" + std::to_string(n)).empty()) ++n;
+        for (const auto& [k, v] : steps()[0]->feature->values) same += k.rfind("group.", 0) == 0 && v == id;
+        const std::string g = "g" + std::to_string(n);
+        setLook(next, {{"group." + g, id}, {"name." + g, (id == "folder" ? "Folder" : "Component") + std::to_string(same)}});
+        record(std::move(next));
+        return {};
+    }
+    const auto all = browser();
+    const auto it = std::find_if(all.begin(), all.end(), [&](const Entry& e) { return e.id == id; });
+    if (it == all.end()) return "It does not exist any more.";
+    const bool group = id[0] == 'g';
+    if (what == "hide") { // like the eye of a sketch, this is no step to undo
+        for (auto& s : m_history) setLook(s, {{"hide." + id, rest == "1" ? "1" : ""}});
+        refresh();
+        return {};
+    }
+    if (what == "name") {
+        if (rest.empty()) return "Type a name.";
+        if (rest.size() > 100) return "This name is too long.";
+        setLook(next, {{"name." + id, rest}});
+    } else if (what == "in") {
+        const std::string kind = rest == "-" ? "" : look("group." + rest);
+        if (rest != "-" && kind.empty()) return "This folder does not exist any more.";
+        if (group && (rest != "-" && (kind != "component" || it->kind != "folder"))) return "Only a folder can go into a component.";
+        setLook(next, {{"in." + id, rest == "-" ? "" : rest}});
+    } else if (what == "delete" && group) { // what is in it stays
+        std::map<std::string, std::string> gone{{"group." + id, ""}, {"name." + id, ""}, {"hide." + id, ""}, {"in." + id, ""}};
+        for (const auto& [k, v] : steps()[0]->feature->values) if (k.rfind("in.", 0) == 0 && v == id) gone[k] = "";
+        setLook(next, gone);
+    } else return "Unknown command.";
+    record(std::move(next));
+    refresh();
+    return {};
+}
+
 // The body together with the sketches; ids of sketch items are positions in m_areas and m_curves.
 std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
     auto all = std::make_shared<Mesh>(*buildMesh(body.shape));
@@ -88,7 +208,7 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
     };
     for (size_t i = 0; i < base(); ++i) {
         const Step& s = *steps()[i];
-        if (!s.sketch || !visible(int(i)) || int(i) == m_draftStep) continue;
+        if (!s.sketch || !visible(int(i)) || int(i) == m_draftStep || folded("s" + std::to_string(s.feature->id))) continue;
         const std::string id = std::to_string(s.feature->id);
         try {
             for (const auto& r : *s.regions) {
@@ -186,19 +306,28 @@ std::string Document::feature(int step, const std::string& spec, int revision, s
         if (key == "kind") { out->kind = value; continue; }
         if (key[0] != '@') { out->values[key] = value; continue; }
         const std::string role = key.substr(1);
+        const std::vector<Item> old = out->items;
         out->items.erase(std::remove_if(out->items.begin(), out->items.end(), [&](const Item& i) { return i.role == role; }), out->items.end());
         std::istringstream words(value);
         for (std::string w; words >> w;) {
             Item i;
-            if (w.size() > 2 && w[1] == ':') i.name = w;
+            if (w.size() > 2 && w[1] == ':') {
+                i.name = w;
+                for (const auto& o : old) if (o.role == role && o.name == w) i.near = o.near; // not in the view, but as it was
+            }
             else if (!item(std::uint32_t(std::strtoul(w.c_str(), nullptr, 10)), i)) return "Select an item first.";
             i.role = role;
             out->items.push_back(std::move(i));
         }
     }
+    if (step < 0 && !out->value("operation").empty()) { // hidden bodies are left alone
+        std::string skip;
+        for (const auto& k : hiddenBodies()) skip += (skip.empty() ? "" : " ") + k;
+        if (!skip.empty()) out->values["skip"] = skip;
+    }
     if (out->value("operation") == "auto") { // out of a face adds material, into it or through all takes it away
         const auto from = out->with("profile");
-        const bool body = !shown().empty();
+        const bool body = !model().steps[base() - 1]->body.empty();
         bool face = !from.empty() && body;
         for (const Item* i : from) {
             if (i->name[0] == 'f') continue;
@@ -221,8 +350,9 @@ std::string Document::apply(int step, const std::string& spec, int revision, boo
         if (const auto e = feature(step, spec, revision, f); !e.empty()) { m_scene->setPreview(nullptr); return e; }
         m_last.step = model().compute(f, step < 0 ? base() : size_t(step));
         if (m_last.step.error.empty()) {
-            m_last.mesh = buildMesh(m_last.step.body.shape);
-            if (!m_last.step.body.empty() && m_last.mesh->triangles.empty()) m_last.step.error = "The result cannot be displayed. The part is unchanged.";
+            const Body& now = seen(m_last.step.body);
+            m_last.mesh = buildMesh(now.shape);
+            if (!now.empty() && m_last.mesh->triangles.empty()) m_last.step.error = "The result cannot be displayed. The part is unchanged.";
         }
         m_last.key = key;
     }
@@ -244,7 +374,12 @@ void Document::endPreview() {
 Document::State Document::changed(int step, StepPtr next) const {
     State s = m_history[m_now];
     auto& steps = s.model.steps;
-    if (step < 0) { step = s.at + 1; steps.insert(steps.begin() + step, std::move(next)); s.at = step; }
+    if (step < 0) { // its id can be the one of a step that was deleted
+        std::map<std::string, std::string> old;
+        const std::string id = std::to_string(next->feature->id);
+        for (const auto& [k, v] : steps[0]->feature->values) for (const char* w : {".s", ".b"}) if (const size_t p = k.find(w); p != std::string::npos && (k.substr(p + 2) == id || k.compare(p + 2, id.size() + 1, id + ".") == 0)) old[k] = "";
+        if (!old.empty()) setLook(s, old);
+        step = s.at + 1; steps.insert(steps.begin() + step, std::move(next)); s.at = step; }
     else steps[size_t(step)] = std::move(next);
     s.model.computeFrom(size_t(step) + 1, true);
     return s;
@@ -275,7 +410,7 @@ std::string Document::goTo(int step) {
     const int old = m_history[m_now].at;
     m_history[m_now].at = step;
     refresh();
-    if (!body().empty() && m_scene->content().mesh->triangles.empty()) { m_history[m_now].at = old; refresh(); return "This step is damaged and cannot be shown."; }
+    if (!shown().empty() && m_scene->content().mesh->triangles.empty()) { m_history[m_now].at = old; refresh(); return "This step is damaged and cannot be shown."; }
     return {};
 }
 
@@ -433,7 +568,8 @@ void Document::cancelSketch() {
 // ---- the 2D drawing ------------------------------------------------------------------
 
 const Projector& Document::projector() {
-    if (!m_projector || !m_projector->of(body())) { m_projector = std::make_unique<Projector>(body()); m_chosen.edges.clear(); }
+    const Body& b = seen(body());
+    if (!m_projector || !m_projector->of(b)) { m_projector = std::make_unique<Projector>(b); m_chosen.edges.clear(); }
     return *m_projector;
 }
 Plot Document::plot(bool withChosen) { return hasDrawing() ? tabcad::plot(*drawing(), projector(), withChosen ? m_chosen : Chosen{}) : Plot{}; }
@@ -441,6 +577,7 @@ Plot Document::plot(bool withChosen) { return hasDrawing() ? tabcad::plot(*drawi
 std::string Document::draw(const std::string& command) {
     if (meshOnly()) return "Drawings need a body. Meshes cannot be used yet.";
     if (noBody()) return "There is no body to draw yet.";
+    if (seen(body()).empty()) return "All bodies are hidden.";
     const size_t space = command.find(' ');
     const std::string what = command.substr(0, space), rest = space == std::string::npos ? "" : command.substr(space + 1);
     State next = m_history[m_now];
@@ -545,12 +682,12 @@ std::string Document::draw(const std::string& command) {
 
 std::vector<std::string> Document::labels() const {
     std::vector<std::string> l;
-    if (!meshOnly()) for (const auto& s : steps()) l.push_back(s->label);
+    if (!meshOnly()) for (size_t i = 0; i < steps().size(); ++i) l.push_back(title(int(i)));
     return l;
 }
 // An opened mesh is what it is; its quality cannot change.
 std::shared_ptr<const Mesh> Document::printed(Quality quality) {
-    return meshOnly() ? m_scene->content().mesh : noBody() ? nullptr : meshFor(body().shape, quality);
+    return meshOnly() ? m_scene->content().mesh : seen(body()).empty() ? nullptr : meshFor(seen(body()).shape, quality);
 }
 std::string Document::exportMesh(MeshFormat format, Quality quality) {
     const auto m = printed(quality);

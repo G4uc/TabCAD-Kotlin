@@ -11,7 +11,9 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
+#include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
@@ -118,26 +120,65 @@ Outcome combine(const Body& in, std::vector<Solid> made, Combine how, const std:
         for (const Body* b : std::initializer_list<const Body*>{&in, &tool}) for (TopExp_Explorer s(b->shape, TopAbs_SOLID); s.More(); s.Next()) builder.Add(all, s.Current());
         return {nameBody(all, names, in, step), {}};
     }
-    TopTools_ListOfShape bodies, cutters;
-    for (TopExp_Explorer s(in.shape, TopAbs_SOLID); s.More(); s.Next()) bodies.Append(s.Current());
+    // Every body stays one of its own: only those that the tool touches take part.
+    TopTools_ListOfShape cutters;
     for (TopExp_Explorer s(tool.shape, TopAbs_SOLID); s.More(); s.Next()) cutters.Append(s.Current());
-    BRepAlgoAPI_Fuse fuse;
-    BRepAlgoAPI_Cut cut;
-    BRepAlgoAPI_Common common;
-    BRepAlgoAPI_BooleanOperation& op = how == Combine::Join ? static_cast<BRepAlgoAPI_BooleanOperation&>(fuse) : how == Combine::Cut ? static_cast<BRepAlgoAPI_BooleanOperation&>(cut) : common;
-    op.SetArguments(bodies);
-    op.SetTools(cutters);
-    op.Build();
-    if (!op.IsDone() || op.HasErrors()) return failed("The shapes cannot be combined.");
-    TopoDS_Shape result = onlySolids(op.Shape());
-    if (result.IsNull()) return failed(how == Combine::Cut ? "Nothing would be left of the body." : "The shapes do not touch.");
-    const double before = volumeOf(in.shape), after = volumeOf(result);
-    if (!sound(result)) return failed("The shapes cannot be combined.");
+    TopTools_IndexedMapOfShape bodies;
+    TopExp::MapShapes(in.shape, TopAbs_SOLID, bodies);
+    std::vector<TopoDS_Shape> parts;
+    std::vector<bool> touched;
+    for (int i = 1; i <= bodies.Extent(); ++i) {
+        parts.push_back(bodies(i));
+        const BRepExtrema_DistShapeShape gap(bodies(i), tool.shape);
+        touched.push_back(bodies.Extent() == 1 || (gap.IsDone() && gap.Value() < 1e-6));
+    }
+    const double before = volumeOf(in.shape);
+    const auto run = [&](const TopTools_ListOfShape& on, TopoDS_Shape& result) -> std::string {
+        BRepAlgoAPI_Fuse fuse;
+        BRepAlgoAPI_Cut cut;
+        BRepAlgoAPI_Common common;
+        BRepAlgoAPI_BooleanOperation& op = how == Combine::Join ? static_cast<BRepAlgoAPI_BooleanOperation&>(fuse) : how == Combine::Cut ? static_cast<BRepAlgoAPI_BooleanOperation&>(cut) : common;
+        op.SetArguments(on);
+        op.SetTools(cutters);
+        op.Build();
+        if (!op.IsDone() || op.HasErrors()) return "The shapes cannot be combined.";
+        result = onlySolids(op.Shape());
+        if (result.IsNull()) return {};
+        if (!sound(result)) return "The shapes cannot be combined.";
+        follow(op, in, names);
+        follow(op, tool, names);
+        result = onlySolids(merged(result, in, names));
+        return {};
+    };
+    if (how == Combine::Join) {
+        TopTools_ListOfShape on;
+        size_t first = parts.size();
+        for (size_t i = 0; i < parts.size(); ++i) if (touched[i]) { on.Append(parts[i]); first = std::min(first, i); }
+        if (on.IsEmpty()) { names.add(tool); parts.push_back(tool.shape); }
+        else {
+            TopoDS_Shape result;
+            if (const auto e = run(on, result); !e.empty() || result.IsNull()) return failed(e.empty() ? "The shapes cannot be combined." : e);
+            for (size_t i = 0; i < parts.size(); ++i) if (touched[i]) parts[i] = i == first ? result : TopoDS_Shape();
+        }
+    } else for (size_t i = 0; i < parts.size(); ++i) if (touched[i]) {
+        TopTools_ListOfShape on;
+        on.Append(parts[i]);
+        TopoDS_Shape result;
+        if (const auto e = run(on, result); !e.empty()) return failed(e);
+        parts[i] = result;
+    }
+    names.add(in);
+    TopoDS_Compound all;
+    BRep_Builder builder;
+    builder.MakeCompound(all);
+    int solids = 0;
+    for (const auto& p : parts) if (!p.IsNull()) for (TopExp_Explorer s(p, TopAbs_SOLID); s.More(); s.Next()) { builder.Add(all, s.Current()); ++solids; }
+    if (!solids) return failed(how == Combine::Cut ? "Nothing would be left of the body." : "The shapes do not touch.");
+    const TopoDS_Shape result = onlySolids(all);
+    const double after = volumeOf(result);
     if (how == Combine::Cut && std::abs(before - after) < 1e-7 * before) return failed("The cut does not reach the body.");
+    if (how == Combine::Intersect && std::none_of(touched.begin(), touched.end(), [](bool t) { return t; })) return failed("The shapes do not touch.");
     if (how == Combine::Join && after < before * (1 - 1e-7)) return failed("The shapes cannot be combined.");
-    follow(op, in, names);
-    follow(op, tool, names);
-    result = onlySolids(merged(result, in, names));
     return {nameBody(result, names, in, step), {}};
 }
 
@@ -228,12 +269,15 @@ bool profileFace(const Body& body, const TopoDS_Face& face, ProfileFace& out) {
     return true;
 }
 
-Outcome extrude(const Body& in, const std::vector<ProfileFace>& profiles, double from, double to, Combine how, const std::string& step) {
+Outcome extrude(const Body& in, const std::vector<ProfileFace>& profiles, double from, double to, Combine how, const std::string& step, double taper) {
     if (profiles.empty()) return failed("Select a profile first.");
     if (std::abs(to - from) < 1e-4) return failed("The distance is zero.");
-    return guarded("This profile cannot be extruded.", [&] {
+    if (std::abs(taper) > 80) return failed("The taper angle can be from -80 to 80 degrees.");
+    const bool tapers = std::abs(taper) > 1e-6;
+    const char* sorry = tapers ? "This taper angle is not possible here. Try a smaller one or a shorter distance." : "This profile cannot be extruded.";
+    return guarded(sorry, [&]() -> Outcome {
         std::vector<Solid> made;
-        for (const auto& p : profiles) {
+        const auto add = [&](const ProfileFace& p, double from, double to) {
             gp_Trsf t;
             t.SetTranslation(gp_Vec(p.up) * from);
             const ProfileFace start = moved(p, t);
@@ -242,7 +286,26 @@ Outcome extrude(const Body& in, const std::vector<ProfileFace>& profiles, double
             nameAll(prism.FirstShape(), step + ":start", s.names);
             nameAll(prism.LastShape(), step + ":end", s.names);
             nameSides(prism, start, step, s.names);
+            if (tapers) { // the profile keeps its size, the far end grows with a positive angle
+                const gp_Dir way = to > from ? p.up : p.up.Reversed();
+                BRepOffsetAPI_DraftAngle draft(s.shape);
+                const gp_Pln neutral(middle(start.face), way);
+                for (const auto& [e, n] : start.edges) for (const auto& f : prism.Generated(e)) if (f.ShapeType() == TopAbs_FACE) {
+                    draft.Add(TopoDS::Face(f), way, -taper * kPi / 180, neutral);
+                    if (!draft.AddDone()) return false;
+                }
+                draft.Build();
+                if (!draft.IsDone() || !sound(onlySolids(draft.Shape())) || BRepExtrema_DistShapeShape(draft.Shape(), start.face).Value() > 1e-6) return false;
+                FaceNames names;
+                follow(draft, nameBody(s.shape, s.names, {}, step), names);
+                s = {draft.Shape(), names};
+            }
             made.push_back(std::move(s));
+            return true;
+        };
+        for (const auto& p : profiles) {
+            const bool both = tapers && from < -1e-9 && to > 1e-9; // each side tapers away from the profile
+            if (both ? !add(p, 0, to) || !add(p, 0, from) : !(std::abs(to) < std::abs(from) ? add(p, to, from) : add(p, from, to))) return failed(sorry);
         }
         return combine(in, std::move(made), how, step);
     });

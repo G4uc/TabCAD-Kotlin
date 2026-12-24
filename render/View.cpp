@@ -160,6 +160,11 @@ bool View::drawsAt(Vec2 at, Dot& p) const { // the camera has no perspective, so
     p = {(double(d.x) * y.y - double(d.y) * y.x) / k, (double(x.x) * d.y - double(x.y) * d.x) / k};
     return true;
 }
+View::Seen View::see(Vec3 at, Vec3 way) const {
+    Lock l(m_mutex);
+    const float scale = float(1 / dpSize());
+    return {m_camera.project(at, m_size), {dot(way, m_camera.right()) * scale, -dot(way, m_camera.up()) * scale}, scale};
+}
 double View::dpSize() const { return 2.0 * m_camera.halfHeight / std::max(1.f, m_size.y); }
 std::vector<Mark> View::sketchMarks() const {
     Lock l(m_mutex);

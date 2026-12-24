@@ -62,6 +62,10 @@ public:
     unsigned later(std::int64_t ms);
     int laterDelay() const { return m_laterDelay; }
 
+    // A point of the part in dp, and how far one millimetre along `way` goes on the screen
+    struct Seen { Vec2 at, step; float scale; }; // scale: dp for a millimetre that is seen from the side
+    Seen see(Vec3 at, Vec3 way) const;
+
     Vec2 menuAt() const { return m_pressAt; }
     Camera camera() const;
     std::vector<std::uint32_t> selection() const;

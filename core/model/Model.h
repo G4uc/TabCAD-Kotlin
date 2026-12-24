@@ -33,11 +33,15 @@ struct Feature {
 struct Step {
     std::shared_ptr<const Feature> feature;
     Body body;                                      // the part after this step
+    std::vector<Solids> bodies;                     // and its bodies
     std::string label, error;                       // with an error the step changes nothing
     std::vector<double> numbers;                    // what its expressions gave
     gp_Ax3 plane;                                   // sketches: where it lies,
     std::shared_ptr<const Sketch> sketch;           // the drawing with the current sizes,
     std::shared_ptr<const std::vector<Region>> regions; // and its areas
+    bool pulls = false;                             // extrusions: the arrow to pull starts here
+    gp_Pnt pullAt;
+    gp_Dir pullWay;
     bool isSketch() const { return feature->kind == "sketch"; }
 };
 using StepPtr = std::shared_ptr<const Step>;

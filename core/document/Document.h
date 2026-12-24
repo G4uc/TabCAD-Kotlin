@@ -4,6 +4,8 @@
 #include "core/model/Model.h"
 #include "render/Camera.h"
 #include "render/Mesh.h"
+#include <list>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -78,6 +80,15 @@ public:
     std::string show(int step, bool visible); // a sketch
     bool visible(int step) const;
 
+    // The tree at the side. Bodies are b1, b2 ..., sketches s and the id of their step, folders and components g1, g2 ...
+    struct Entry { std::string kind, id, name; int depth = 0; bool visible = true; int step = -1; };
+    std::vector<Entry> browser() const;
+    // "hide b1 1", "name s4 Outline", "new folder", "new component", "in b1 g1" ("in b1 -": out of it), "delete g1"
+    std::string arrange(const std::string& command);
+    std::string title(int step) const; // its label, or the name it was given
+    // Where the arrow of the last preview starts and points to; false when there is none
+    bool pull(gp_Pnt& at, gp_Dir& way) const { if (m_last.step.pulls) { at = m_last.step.pullAt; way = m_last.step.pullWay; } return m_last.step.pulls; }
+
     const Parameters& parameters() const { return model().parameters; }
     std::string setParameter(int index, const std::string& name, const std::string& text); // behind the last one: new
     std::string removeParameter(int index);
@@ -118,7 +129,13 @@ private:
     const Model& model() const { return m_history[m_now].model; }
     const Body& body() const { return model().steps[size_t(step())]->body; }
     size_t base() const { return m_editing >= 0 ? size_t(m_editing) : size_t(step()) + 1; } // steps that the view shows
-    const Body& shown() const { return model().steps[base() - 1]->body; }
+    const Body& shown() const { return seen(model().steps[base() - 1]->body); }
+    const Body& seen(const Body& body) const; // without the hidden bodies
+    std::string look(const std::string& key) const { return steps()[0]->feature->value(key); } // what the browser remembers
+    std::string home(const std::string& id) const; // the folder that it is in
+    bool folded(std::string id) const; // a folder around it is hidden
+    std::vector<std::string> hiddenBodies() const;
+    static void setLook(State& s, const std::map<std::string, std::string>& values); // empty ones are removed
     std::string feature(int step, const std::string& spec, int revision, std::shared_ptr<Feature>& out) const;
     bool item(std::uint32_t id, Item& out) const;
     std::uint32_t idOf(const Item& item) const;
@@ -135,6 +152,8 @@ private:
     size_t m_now = 0;
     int m_editing = -1;
     bool m_native = false, m_timelineSaved = true;
+    struct Seen { TopoDS_Shape of; std::vector<std::string> hidden; Body body; };
+    mutable std::list<Seen> m_seen; // the last few
     std::vector<Item> m_areas, m_curves; // of the sketches in the view, by id
     Result m_last; // of the last command, so that OK after a preview costs nothing
     std::shared_ptr<Feature> m_draft; // the sketch that is open in the editor

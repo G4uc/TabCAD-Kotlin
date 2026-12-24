@@ -201,9 +201,29 @@ FN(jobjectArray, steps)(JNIEnv* env, jobject, jlong h) {
     std::vector<std::string> l;
     if (!doc(h).meshOnly()) for (size_t i = 0; i < doc(h).steps().size(); ++i) {
         const Step& s = *doc(h).steps()[i];
-        l.push_back(s.feature->kind + (s.feature->suppressed ? "\t1" : "\t0") + (doc(h).visible(int(i)) ? "\t1\t" : "\t0\t") + s.error + "\t" + s.label);
+        l.push_back(s.feature->kind + (s.feature->suppressed ? "\t1" : "\t0") + (doc(h).visible(int(i)) ? "\t1\t" : "\t0\t") + s.error + "\t" + doc(h).title(int(i)));
     }
     return strings(env, l);
+}
+// kind, id, depth, visible, step and name of every line in the browser, separated by tabs
+FN(jobjectArray, browser)(JNIEnv* env, jobject, jlong h) {
+    std::vector<std::string> l;
+    for (const auto& e : doc(h).browser()) l.push_back(e.kind + "\t" + e.id + "\t" + std::to_string(e.depth) + (e.visible ? "\t1\t" : "\t0\t") + std::to_string(e.step) + "\t" + e.name);
+    return strings(env, l);
+}
+FN(jstring, arrange)(JNIEnv* env, jobject, jlong h, jstring command) {
+    const std::string c = str(env, command);
+    return message(env, guarded([&] { return doc(h).arrange(c); }));
+}
+// The arrow of an extrusion: x, y, z and its direction, or nothing
+FN(jdoubleArray, pull)(JNIEnv* env, jobject, jlong h) {
+    gp_Pnt at;
+    gp_Dir way;
+    if (doc(h).meshOnly() || !doc(h).pull(at, way)) return nullptr;
+    const double v[6] = {at.X(), at.Y(), at.Z(), way.X(), way.Y(), way.Z()};
+    jdoubleArray a = env->NewDoubleArray(6);
+    if (a) env->SetDoubleArrayRegion(a, 0, 6, v);
+    return a;
 }
 // step, mesh only, has a body, undo, redo, sketch areas in the view
 FN(jintArray, state)(JNIEnv* env, jobject, jlong h) {
@@ -355,6 +375,14 @@ FN(jboolean, viewHolding)(JNIEnv*, jobject, jlong h) { return view(h).holding();
 FN(jintArray, viewSelection)(JNIEnv* env, jobject, jlong h) { return ints(env, view(h).selection()); }
 FN(jint, viewRevision)(JNIEnv*, jobject, jlong h) { return view(h).selectionRevision(); }
 // yaw, pitch, half height, target x y z, menu x y
+// In: a point and a direction. Out: x and y in dp, dp for each millimetre in x and y, and for one that is seen from the side
+FN(void, viewSee)(JNIEnv* env, jobject, jlong h, jdoubleArray line, jfloatArray out) {
+    double d[6];
+    env->GetDoubleArrayRegion(line, 0, 6, d);
+    const auto s = view(h).see({float(d[0]), float(d[1]), float(d[2])}, {float(d[3]), float(d[4]), float(d[5])});
+    const float v[5] = {s.at.x, s.at.y, s.step.x, s.step.y, s.scale};
+    env->SetFloatArrayRegion(out, 0, 5, v);
+}
 FN(void, viewState)(JNIEnv* env, jobject, jlong h, jfloatArray out) {
     const Camera c = view(h).camera();
     const Vec2 m = view(h).menuAt();

@@ -26,7 +26,7 @@ TopoDS_Edge curveEdge(const Sketch& s, const SketchCurve& c, const gp_Ax3& plane
 bool profileFace(const Body& body, const TopoDS_Face& face, ProfileFace& out); // false when it is not flat
 
 // `step` is the id of the step, the first part of every new name.
-Outcome extrude(const Body& in, const std::vector<ProfileFace>& profiles, double from, double to, Combine how, const std::string& step);
+Outcome extrude(const Body& in, const std::vector<ProfileFace>& profiles, double from, double to, Combine how, const std::string& step, double taper = 0); // degrees
 Outcome revolve(const Body& in, const std::vector<ProfileFace>& profiles, const gp_Ax1& axis, double fromDegrees, double toDegrees, Combine how, const std::string& step);
 Outcome sweepAlong(const Body& in, const std::vector<ProfileFace>& profiles, const std::vector<TopoDS_Edge>& path, Combine how, const std::string& step);
 Outcome loft(const Body& in, const std::vector<ProfileFace>& profiles, bool ruled, Combine how, const std::string& step);

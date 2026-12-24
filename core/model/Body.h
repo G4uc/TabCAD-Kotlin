@@ -43,6 +43,15 @@ gp_Pnt middle(const TopoDS_Face& face); // a point that is really in the face
 TopoDS_Face findFace(const Body& body, const std::string& name, const gp_Pnt& near);
 TopoDS_Edge findEdge(const Body& body, const std::string& name, const gp_Pnt& near);
 
+// A key for every solid, in the order of TopExp: "b" and the oldest step that made a face of it. It stays
+// the same when later steps change the solid. Further solids of the same step get ".2", ".3" ...
+std::vector<std::string> bodyKeys(const Body& body);
+struct Solids { std::string key; std::vector<int> steps; }; // one solid, and the steps that made its faces
+std::vector<Solids> solidsOf(const Body& body);
+Body together(const Body& a, const Body& b); // the solids of both, each one of its own
+// The body without the solids that have these keys
+Body without(const Body& body, const std::vector<std::string>& keys);
+
 double volumeOf(const TopoDS_Shape& shape);
 // One solid, or a compound of solids; null when there is none.
 TopoDS_Shape onlySolids(const TopoDS_Shape& shape);

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 
 namespace tabcad {
 namespace {
@@ -152,6 +153,62 @@ TopoDS_Edge findEdge(const Body& body, const std::string& name, const gp_Pnt& ne
         if (d < nearest) { nearest = d; best = edge; }
     }
     return best;
+}
+
+std::vector<Solids> solidsOf(const Body& body) {
+    std::vector<Solids> all;
+    if (body.empty()) return all;
+    TopTools_IndexedMapOfShape faces, solids;
+    TopExp::MapShapes(body.shape, TopAbs_FACE, faces);
+    TopExp::MapShapes(body.shape, TopAbs_SOLID, solids);
+    for (int i = 1; i <= solids.Extent(); ++i) {
+        Solids s;
+        for (TopExp_Explorer f(solids(i), TopAbs_FACE); f.More(); f.Next()) s.steps.push_back(std::atoi(body.names[size_t(faces.FindIndex(f.Current()) - 1)].c_str()));
+        std::sort(s.steps.begin(), s.steps.end());
+        s.steps.erase(std::unique(s.steps.begin(), s.steps.end()), s.steps.end());
+        const std::string key = "b" + std::to_string(s.steps.empty() ? 0 : s.steps[0]);
+        s.key = key;
+        for (int n = 2; std::any_of(all.begin(), all.end(), [&](const Solids& o) { return o.key == s.key; }); ++n) s.key = key + "." + std::to_string(n);
+        all.push_back(std::move(s));
+    }
+    return all;
+}
+std::vector<std::string> bodyKeys(const Body& body) {
+    std::vector<std::string> keys;
+    for (auto& s : solidsOf(body)) keys.push_back(std::move(s.key));
+    return keys;
+}
+Body together(const Body& a, const Body& b) {
+    if (a.empty() || b.empty()) return a.empty() ? b : a;
+    TopoDS_Compound all;
+    BRep_Builder builder;
+    builder.MakeCompound(all);
+    FaceNames known;
+    for (const Body* k : {&a, &b}) { for (TopExp_Explorer s(k->shape, TopAbs_SOLID); s.More(); s.Next()) builder.Add(all, s.Current()); known.add(*k); }
+    Body out{onlySolids(all), {}};
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(out.shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) { const auto* n = known.find(faces(i)); out.names.push_back(n ? *n : "0:?"); }
+    return out;
+}
+Body without(const Body& body, const std::vector<std::string>& gone) {
+    const auto keys = bodyKeys(body);
+    TopTools_IndexedMapOfShape solids;
+    if (!body.empty()) TopExp::MapShapes(body.shape, TopAbs_SOLID, solids);
+    TopoDS_Compound rest;
+    BRep_Builder builder;
+    builder.MakeCompound(rest);
+    size_t kept = 0;
+    for (size_t i = 0; i < keys.size(); ++i) if (std::find(gone.begin(), gone.end(), keys[i]) == gone.end()) { builder.Add(rest, solids(int(i) + 1)); ++kept; }
+    if (kept == keys.size()) return body;
+    Body out{onlySolids(rest), {}};
+    if (out.shape.IsNull()) return out;
+    FaceNames names;
+    names.add(body);
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(out.shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) { const auto* n = names.find(faces(i)); out.names.push_back(n ? *n : "0:?"); }
+    return out;
 }
 
 double volumeOf(const TopoDS_Shape& shape) {

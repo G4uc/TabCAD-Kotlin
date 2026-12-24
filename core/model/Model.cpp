@@ -2,6 +2,8 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
@@ -11,6 +13,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
+#include <sstream>
 #include <gp_Circ.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
@@ -19,7 +23,7 @@ namespace tabcad {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMaxSize = 100000; // mm
-const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset"};
+const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper"};
 bool replaceWord(std::string& t, const std::string& from, const std::string& to) { // true when it was there
     const auto part = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
     bool any = false;
@@ -216,7 +220,14 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
     Step out;
     out.feature = feature;
     out.numbers = numbers(f);
-    const Body before = count ? steps[count - 1]->body : Body();
+    Body before = count ? steps[count - 1]->body : Body(), apart;
+    if (const std::string skip = f.value("skip"); !skip.empty() && !before.empty()) { // bodies that were hidden take no part
+        std::istringstream in(skip);
+        const std::vector<std::string> hidden{std::istream_iterator<std::string>(in), {}};
+        std::vector<std::string> others;
+        for (const auto& k : bodyKeys(before)) if (std::find(hidden.begin(), hidden.end(), k) == hidden.end()) others.push_back(k);
+        if (others.size() < bodyKeys(before).size()) { apart = without(before, others); before = without(before, hidden); }
+    }
     std::map<std::string, double> n;
     std::string problem;
     // Reads a size; the first one that is wrong stops the step.
@@ -284,6 +295,11 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             if (const auto e = profiles(f, before, count, f.kind == "loft", faces); !e.empty()) return stop(e);
         const std::string direction = f.value("direction", "one");
         if (f.kind == "extrude") {
+            GProp_GProps middleOf;
+            BRepGProp::SurfaceProperties(faces[0].face, middleOf);
+            out.pulls = f.value("extent") != "all";
+            out.pullAt = middleOf.CentreOfMass();
+            out.pullWay = faces[0].up;
             if (f.value("extent") == "all") {
                 const double far = reach(before, faces);
                 if (direction != "one") return extrude(before, faces, -far, far, how, step);
@@ -291,8 +307,9 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
                 return up.ok() ? up : extrude(before, faces, -far, 0, how, step);
             }
             const double d = number("distance", -kMaxSize, kMaxSize), other = direction == "two" ? number("distance2", -kMaxSize, kMaxSize) : 0;
+            const double taper = f.value("taper").empty() ? 0 : number("taper", -80, 80);
             if (!problem.empty()) return stop(problem);
-            return extrude(before, faces, direction == "symmetric" ? -d / 2 : -other, direction == "symmetric" ? d / 2 : d, how, step);
+            return extrude(before, faces, direction == "symmetric" ? -d / 2 : -other, direction == "symmetric" ? d / 2 : d, how, step, taper);
         }
         if (f.kind == "revolve") {
             const double a = number("angle", -360, 360);
@@ -351,14 +368,15 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         }
         return stop("This step was made by a newer version.");
     };
-    out.body = before;
+    out.body = count ? steps[count - 1]->body : Body();
     if (!f.suppressed) {
         Outcome r;
         try { r = run(); } catch (const Standard_Failure&) { r.error = "The geometry kernel could not do this."; }
-        if (r.ok()) out.body = std::move(r.body);
+        if (r.ok()) out.body = together(r.body, apart);
         else { out.error = r.error; out.sketch = nullptr; out.regions = nullptr; }
     } else for (const auto& [k, v] : f.values) n[k] = parameters.value(v).number;
     out.label = label(f, count, n);
+    out.bodies = count && out.body.shape.IsSame(steps[count - 1]->body.shape) ? steps[count - 1]->bodies : solidsOf(out.body);
     return out;
 }
 
@@ -385,6 +403,7 @@ void Model::restore() {
     for (size_t i = 0; i < steps.size(); ++i) {
         auto s = std::make_shared<Step>(*steps[i]);
         s->numbers = numbers(*s->feature);
+        s->bodies = i && s->body.shape.IsSame(steps[i - 1]->body.shape) ? steps[i - 1]->bodies : solidsOf(s->body);
         if (s->isSketch()) {
             const Step now = compute(s->feature, i);
             s->plane = now.plane;
