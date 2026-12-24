@@ -1,0 +1,114 @@
+#pragma once
+#include "core/params/Expression.h"
+#include "core/sketch/Solver.h"
+#include <string>
+#include <vector>
+
+namespace tabcad {
+
+struct Dot { double x = 0, y = 0; }; // on the sketch plane, mm
+inline Dot operator+(Dot a, Dot b) { return {a.x + b.x, a.y + b.y}; }
+inline Dot operator-(Dot a, Dot b) { return {a.x - b.x, a.y - b.y}; }
+inline Dot operator*(Dot a, double s) { return {a.x * s, a.y * s}; }
+double dot(Dot a, Dot b);
+double cross(Dot a, Dot b);
+double size(Dot a);
+
+enum class CurveKind { Line, Circle, Arc };
+// The numbers are stored in files, so new ones only go to the end.
+enum class Rule {
+    Coincident, PointOn, Horizontal, Vertical, Parallel, Perpendicular, Equal, Tangent, Midpoint, Symmetric, Collinear, Concentric, Fix,
+    Distance, DistanceX, DistanceY, Radius, Diameter, Angle, Count
+};
+inline bool isDimension(Rule r) { return r >= Rule::Distance; }
+
+struct SketchPoint { int id = 0; Dot at; bool fixed = false; bool own = false; }; // `own`: stays without a curve
+struct SketchCurve {
+    int id = 0;
+    CurveKind kind = CurveKind::Line;
+    int a = 0, b = 0;  // ends of a line, or of an arc that runs counter-clockwise from a to b
+    int c = 0;         // centre
+    double r = 0;
+    bool construction = false;
+};
+struct SketchRule {
+    int id = 0;
+    Rule kind = Rule::Coincident;
+    std::vector<int> items;   // points and curves
+    std::string text;         // dimensions: the expression
+    double value = 0;         // and its result
+    bool driven = false;      // only shows the size, because other rules already decide it
+    Dot label;                // where the number stands
+};
+
+// Points and curves on a plane together with the rules between them.
+// Point 1 is the origin and never moves.
+class Sketch {
+public:
+    static constexpr int kOrigin = 1;
+    Sketch();
+
+    std::vector<SketchPoint> points;
+    std::vector<SketchCurve> curves;
+    std::vector<SketchRule> rules;
+
+    const SketchPoint* point(int id) const;
+    const SketchCurve* curve(int id) const;
+    const SketchRule* rule(int id) const;
+    Dot at(int pointId) const { const auto* p = point(pointId); return p ? p->at : Dot(); }
+
+    // ---- drawing; every call returns the id of what it made. `from` and `to` are points.
+    int addPoint(Dot at, bool own = false);
+    int addLine(int from, int to, bool construction = false);
+    int addCircle(int centre, double r, bool construction = false);
+    int addArc(int centre, int from, int to, bool construction = false); // counter-clockwise
+    int addArc3(int from, int to, Dot through);                          // 0 when the points are on a line
+    std::vector<int> addRectangle(int corner, Dot opposite);
+    std::vector<int> addPolygon(int centre, Dot corner, int sides);
+    std::vector<int> addSlot(int from, int to, double r);
+
+    // Adds a rule and moves the drawing so that it holds. Returns an empty text, or why not;
+    // the sketch is unchanged then. Dimensions that add nothing new become driven.
+    std::string addRule(Rule kind, std::vector<int> items, const std::string& text = {}, Dot label = {}, const Parameters* parameters = nullptr);
+    std::string setDimension(int ruleId, const std::string& text, const Parameters* parameters = nullptr);
+    void erase(const std::vector<int>& ids); // with everything that cannot be without them
+    void setConstruction(const std::vector<int>& ids);
+    bool trim(int curveId, Dot near);                               // removes the piece between the nearest crossings
+    std::string roundCorner(int pointId, double r);                 // between two lines
+    std::string mirror(const std::vector<int>& curveIds, int axis); // line `axis`
+    // Moves a point, line, circle or arc as far as the rules allow.
+    void drag(int id, Dot from, Dot to);
+
+    std::string update(const Parameters& parameters); // new values of the dimensions, then solve
+    bool solve() { return solve({}, 1); }
+    double measure(Rule kind, const std::vector<int>& items) const;
+    int freedoms() const; // 0 = nothing can move
+    std::vector<int> movable() const; // curves and points that are not decided yet
+
+    std::string text() const;
+    static bool read(const std::string& text, Sketch& out);
+
+private:
+    int m_next = 2;
+    int pointIndex(int id) const;
+    int curveIndex(int id) const;
+    bool uses(const SketchCurve& c, int pointId) const { return c.a == pointId || c.b == pointId || c.c == pointId; }
+    bool valid(Rule kind, const std::vector<int>& items) const;
+    // The end that two curves have in common, as a point of each; false when there is none.
+    bool commonEnd(const SketchCurve& a, const SketchCurve& b, int& ofA, int& ofB) const;
+    bool solve(const std::vector<int>& held, double heldEase);
+    std::vector<double> variables() const;
+    void take(const std::vector<double>& x);
+    std::vector<double> eases() const;
+    std::vector<double> branches() const;
+    void equations(const std::vector<double>& x, const std::vector<double>& branch, std::vector<Equation>& out) const;
+    int cutPoint(Dot at, int cutter);
+};
+
+struct Crossing { Dot at; double t; int with; }; // t: 0..1 along a line, degrees from the start along a circle or arc
+std::vector<Crossing> crossings(const Sketch& s, int curveId);
+Dot along(const Sketch& s, const SketchCurve& c, double t); // the same t
+double sweep(const Sketch& s, const SketchCurve& c);        // degrees of a circle or arc
+double distanceTo(const Sketch& s, const SketchCurve& c, Dot p, double* t = nullptr);
+
+} // namespace tabcad

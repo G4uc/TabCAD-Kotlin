@@ -1,0 +1,721 @@
+#include "Sketch.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <locale>
+#include <sstream>
+
+namespace tabcad {
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kSame = 1e-7; // mm
+constexpr size_t kMaxItems = 20000;
+
+// A number with its derivatives by up to twelve variables.
+struct Dual {
+    double v = 0;
+    std::array<double, 12> d{};
+};
+Dual operator+(Dual a, const Dual& b) { a.v += b.v; for (size_t i = 0; i < 12; ++i) a.d[i] += b.d[i]; return a; }
+Dual operator-(Dual a, const Dual& b) { a.v -= b.v; for (size_t i = 0; i < 12; ++i) a.d[i] -= b.d[i]; return a; }
+Dual operator*(const Dual& a, const Dual& b) { Dual r; r.v = a.v * b.v; for (size_t i = 0; i < 12; ++i) r.d[i] = a.d[i] * b.v + a.v * b.d[i]; return r; }
+Dual operator/(const Dual& a, const Dual& b) { Dual r; r.v = a.v / b.v; for (size_t i = 0; i < 12; ++i) r.d[i] = (a.d[i] - r.v * b.d[i]) / b.v; return r; }
+Dual operator*(Dual a, double s) { a.v *= s; for (auto& d : a.d) d *= s; return a; }
+Dual operator-(Dual a, double s) { a.v -= s; return a; }
+Dual length(const Dual& x, const Dual& y) {
+    Dual r;
+    r.v = std::sqrt(x.v * x.v + y.v * y.v + 1e-24);
+    for (size_t i = 0; i < 12; ++i) r.d[i] = (x.v * x.d[i] + y.v * y.d[i]) / r.v;
+    return r;
+}
+Dual angle(const Dual& y, const Dual& x) {
+    Dual r;
+    r.v = std::atan2(y.v, x.v);
+    const double q = x.v * x.v + y.v * y.v + 1e-24;
+    for (size_t i = 0; i < 12; ++i) r.d[i] = (x.v * y.d[i] - y.v * x.d[i]) / q;
+    return r;
+}
+struct DualDot { Dual x, y; };
+DualDot operator-(const DualDot& a, const DualDot& b) { return {a.x - b.x, a.y - b.y}; }
+Dual cross(const DualDot& a, const DualDot& b) { return a.x * b.y - a.y * b.x; }
+Dual dot(const DualDot& a, const DualDot& b) { return a.x * b.x + a.y * b.y; }
+Dual length(const DualDot& a) { return length(a.x, a.y); }
+
+double turn(double degrees) { degrees = std::fmod(degrees, 360); return degrees < 0 ? degrees + 360 : degrees; }
+double direction(Dot d) { return std::atan2(d.y, d.x) * 180 / kPi; }
+Dot polar(Dot c, double r, double degrees) { return {c.x + r * std::cos(degrees * kPi / 180), c.y + r * std::sin(degrees * kPi / 180)}; }
+template <class T> int findIndex(const std::vector<T>& v, int id) { for (size_t i = 0; i < v.size(); ++i) if (v[i].id == id) return int(i); return -1; }
+bool has(const std::vector<int>& v, int id) { return std::find(v.begin(), v.end(), id) != v.end(); }
+} // namespace
+
+double dot(Dot a, Dot b) { return a.x * b.x + a.y * b.y; }
+double cross(Dot a, Dot b) { return a.x * b.y - a.y * b.x; }
+double size(Dot a) { return std::hypot(a.x, a.y); }
+
+Sketch::Sketch() { points.push_back({kOrigin, {0, 0}, true, true}); }
+int Sketch::pointIndex(int id) const { return findIndex(points, id); }
+int Sketch::curveIndex(int id) const { return findIndex(curves, id); }
+const SketchPoint* Sketch::point(int id) const { const int i = pointIndex(id); return i < 0 ? nullptr : &points[size_t(i)]; }
+const SketchCurve* Sketch::curve(int id) const { const int i = curveIndex(id); return i < 0 ? nullptr : &curves[size_t(i)]; }
+const SketchRule* Sketch::rule(int id) const { const int i = findIndex(rules, id); return i < 0 ? nullptr : &rules[size_t(i)]; }
+
+// ---- drawing --------------------------------------------------------------------
+
+int Sketch::addPoint(Dot at, bool own) { points.push_back({m_next, at, false, own}); return m_next++; }
+int Sketch::addLine(int from, int to, bool construction) { curves.push_back({m_next, CurveKind::Line, from, to, 0, 0, construction}); return m_next++; }
+int Sketch::addCircle(int centre, double r, bool construction) { curves.push_back({m_next, CurveKind::Circle, 0, 0, centre, r, construction}); return m_next++; }
+int Sketch::addArc(int centre, int from, int to, bool construction) {
+    curves.push_back({m_next, CurveKind::Arc, from, to, centre, size(at(from) - at(centre)), construction});
+    return m_next++;
+}
+int Sketch::addArc3(int from, int to, Dot through) {
+    const Dot a = at(from), u = at(to) - a, v = through - a;
+    const double d = 2 * cross(u, v);
+    if (std::abs(d) < 1e-9 * (dot(u, u) + dot(v, v)) || size(u) < kSame) return 0;
+    const Dot c = a + Dot{(v.y * dot(u, u) - u.y * dot(v, v)) / d, (u.x * dot(v, v) - v.x * dot(u, u)) / d};
+    const bool forward = cross(u, v) < 0; // the third point is on the counter-clockwise way
+    return addArc(addPoint(c), forward ? from : to, forward ? to : from);
+}
+std::vector<int> Sketch::addRectangle(int corner, Dot opposite) {
+    const Dot a = at(corner);
+    const int p[4] = {corner, addPoint({opposite.x, a.y}), addPoint(opposite), addPoint({a.x, opposite.y})};
+    std::vector<int> ids;
+    for (int i = 0; i < 4; ++i) ids.push_back(addLine(p[i], p[(i + 1) % 4]));
+    for (int i = 0; i < 4; ++i) rules.push_back({m_next++, i % 2 ? Rule::Vertical : Rule::Horizontal, {ids[size_t(i)]}, {}, 0, false, {}});
+    return ids;
+}
+std::vector<int> Sketch::addPolygon(int centre, Dot corner, int sides) {
+    const Dot c = at(centre);
+    const double r = size(corner - c), start = direction(corner - c);
+    const int circle = addCircle(centre, r, true);
+    std::vector<int> p, ids;
+    for (int i = 0; i < sides; ++i) p.push_back(addPoint(polar(c, r, start + 360. * i / sides)));
+    for (int i = 0; i < sides; ++i) ids.push_back(addLine(p[size_t(i)], p[size_t((i + 1) % sides)]));
+    for (int i = 0; i < sides; ++i) {
+        rules.push_back({m_next++, Rule::PointOn, {p[size_t(i)], circle}, {}, 0, false, {}});
+        if (i) rules.push_back({m_next++, Rule::Equal, {ids[0], ids[size_t(i)]}, {}, 0, false, {}});
+    }
+    ids.push_back(circle);
+    return ids;
+}
+std::vector<int> Sketch::addSlot(int from, int to, double r) {
+    const Dot a = at(from), b = at(to), d = b - a;
+    const double l = size(d);
+    if (l < kSame) return {};
+    const Dot n = Dot{-d.y, d.x} * (r / l);
+    const int a1 = addPoint(a + n), a2 = addPoint(a - n), b1 = addPoint(b + n), b2 = addPoint(b - n);
+    const int left = addArc(from, a1, a2), right = addArc(to, b2, b1), top = addLine(a1, b1), bottom = addLine(a2, b2);
+    for (const auto& [line, arc] : {std::pair{top, left}, {top, right}, {bottom, left}, {bottom, right}}) rules.push_back({m_next++, Rule::Tangent, {line, arc}, {}, 0, false, {}});
+    rules.push_back({m_next++, Rule::Equal, {left, right}, {}, 0, false, {}}); // tangents alone would also allow a taper
+    return {left, right, top, bottom};
+}
+
+void Sketch::erase(const std::vector<int>& ids) {
+    std::vector<int> gone = ids;
+    gone.erase(std::remove(gone.begin(), gone.end(), kOrigin), gone.end());
+    const auto missing = [&](int id) { return has(gone, id); };
+    curves.erase(std::remove_if(curves.begin(), curves.end(), [&](const SketchCurve& c) {
+        const bool go = missing(c.id) || missing(c.a) || missing(c.b) || missing(c.c);
+        if (go && !missing(c.id)) gone.push_back(c.id);
+        return go;
+    }), curves.end());
+    points.erase(std::remove_if(points.begin(), points.end(), [&](const SketchPoint& p) {
+        const bool used = std::any_of(curves.begin(), curves.end(), [&](const SketchCurve& c) { return uses(c, p.id); });
+        const bool go = p.id != kOrigin && !used && (missing(p.id) || !p.own);
+        if (go && !missing(p.id)) gone.push_back(p.id);
+        return go;
+    }), points.end());
+    rules.erase(std::remove_if(rules.begin(), rules.end(), [&](const SketchRule& r) {
+        return missing(r.id) || std::any_of(r.items.begin(), r.items.end(), missing);
+    }), rules.end());
+}
+void Sketch::setConstruction(const std::vector<int>& ids) {
+    bool all = true;
+    for (const auto& c : curves) if (has(ids, c.id)) all = all && c.construction;
+    for (auto& c : curves) if (has(ids, c.id)) c.construction = !all;
+}
+
+// ---- rules -------------------------------------------------------------------------
+
+bool Sketch::valid(Rule kind, const std::vector<int>& items) const {
+    std::string shape; // p = point, l = line, c = circle or arc
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (std::find(items.begin(), items.begin() + long(i), items[i]) != items.begin() + long(i)) return false;
+        const auto* c = curve(items[i]);
+        if (!c && !point(items[i])) return false;
+        shape += !c ? 'p' : c->kind == CurveKind::Line ? 'l' : 'c';
+    }
+    const auto any = [&](std::initializer_list<const char*> list) { return std::any_of(list.begin(), list.end(), [&](const char* s) { return shape == s; }); };
+    switch (kind) {
+    case Rule::Coincident: return any({"pp"});
+    case Rule::PointOn: return any({"pl", "pc"});
+    case Rule::Horizontal: case Rule::Vertical: return any({"l", "pp"});
+    case Rule::Parallel: case Rule::Perpendicular: case Rule::Collinear: case Rule::Angle: return any({"ll"});
+    case Rule::Equal: return any({"ll", "cc"});
+    case Rule::Tangent: return any({"lc", "cc"});
+    case Rule::Midpoint: return any({"pl"});
+    case Rule::Symmetric: return any({"ppl"});
+    case Rule::Concentric: return any({"cc"});
+    case Rule::Fix: return any({"p"});
+    case Rule::Distance: return any({"pp", "l", "pl", "ll"});
+    case Rule::DistanceX: case Rule::DistanceY: return any({"pp", "l"});
+    case Rule::Radius: case Rule::Diameter: return any({"c"});
+    case Rule::Count: break;
+    }
+    return false;
+}
+
+bool Sketch::commonEnd(const SketchCurve& a, const SketchCurve& b, int& ofA, int& ofB) const {
+    for (int p : {a.a, a.b}) for (int q : {b.a, b.b}) {
+        if (!p || !q) continue;
+        if (p == q || std::any_of(rules.begin(), rules.end(), [&](const SketchRule& r) { return r.kind == Rule::Coincident && has(r.items, p) && has(r.items, q); })) { ofA = p; ofB = q; return true; }
+    }
+    return false;
+}
+
+std::vector<double> Sketch::variables() const {
+    std::vector<double> x;
+    for (const auto& p : points) { x.push_back(p.at.x); x.push_back(p.at.y); }
+    for (const auto& c : curves) x.push_back(c.r);
+    return x;
+}
+void Sketch::take(const std::vector<double>& x) {
+    size_t i = 0;
+    for (auto& p : points) { p.at = {x[i], x[i + 1]}; i += 2; }
+    for (auto& c : curves) c.r = x[i++];
+}
+std::vector<double> Sketch::eases() const {
+    std::vector<double> e;
+    for (const auto& p : points) {
+        const bool fixed = p.fixed || std::any_of(rules.begin(), rules.end(), [&](const SketchRule& r) { return r.kind == Rule::Fix && r.items[0] == p.id; });
+        e.insert(e.end(), 2, fixed ? 0. : 1.);
+    }
+    for (const auto& c : curves) e.push_back(c.kind == CurveKind::Line ? 0 : 1);
+    return e;
+}
+
+// Several rules have two solutions, such as a tangent on either side. The drawing as it
+// is now decides which one is meant, and the solver must not switch on its way.
+std::vector<double> Sketch::branches() const {
+    std::vector<double> b;
+    const auto sign = [](double v) { return v < 0 ? -1. : 1.; };
+    for (const auto& r : rules) {
+        const auto* c0 = r.items.empty() ? nullptr : curve(r.items[0]);
+        const auto* c1 = r.items.size() < 2 ? nullptr : curve(r.items[1]);
+        double s = 1;
+        if (r.kind == Rule::Tangent && c0->kind == CurveKind::Line) s = sign(cross(at(c0->b) - at(c0->a), at(c1->c) - at(c0->a)));
+        else if (r.kind == Rule::Tangent) { // 1: outside each other, 2 and 3: one inside the other
+            const double d = size(at(c0->c) - at(c1->c));
+            s = std::abs(d - c0->r - c1->r) <= std::abs(d - std::abs(c0->r - c1->r)) ? 1 : c0->r > c1->r ? 2 : 3;
+        } else if (r.kind == Rule::Distance && c1 && c1->kind == CurveKind::Line) s = sign(cross(at(c1->b) - at(c1->a), at(c0 ? c0->a : r.items[0]) - at(c1->a)));
+        else if (r.kind == Rule::DistanceX || r.kind == Rule::DistanceY) {
+            const Dot d = c0 ? at(c0->b) - at(c0->a) : at(r.items[1]) - at(r.items[0]);
+            s = sign(r.kind == Rule::DistanceX ? d.x : d.y);
+        } else if (r.kind == Rule::Angle) { const Dot u = at(c0->b) - at(c0->a), v = at(c1->b) - at(c1->a); s = sign(cross(u, v)); }
+        b.push_back(s);
+    }
+    return b;
+}
+
+void Sketch::equations(const std::vector<double>& x, const std::vector<double>& branch, std::vector<Equation>& out) const {
+    out.clear();
+    std::vector<int> local;
+    const auto variable = [&](int index) {
+        Dual d;
+        d.v = x[size_t(index)];
+        auto i = std::find(local.begin(), local.end(), index);
+        if (i == local.end()) { local.push_back(index); i = local.end() - 1; }
+        d.d[size_t(i - local.begin())] = 1;
+        return d;
+    };
+    const auto P = [&](int id) { const int i = pointIndex(id); return DualDot{variable(2 * i), variable(2 * i + 1)}; };
+    const auto R = [&](int id) { return variable(int(points.size()) * 2 + curveIndex(id)); };
+    const auto emit = [&](const Dual& f) {
+        Equation e;
+        e.value = f.v;
+        for (size_t i = 0; i < local.size(); ++i) if (f.d[i] != 0) e.slope.push_back({local[i], f.d[i]});
+        out.push_back(std::move(e));
+    };
+    for (const auto& c : curves) if (c.kind == CurveKind::Arc) {
+        local.clear();
+        const DualDot centre = P(c.c);
+        const Dual r = R(c.id);
+        emit(length(P(c.a) - centre) - r);
+        emit(length(P(c.b) - centre) - r);
+    }
+    for (size_t k = 0; k < rules.size(); ++k) {
+        const SketchRule& r = rules[k];
+        if (r.driven || r.kind == Rule::Fix) continue;
+        local.clear();
+        const auto item = [&](size_t i) { return curve(r.items[i]); };
+        const auto isLine = [&](size_t i) { const auto* c = i < r.items.size() ? item(i) : nullptr; return c && c->kind == CurveKind::Line; };
+        const auto along = [&](size_t i) { const auto* c = item(i); return P(c->b) - P(c->a); };
+        const auto pair = [&] { return item(0) ? along(0) : P(r.items[1]) - P(r.items[0]); };
+        // Distance of a point from line i, positive on its left
+        const auto beside = [&](const DualDot& p, size_t i) { const DualDot d = along(i); return cross(d, p - P(item(i)->a)) / length(d); };
+        const double s = branch[k];
+        switch (r.kind) {
+        case Rule::Coincident: { const DualDot d = pair(); emit(d.x); emit(d.y); break; }
+        case Rule::PointOn:
+            if (isLine(1)) emit(beside(P(r.items[0]), 1));
+            else emit(length(P(r.items[0]) - P(item(1)->c)) - R(r.items[1]));
+            break;
+        case Rule::Horizontal: emit(pair().y); break;
+        case Rule::Vertical: emit(pair().x); break;
+        case Rule::Parallel: { const DualDot u = along(0), v = along(1); emit(cross(u, v) / length(v)); break; }
+        case Rule::Perpendicular: { const DualDot u = along(0), v = along(1); emit(dot(u, v) / length(v)); break; }
+        case Rule::Equal: if (isLine(0)) emit(length(along(0)) - length(along(1))); else emit(R(r.items[0]) - R(r.items[1])); break;
+        case Rule::Tangent: {
+            // Where the curves meet in a common end, "touches" alone would leave the end loose:
+            // there the directions have to agree.
+            int p = 0, q = 0;
+            if (commonEnd(*item(0), *item(1), p, q)) {
+                const DualDot v = P(q) - P(item(1)->c);
+                if (isLine(0)) { const DualDot u = along(0); emit(dot(u, v) / length(u)); }
+                else { const DualDot u = P(p) - P(item(0)->c); emit(cross(u, v) / length(u)); }
+                break;
+            }
+            if (isLine(0)) emit(beside(P(item(1)->c), 0) - R(r.items[1]) * s);
+            else {
+                const Dual d = length(P(item(0)->c) - P(item(1)->c)), a = R(r.items[0]), b = R(r.items[1]);
+                emit(s == 1 ? d - a - b : s == 2 ? d - a + b : d + a - b);
+            }
+            break;
+        }
+        case Rule::Midpoint: { const auto* l = item(1); const DualDot p = P(r.items[0]), a = P(l->a), b = P(l->b); emit(p.x - (a.x + b.x) * 0.5); emit(p.y - (a.y + b.y) * 0.5); break; }
+        case Rule::Symmetric: {
+            const DualDot p = P(r.items[0]), q = P(r.items[1]), a = P(item(2)->a), d = along(2);
+            emit(dot(q - p, d) / length(d));
+            emit(cross(d, DualDot{(p.x + q.x) * 0.5, (p.y + q.y) * 0.5} - a) / length(d));
+            break;
+        }
+        case Rule::Collinear: { const auto* l = item(0); emit(beside(P(l->a), 1)); emit(beside(P(l->b), 1)); break; }
+        case Rule::Concentric: { const DualDot d = P(item(0)->c) - P(item(1)->c); emit(d.x); emit(d.y); break; }
+        case Rule::Distance:
+            if (r.items.size() == 2 && isLine(1)) emit(beside(P(isLine(0) ? item(0)->a : r.items[0]), 1) * s - r.value);
+            else emit(length(pair()) - r.value);
+            break;
+        case Rule::DistanceX: emit(pair().x * s - r.value); break;
+        case Rule::DistanceY: emit(pair().y * s - r.value); break;
+        case Rule::Radius: emit(R(r.items[0]) - r.value); break;
+        case Rule::Diameter: emit(R(r.items[0]) - r.value / 2); break;
+        case Rule::Angle: { // measured from the wanted direction, so it never jumps at 180 degrees
+            const DualDot u = along(0), v = along(1);
+            const double w = r.value * kPi / 180 * s, co = std::cos(w), si = std::sin(w);
+            const DualDot turned{u.x * co - u.y * si, u.x * si + u.y * co};
+            emit(angle(cross(turned, v), dot(turned, v)) * 10);
+            break;
+        }
+        case Rule::Fix: case Rule::Count: break;
+        }
+    }
+}
+
+bool Sketch::solve(const std::vector<int>& held, double heldEase) {
+    auto x = variables();
+    auto e = eases();
+    for (size_t i = 0; i < points.size(); ++i) if (has(held, points[i].id)) { e[2 * i] *= heldEase; e[2 * i + 1] *= heldEase; }
+    for (size_t i = 0; i < curves.size(); ++i) if (has(held, curves[i].id)) e[2 * points.size() + i] *= heldEase;
+    const auto branch = branches();
+    const auto result = solveEquations(x, e, [&](const std::vector<double>& v, std::vector<Equation>& out) { equations(v, branch, out); });
+    if (!result.ok) return false;
+    // Nothing may shrink to a point or turn inside out.
+    Sketch next = *this;
+    next.take(x);
+    for (const auto& c : next.curves) if (c.kind == CurveKind::Line ? size(next.at(c.b) - next.at(c.a)) < kSame : c.r < kSame) return false;
+    take(x);
+    for (auto& r : rules) if (r.driven) r.value = measure(r.kind, r.items);
+    return true;
+}
+
+std::string Sketch::addRule(Rule kind, std::vector<int> items, const std::string& text, Dot label, const Parameters* parameters) {
+    const auto rank = [&](int id) { const auto* c = curve(id); return !c ? 0 : c->kind == CurveKind::Line ? 1 : 2; };
+    if (kind != Rule::Symmetric) std::stable_sort(items.begin(), items.end(), [&](int a, int b) { return rank(a) < rank(b); }); // points first
+    if (!valid(kind, items)) return "This does not work with the selected items.";
+    if (kind == Rule::Fix && point(items[0])->fixed) return "The origin cannot move anyway.";
+    SketchRule r{m_next, kind, std::move(items), text, 0, false, label};
+    if (isDimension(kind)) {
+        if (kind == Rule::Distance && r.items.size() == 2 && rank(r.items[0]) == 1) { // parallel first, like in every other CAD
+            const auto *a = curve(r.items[0]), *b = curve(r.items[1]);
+            const Dot u = at(a->b) - at(a->a), v = at(b->b) - at(b->a);
+            if (std::abs(cross(u, v)) > 1e-6 * size(u) * size(v)) return "The lines are not parallel.";
+        }
+        if (text.empty()) r.value = measure(kind, r.items);
+        else {
+            const Value v = parameters ? parameters->value(text) : evaluate(text);
+            if (!v.ok()) return v.error;
+            r.value = v.number;
+        }
+        if (kind == Rule::Angle ? !(r.value > 0 && r.value <= 180) : (kind == Rule::Radius || kind == Rule::Diameter) ? !(r.value > 0) : !(r.value >= 0)) return "This size is not possible.";
+    }
+    Sketch next = *this;
+    const int before = next.freedoms();
+    next.m_next++;
+    next.rules.push_back(r);
+    if (!next.solve()) {
+        next.rules.back().driven = isDimension(kind);
+        if (!isDimension(kind) || before != 0) return "This does not fit the other constraints.";
+        next.rules.back().value = measure(kind, r.items);
+    } else if (next.freedoms() == before && kind != Rule::Fix) { // says nothing new
+        if (!isDimension(kind)) return "The other constraints already say this.";
+        next.rules.back().driven = true;
+    } else if (kind == Rule::Fix && next.freedoms() == before) return "This point cannot move anyway.";
+    *this = std::move(next);
+    return {};
+}
+std::string Sketch::setDimension(int ruleId, const std::string& text, const Parameters* parameters) {
+    const int i = findIndex(rules, ruleId);
+    if (i < 0 || !isDimension(rules[size_t(i)].kind)) return "This is not a dimension.";
+    if (rules[size_t(i)].driven) return "Other constraints already decide this size.";
+    const Value v = parameters ? parameters->value(text) : evaluate(text);
+    if (!v.ok()) return v.error;
+    Sketch next = *this;
+    SketchRule& r = next.rules[size_t(i)];
+    const double from = r.value;
+    if (r.kind == Rule::Angle ? !(v.number > 0 && v.number <= 180) : !(v.number > 0)) return "This size is not possible.";
+    r.text = text;
+    // A big change in small steps keeps the shape recognisable.
+    bool ok = false;
+    for (int parts : {1, 8, 40}) {
+        Sketch trial = next;
+        ok = true;
+        for (int k = 1; ok && k <= parts; ++k) { trial.rules[size_t(i)].value = from + (v.number - from) * k / parts; ok = trial.solve(); }
+        if (ok) { next = std::move(trial); break; }
+    }
+    if (!ok) return "The sketch cannot have this size.";
+    next.rules[size_t(i)].value = v.number;
+    *this = std::move(next);
+    return {};
+}
+std::string Sketch::update(const Parameters& parameters) {
+    Sketch next = *this;
+    bool changed = false;
+    for (auto& r : next.rules) if (isDimension(r.kind) && !r.driven && !r.text.empty()) {
+        const Value v = parameters.value(r.text);
+        if (!v.ok()) return v.error;
+        changed = changed || std::abs(v.number - r.value) > 1e-12;
+        r.value = v.number;
+    }
+    if (!changed) return {};
+    if (!next.solve()) { // in small steps, all together
+        next = *this;
+        for (int k = 1; k <= 20; ++k) {
+            for (size_t i = 0; i < rules.size(); ++i) if (isDimension(rules[i].kind) && !rules[i].driven && !rules[i].text.empty())
+                next.rules[i].value = rules[i].value + (parameters.value(rules[i].text).number - rules[i].value) * k / 20;
+            if (!next.solve()) return "The sketch cannot have these sizes.";
+        }
+    }
+    *this = std::move(next);
+    return {};
+}
+
+double Sketch::measure(Rule kind, const std::vector<int>& items) const {
+    if (!valid(kind, items)) return 0;
+    const auto *c0 = curve(items[0]), *c1 = items.size() > 1 ? curve(items[1]) : nullptr;
+    const Dot d = c0 && c0->kind == CurveKind::Line ? at(c0->b) - at(c0->a) : items.size() > 1 && !c1 ? at(items[1]) - at(items[0]) : Dot();
+    switch (kind) {
+    case Rule::Distance: {
+        if (!c1) return size(d);
+        const Dot u = at(c1->b) - at(c1->a);
+        return std::abs(cross(u, at(c0 ? c0->a : items[0]) - at(c1->a))) / std::max(size(u), 1e-12);
+    }
+    case Rule::DistanceX: return std::abs(d.x);
+    case Rule::DistanceY: return std::abs(d.y);
+    case Rule::Radius: return c0->r;
+    case Rule::Diameter: return 2 * c0->r;
+    case Rule::Angle: { const Dot v = at(c1->b) - at(c1->a); return std::abs(std::atan2(cross(d, v), dot(d, v))) * 180 / kPi; }
+    default: return 0;
+    }
+}
+
+int Sketch::freedoms() const {
+    const auto e = eases();
+    std::vector<Equation> q;
+    equations(variables(), branches(), q);
+    return int(std::count_if(e.begin(), e.end(), [](double v) { return v > 0; })) - freedom(int(e.size()), e, q).rank;
+}
+std::vector<int> Sketch::movable() const {
+    std::vector<Equation> q;
+    equations(variables(), branches(), q);
+    const auto e = eases();
+    const Freedom f = freedom(int(e.size()), e, q);
+    std::vector<int> ids;
+    const auto moves = [&](int id) { const int i = pointIndex(id); return i >= 0 && (f.free[size_t(2 * i)] || f.free[size_t(2 * i + 1)]); };
+    for (const auto& p : points) if (moves(p.id)) ids.push_back(p.id);
+    for (size_t i = 0; i < curves.size(); ++i) {
+        const auto& c = curves[i];
+        if (moves(c.a) || moves(c.b) || moves(c.c) || f.free[2 * points.size() + i]) ids.push_back(c.id);
+    }
+    return ids;
+}
+
+void Sketch::drag(int id, Dot from, Dot to) {
+    Sketch next = *this;
+    std::vector<int> held;
+    const auto move = [&](int p, Dot by) { const int i = pointIndex(p); if (i >= 0 && !points[size_t(i)].fixed) { next.points[size_t(i)].at = at(p) + by; held.push_back(p); } };
+    if (point(id)) move(id, to - at(id));
+    else if (const auto* c = curve(id)) {
+        if (c->kind == CurveKind::Line) { move(c->a, to - from); move(c->b, to - from); }
+        else {
+            const double r = size(to - at(c->c));
+            if (r < kSame) return;
+            next.curves[size_t(curveIndex(id))].r = r;
+            held.push_back(id);
+            if (c->kind == CurveKind::Arc) for (int p : {c->a, c->b}) next.points[size_t(pointIndex(p))].at = at(c->c) + (at(p) - at(c->c)) * (r / c->r);
+        }
+    } else return;
+    if (eases()[pointIndex(id) >= 0 ? size_t(2 * pointIndex(id)) : 0] == 0 && point(id)) return;
+    if (next.solve(held, 0.03)) *this = std::move(next);
+}
+
+// ---- geometry ------------------------------------------------------------------------
+
+double sweep(const Sketch& s, const SketchCurve& c) {
+    if (c.kind != CurveKind::Arc) return 360;
+    const double a = turn(direction(s.at(c.b) - s.at(c.c)) - direction(s.at(c.a) - s.at(c.c)));
+    return a < 1e-9 ? 360 : a;
+}
+Dot along(const Sketch& s, const SketchCurve& c, double t) {
+    if (c.kind == CurveKind::Line) return s.at(c.a) + (s.at(c.b) - s.at(c.a)) * t;
+    return polar(s.at(c.c), c.r, (c.kind == CurveKind::Arc ? direction(s.at(c.a) - s.at(c.c)) : 0) + t);
+}
+double distanceTo(const Sketch& s, const SketchCurve& c, Dot p, double* where) {
+    double t;
+    if (c.kind == CurveKind::Line) {
+        const Dot a = s.at(c.a), d = s.at(c.b) - a;
+        t = std::clamp(dot(p - a, d) / std::max(dot(d, d), 1e-24), 0., 1.);
+    } else {
+        t = turn(direction(p - s.at(c.c)) - (c.kind == CurveKind::Arc ? direction(s.at(c.a) - s.at(c.c)) : 0));
+        const double all = sweep(s, c);
+        if (t > all) t = t - all < 360 - t ? all : 0; // the nearer end
+    }
+    if (where) *where = t;
+    return size(along(s, c, t) - p);
+}
+
+std::vector<Crossing> crossings(const Sketch& s, int curveId) {
+    std::vector<Crossing> out;
+    const auto* c = s.curve(curveId);
+    if (!c) return out;
+    for (const auto& o : s.curves) {
+        if (o.id == c->id) continue;
+        std::vector<Dot> hits;
+        const auto lineCircle = [&](Dot a, Dot b, Dot m, double r) {
+            const Dot d = b - a, f = a - m;
+            const double A = dot(d, d), B = dot(f, d), C = dot(f, f) - r * r, q = B * B - A * C;
+            if (A < 1e-24 || q < -1e-9 * A) return;
+            const double w = std::sqrt(std::max(q, 0.));
+            hits.push_back(a + d * ((-B - w) / A));
+            if (w > 1e-9 * std::sqrt(A)) hits.push_back(a + d * ((-B + w) / A));
+        };
+        const bool cl = c->kind == CurveKind::Line, ol = o.kind == CurveKind::Line;
+        if (cl && ol) {
+            const Dot a = s.at(c->a), u = s.at(c->b) - a, b = s.at(o.a), v = s.at(o.b) - b;
+            const double k = cross(u, v);
+            if (std::abs(k) > 1e-12 * size(u) * size(v)) hits.push_back(a + u * (cross(b - a, v) / k));
+        } else if (cl) lineCircle(s.at(c->a), s.at(c->b), s.at(o.c), o.r);
+        else if (ol) lineCircle(s.at(o.a), s.at(o.b), s.at(c->c), c->r);
+        else {
+            const Dot m = s.at(c->c), d = s.at(o.c) - m;
+            const double l = size(d);
+            if (l > 1e-9) {
+                const double a = (l * l + c->r * c->r - o.r * o.r) / (2 * l), q = c->r * c->r - a * a;
+                if (q > -1e-9 * c->r) {
+                    const double h = std::sqrt(std::max(q, 0.));
+                    const Dot e = d * (1 / l), n{-e.y, e.x};
+                    hits.push_back(m + e * a + n * h);
+                    if (h > 1e-9) hits.push_back(m + e * a - n * h);
+                }
+            }
+        }
+        for (const Dot& h : hits) {
+            double t = 0;
+            if (distanceTo(s, *c, h, &t) < 1e-6 && distanceTo(s, o, h) < 1e-6) out.push_back({h, t, o.id});
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const Crossing& a, const Crossing& b) { return a.t < b.t; });
+    return out;
+}
+
+// A point where a trimmed curve ends: an existing one, or a new one that stays on the cutter.
+int Sketch::cutPoint(Dot where, int cutter) {
+    const auto* c = curve(cutter);
+    for (int p : {c->a, c->b}) if (p && size(at(p) - where) < 1e-6) return p;
+    const int p = addPoint(where);
+    rules.push_back({m_next++, Rule::PointOn, {p, cutter}, {}, 0, false, {}});
+    return p;
+}
+
+bool Sketch::trim(int curveId, Dot near) {
+    const auto* found = curve(curveId);
+    if (!found) return false;
+    const SketchCurve c = *found;
+    const double end = c.kind == CurveKind::Line ? 1 : sweep(*this, c);
+    const double tiny = c.kind == CurveKind::Line ? 1e-6 / size(at(c.b) - at(c.a)) : 1e-6 / c.r * 180 / kPi;
+    double t = 0;
+    distanceTo(*this, c, near, &t);
+    auto cuts = crossings(*this, curveId);
+    const bool closed = c.kind == CurveKind::Circle;
+    if (!closed) cuts.erase(std::remove_if(cuts.begin(), cuts.end(), [&](const Crossing& x) { return x.t < tiny || x.t > end - tiny; }), cuts.end());
+    const Crossing *before = nullptr, *after = nullptr;
+    for (const auto& x : cuts) { if (x.t <= t) before = &x; else if (!after) after = &x; }
+    if (closed) {
+        if (cuts.size() < 2 || std::abs(cuts.front().t - cuts.back().t) < tiny) { erase({curveId}); return true; }
+        if (!before) before = &cuts.back();
+        if (!after) after = &cuts.front();
+        const int a = cutPoint(after->at, after->with), b = cutPoint(before->at, before->with);
+        auto& k = curves[size_t(curveIndex(curveId))];
+        k.kind = CurveKind::Arc;
+        k.a = a;
+        k.b = b;
+        return true;
+    }
+    if (!before && !after) { erase({curveId}); return true; }
+    const int left = before ? cutPoint(before->at, before->with) : 0, right = after ? cutPoint(after->at, after->with) : 0;
+    auto& k = curves[size_t(curveIndex(curveId))];
+    if (before && after) {
+        k.b = left;
+        if (c.kind == CurveKind::Line) {
+            const int rest = addLine(right, c.b, c.construction);
+            rules.push_back({m_next++, Rule::Collinear, {rest, curveId}, {}, 0, false, {}});
+        } else addArc(c.c, right, c.b, c.construction);
+    } else if (before) k.b = left;
+    else k.a = right;
+    // Rules about a length that is gone, and points nobody uses
+    rules.erase(std::remove_if(rules.begin(), rules.end(), [&](const SketchRule& r) {
+        return c.kind == CurveKind::Line && has(r.items, curveId) && (r.kind == Rule::Equal || r.kind == Rule::Midpoint || (isDimension(r.kind) && r.items.size() == 1));
+    }), rules.end());
+    erase({});
+    return true;
+}
+
+std::string Sketch::roundCorner(int pointId, double r) {
+    std::vector<int> ends;
+    for (const auto& c : curves) if (uses(c, pointId)) ends.push_back(c.id);
+    if (ends.size() != 2 || curve(ends[0])->kind != CurveKind::Line || curve(ends[1])->kind != CurveKind::Line) return "Select a corner between two lines.";
+    if (!(r > 0)) return "Radius must be greater than zero.";
+    Sketch next = *this;
+    const Dot p = at(pointId);
+    const auto away = [&](int id) { const auto* l = curve(id); const Dot d = at(l->a == pointId ? l->b : l->a) - p; return d; };
+    const Dot u = away(ends[0]), v = away(ends[1]), eu = u * (1 / size(u)), ev = v * (1 / size(v));
+    const double half = std::atan2(std::abs(cross(eu, ev)), dot(eu, ev)) / 2;
+    if (half < 1e-3 || half > kPi / 2 - 1e-3) return "The lines are parallel.";
+    const double back = r / std::tan(half);
+    if (back > size(u) - kSame || back > size(v) - kSame) return "The radius is too large for this corner.";
+    const Dot mid = (eu + ev) * (1 / size(eu + ev));
+    const int a = next.addPoint(p + eu * back), b = next.addPoint(p + ev * back), c = next.addPoint(p + mid * (r / std::sin(half)));
+    for (int k = 0; k < 2; ++k) { auto& l = next.curves[size_t(next.curveIndex(ends[size_t(k)]))]; (l.a == pointId ? l.a : l.b) = k ? b : a; }
+    const bool left = cross(next.at(a) - next.at(c), next.at(b) - next.at(c)) > 0;
+    const int arc = next.addArc(c, left ? a : b, left ? b : a);
+    for (int id : ends) next.rules.push_back({next.m_next++, Rule::Tangent, {id, arc}, {}, 0, false, {}});
+    next.rules.erase(std::remove_if(next.rules.begin(), next.rules.end(), [&](const SketchRule& q) { // lengths up to the old corner
+        return (q.kind == Rule::Equal || (q.kind == Rule::Distance && q.items.size() == 1)) && (has(q.items, ends[0]) || has(q.items, ends[1]));
+    }), next.rules.end());
+    next.erase({});
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text << r;
+    next.addRule(Rule::Radius, {arc}, text.str(), p);
+    if (!next.solve()) return "The corner cannot be rounded.";
+    *this = std::move(next);
+    return {};
+}
+
+std::string Sketch::mirror(const std::vector<int>& ids, int axis) {
+    const auto* l = curve(axis);
+    if (!l || l->kind != CurveKind::Line) return "Select a line to mirror over.";
+    Sketch next = *this;
+    const Dot o = at(l->a), d = (at(l->b) - o) * (1 / size(at(l->b) - o));
+    std::vector<std::pair<int, int>> twins;
+    const auto twin = [&](int p) {
+        if (!p) return 0;
+        for (const auto& [from, to] : twins) if (from == p) return to;
+        const Dot v = at(p) - o, m = o + d * (2 * dot(v, d)) - v;
+        const int q = std::abs(cross(d, v)) < 1e-6 ? p : next.addPoint(m);
+        if (q != p) next.rules.push_back({next.m_next++, Rule::Symmetric, {p, q, axis}, {}, 0, false, {}});
+        twins.push_back({p, q});
+        return q;
+    };
+    int made = 0;
+    for (int id : ids) {
+        const auto* c = curve(id);
+        if (!c || id == axis) continue;
+        const int a = twin(c->a), b = twin(c->b), m = twin(c->c);
+        if (c->kind == CurveKind::Line) next.addLine(a, b, c->construction);
+        else {
+            const int n = c->kind == CurveKind::Circle ? next.addCircle(m, c->r, c->construction) : next.addArc(m, b, a, c->construction);
+            if (c->kind == CurveKind::Circle) next.rules.push_back({next.m_next++, Rule::Equal, {id, n}, {}, 0, false, {}});
+        }
+        ++made;
+    }
+    if (!made) return "Select what to mirror, and then the line.";
+    if (!next.solve()) return "This cannot be mirrored.";
+    *this = std::move(next);
+    return {};
+}
+
+// ---- file --------------------------------------------------------------------------------
+
+std::string Sketch::text() const {
+    std::ostringstream o;
+    o.imbue(std::locale::classic());
+    o.precision(17);
+    o << "sketch 1 " << m_next << ' ' << points.size() << ' ' << curves.size() << ' ' << rules.size() << '\n';
+    for (const auto& p : points) o << p.id << ' ' << p.at.x << ' ' << p.at.y << ' ' << p.fixed << ' ' << p.own << '\n';
+    for (const auto& c : curves) o << c.id << ' ' << int(c.kind) << ' ' << c.a << ' ' << c.b << ' ' << c.c << ' ' << c.r << ' ' << c.construction << '\n';
+    for (const auto& r : rules) {
+        o << r.id << ' ' << int(r.kind) << ' ' << r.value << ' ' << r.driven << ' ' << r.label.x << ' ' << r.label.y << ' ' << r.items.size();
+        for (int i : r.items) o << ' ' << i;
+        o << ' ' << r.text.size() << ' ' << r.text << '\n';
+    }
+    return o.str();
+}
+bool Sketch::read(const std::string& text, Sketch& out) {
+    std::istringstream in(text);
+    in.imbue(std::locale::classic());
+    std::string word;
+    int version = 0;
+    size_t np = 0, nc = 0, nr = 0;
+    Sketch s;
+    s.points.clear();
+    if (!(in >> word >> version >> s.m_next >> np >> nc >> nr) || word != "sketch" || version != 1 || np > kMaxItems || nc > kMaxItems || nr > kMaxItems) return false;
+    std::vector<int> ids;
+    const auto fine = [](double v) { return std::isfinite(v) && std::abs(v) < 1e7; };
+    const auto fresh = [&](int id) { if (id < 1 || id >= s.m_next) return false; ids.push_back(id); return true; };
+    for (size_t i = 0; i < np; ++i) {
+        SketchPoint p;
+        if (!(in >> p.id >> p.at.x >> p.at.y >> p.fixed >> p.own) || !fine(p.at.x) || !fine(p.at.y) || !fresh(p.id)) return false;
+        s.points.push_back(p);
+    }
+    if (!np || s.points[0].id != kOrigin) return false;
+    s.points[0] = {kOrigin, {0, 0}, true, true};
+    for (size_t i = 0; i < nc; ++i) {
+        SketchCurve c;
+        int kind = 0;
+        if (!(in >> c.id >> kind >> c.a >> c.b >> c.c >> c.r >> c.construction) || kind < 0 || kind > 2 || !fine(c.r) || !fresh(c.id)) return false;
+        c.kind = CurveKind(kind);
+        const bool ends = s.point(c.a) && s.point(c.b), centre = s.point(c.c) && c.r > 0;
+        if (c.kind == CurveKind::Line ? !ends : c.kind == CurveKind::Circle ? !centre : !(ends && centre)) return false;
+        s.curves.push_back(c);
+    }
+    for (size_t i = 0; i < nr; ++i) {
+        SketchRule r;
+        int kind = 0;
+        size_t items = 0, length = 0;
+        if (!(in >> r.id >> kind >> r.value >> r.driven >> r.label.x >> r.label.y >> items) || kind < 0 || kind >= int(Rule::Count) || items > 4 || !fine(r.value) || !fine(r.label.x) || !fine(r.label.y) || !fresh(r.id)) return false;
+        r.kind = Rule(kind);
+        r.items.resize(items);
+        for (int& id : r.items) if (!(in >> id)) return false;
+        if (!(in >> length) || length > 500 || in.get() != ' ') return false;
+        r.text.resize(length);
+        if (length && !in.read(&r.text[0], std::streamsize(length))) return false;
+        if (!s.valid(r.kind, r.items)) return false;
+        s.rules.push_back(std::move(r));
+    }
+    std::sort(ids.begin(), ids.end());
+    if (std::adjacent_find(ids.begin(), ids.end()) != ids.end()) return false;
+    out = std::move(s);
+    return true;
+}
+
+} // namespace tabcad
