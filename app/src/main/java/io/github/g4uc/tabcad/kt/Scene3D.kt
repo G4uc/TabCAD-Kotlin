@@ -216,12 +216,12 @@ class Scene3D {
     private fun updateSketch() {
         if (!sketchOpen) return
         ++drawing
+        hint = if (projecting) "Tap edges of the body" else Native.sketchHint(handle)
         val now = Native.sketchState(handle)
         val before = sketch
         if (before?.same(now) == true) return
         val s = SketchState(now)
         sketch = s
-        hint = if (projecting) "Tap edges of the body" else Native.sketchHint(handle)
         if (before == null || s.version != before.version || s.selection != before.selection) possible = Native.sketchPossible(handle).toSet()
         val message = if (s.news) Native.sketchMessage(handle) else null
         if (s.news) {

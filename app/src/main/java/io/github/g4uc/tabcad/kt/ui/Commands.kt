@@ -92,7 +92,7 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
                     form.kind == Kind.Move -> Label("Pull an arrow or enter the distances. A face stands for its whole body.", note, 11, c.dim, lines = 3)
                     form.kind == Kind.Rectangular && form.picks["axis2"].isNullOrEmpty() -> Label("Direction 2 is square to the first one unless you select another.", note, 11, c.dim, lines = 2)
                     form.kind == Kind.Split -> Label("A line of a sketch cuts straight through, upright on its sketch.", note, 11, c.dim, lines = 2)
-                    form.kind == Kind.Thread -> Label("The shaft or hole gets the size of the thread. Pitch is the way of one turn: Standard fits ordinary bolts, Fine has more and shallower turns. For printing use a clearance of 0.1 to 0.2 mm.", note, 11, c.dim, lines = 6)
+                    form.kind == Kind.Thread -> Label("Standard fits ordinary bolts and nuts. For printing use a clearance of 0.1 to 0.2 mm.", note, 11, c.dim, lines = 3)
                     form.active?.adds == true -> Label("Tap the sections one after the other.", note, 11, c.dim, lines = 2)
                     form.kind.roles.isNotEmpty() -> Label("Hold a finger on the screen to select more.", note, 11, c.dim, lines = 2)
                 }

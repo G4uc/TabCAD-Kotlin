@@ -109,6 +109,7 @@ enum class Output(val title: String, val extension: String, val kind: Int, val t
 /** What a 3D printer will get; [open] edges have a hole beside them. */
 class PrintCheck(val triangles: Int, val open: Int, val volume: Double, val size: List<Double>)
 const val SHARE_DIR = "share"
+private val WHOLE_BODIES = setOf("body", "target", "tool", "edge") // fields that take all of a body
 private const val SELECTING_MS = 1500L // after the last tap, when nobody tells whether the finger is still there
 
 /**
@@ -337,9 +338,9 @@ class Workspace(private val context: Context, private val settings: Settings) {
             val fits = when {
                 f == null -> ids
                 role == null -> emptyList()
-                role.kinds == Native.FACES && role.key !in listOf("body", "target", "tool") || role.key == "profile" && item.kind != "sketch" -> emptyList() // it wants one face
-                item.kind == "sketch" && role.kinds and Native.AREAS != 0 -> ids.filter { it and Native.AREA_BIT != 0 }
-                else -> ids.filter { kindOf(it) and role.kinds != 0 }
+                item.kind == "sketch" -> if (role.kinds and Native.AREAS != 0) ids.filter { it and Native.AREA_BIT != 0 } else if (role.key == "path") ids.filter { it and Native.CURVE_BIT != 0 } else emptyList()
+                role.key in WHOLE_BODIES -> ids
+                else -> emptyList() // it wants one face or line
             }
             if (fits.isEmpty()) { part.say(if (f == null) "Nothing of ${item.name} is shown" else "${f.kind.title} does not take ${item.name} here"); return@launch }
             val more = scene.holding || role?.adds == true
@@ -733,6 +734,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
                 if (v > bad && works(ids, v)) { good = v; bad = asked; closeIn(10.0) }
             }
             for (grid in listOf(100.0, 1000.0)) {
+                if (grid > 100 && good >= 0.5) break // nobody needs it closer than a hundredth
                 if (good > 0) preview = Preview(error, searching = true, largest = sign * good)
                 if (bad < asked && works(ids, bad - Limit.STEP)) { good = bad - Limit.STEP; break }
                 closeIn(grid)
