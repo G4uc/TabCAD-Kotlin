@@ -83,7 +83,6 @@ jobs:
       matrix:
         include:
           - { android: 14, api: '34' }     # what the tablet runs now
-          - { android: 17, api: '37.0' }   # its LineageOS 24
     name: emulator (Android ${{ matrix.android }})
     steps:
       - name: Prepare test

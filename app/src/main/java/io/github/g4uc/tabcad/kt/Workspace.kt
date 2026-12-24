@@ -1,5 +1,7 @@
 package io.github.g4uc.tabcad.kt
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -12,6 +14,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -63,11 +66,15 @@ class Workspace(private val context: Context) {
         private set
     var problem by mutableStateOf<String?>(null)
     var filletOpen by mutableStateOf(false)
+    /** Set while the start waits for an answer: open the last parts again (true) or start without them? */
+    var reopen by mutableStateOf<CompletableDeferred<Boolean>?>(null)
+        private set
     val recent = mutableStateListOf<Recent>()
 
     private val scope = MainScope()
     private val kernel = Executors.newSingleThreadExecutor { Thread(null, it, "kernel", 16L shl 20) }.asCoroutineDispatcher()
     private val sessionDir = File(context.filesDir, "session")
+    private val asideDir = File(context.filesDir, "session-damaged")
     private val sessionFile = File(context.filesDir, "session.json")
     private val recentFile = File(context.filesDir, "recent.json")
     private val startMark = File(context.filesDir, "starting")
@@ -326,22 +333,39 @@ class Workspace(private val context: Context) {
         Unit
     }
 
+    /** How many starts in a row died while opening the last parts. */
+    private fun unfinishedStarts(): Int {
+        if (!startMark.exists()) return 0
+        val before = runCatching { startMark.readText().toInt() }.getOrDefault(0)
+        val began = startMark.lastModified()
+        val end = runCatching {
+            context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
+        }.getOrNull() ?: return before + 1
+        // Closing the app soon after the start is no failure; closing it after a long wait may be one.
+        val justClosed = end.timestamp < began || (end.reason in CLOSED && end.timestamp - began < 15_000)
+        return if (justClosed) before else before + 1
+    }
+
     private suspend fun restore() {
+        val unfinished = withContext(Dispatchers.IO) { unfinishedStarts() }
+        trace("unfinished starts $unfinished")
+        if (unfinished >= 3) {
+            val answer = CompletableDeferred<Boolean>()
+            reopen = answer
+            val again = answer.await()
+            reopen = null
+            if (!again) withContext(Dispatchers.IO) {
+                asideDir.deleteRecursively()
+                sessionDir.renameTo(asideDir)
+                sessionFile.delete()
+            }
+        }
         val session = withContext(Dispatchers.IO) {
+            runCatching { startMark.writeText("$unfinished") }
             runCatching {
                 val a = JSONArray(recentFile.readText())
                 List(a.length()) { a.getJSONObject(it) }.map { Recent(Uri.parse(it.getString("uri")), it.getString("name")) }
             }.getOrNull()?.let { list -> withContext(Dispatchers.Main) { recent += list } }
-            // Three starts in a row died while opening these files: do not try a fourth time.
-            val failed = runCatching { startMark.readText().toInt() }.getOrDefault(0)
-            if (failed >= 3) {
-                val aside = File(context.filesDir, "session-damaged").apply { deleteRecursively() }
-                sessionDir.renameTo(aside)
-                sessionFile.delete()
-                startMark.delete()
-                withContext(Dispatchers.Main) { problem = "TabCAD could not reopen the last parts, so it started without them." }
-            }
-            runCatching { startMark.writeText("${if (failed >= 3) 1 else failed + 1}") }
             runCatching { JSONObject(sessionFile.readText()) }.getOrDefault(JSONObject())
         }
         val tabs = session.optJSONArray("tabs") ?: JSONArray()
@@ -353,12 +377,19 @@ class Workspace(private val context: Context) {
                     ParcelFileDescriptor.open(File(sessionDir, id), ParcelFileDescriptor.MODE_READ_ONLY).use { Native.open(it.fd, arrayOfNulls(1)) }
                 }.getOrDefault(0L)
             }
-            if (handle == 0L) continue
+            if (handle == 0L) { // never delete what could not be read, and say so
+                val name = t.optString("name", "Part")
+                withContext(Dispatchers.IO) { asideDir.mkdirs(); File(sessionDir, id).renameTo(File(asideDir, id)) }
+                trace("not restored $name")
+                problem = "$name could not be reopened from the backup."
+                continue
+            }
             withContext(kernel) { Native.setActive(handle, false) } // only the visible part keeps its triangles
             val part = add(handle, t.optString("name", "Part"), id)
             part.uri = t.optString("uri").takeIf { it.isNotEmpty() }?.let(Uri::parse)
             part.dirty = t.optBoolean("dirty")
             part.backedUp = part.changes
+            trace("restored ${part.name} dirty ${part.dirty}")
         }
         val kept = parts.map { it.id }.toSet()
         withContext(kernel) { sessionDir.listFiles()?.filter { it.name !in kept }?.forEach { it.delete() } }
@@ -370,6 +401,10 @@ class Workspace(private val context: Context) {
 
     private companion object {
         const val MAX_FILE = 200L shl 20
+        val CLOSED = setOf(
+            ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED,
+            ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE, ApplicationExitInfo.REASON_PACKAGE_UPDATED,
+        )
         fun baseName(name: String): String {
             val ext = listOf(".tabcad", ".brep", ".stl").firstOrNull { name.endsWith(it, ignoreCase = true) } ?: return name
             return name.dropLast(ext.length).ifEmpty { name }

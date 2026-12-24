@@ -356,5 +356,13 @@ private fun Questions(work: Workspace, actions: Actions) {
             }
         }
     }
+    work.reopen?.let { answer ->
+        MessageBox("TabCAD did not finish opening your last parts. Starting without them loses changes that were not saved.", {}) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DialogButton("Try again", { answer.complete(true) }, primary = true)
+                DialogButton("Start without them", { answer.complete(false) })
+            }
+        }
+    }
     work.problem?.let { MessageBox(it, { work.problem = null }) { DialogButton("OK", { work.problem = null }, primary = true) } }
 }
