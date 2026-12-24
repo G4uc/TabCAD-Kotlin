@@ -32,7 +32,7 @@ unsigned View::contentChanged() {
     {
         Lock l(m_mutex);
         m_marks = {};
-        m_pick.pending = false;
+        m_pick.pending = false; m_taps.clear();
         if (m_scene) {
             const auto c = m_scene->content();
             m_marksRevision = c.revision;
@@ -196,8 +196,11 @@ unsigned View::sketchPen(Action action, const std::vector<Vec2>& points, bool ad
 
 unsigned View::request(Vec2 at, float radius, PickKind kind, bool add) {
     if (m_editor && !m_picking) return kind == PickKind::Select ? sketchTap(at, add, radius) : 0;
-    if (m_pick.pending && m_pick.kind == PickKind::Select && kind == PickKind::Hover) return Pick;
-    m_pick = {true, at, radius, kind, add || m_adding};
+    const Request r{true, at, radius, kind, add || m_adding};
+    if (kind == PickKind::Select) {
+        if (m_taps.size() < 8) m_taps.push_back(r);
+        m_pick.pending = false;
+    } else if (m_taps.empty()) m_pick = r;
     return Pick;
 }
 unsigned View::setHover(std::uint32_t id) {
@@ -298,7 +301,7 @@ unsigned View::hover(Tool tool, Vec2 at, bool inRange, bool button, std::int64_t
     const bool isPen = tool != Tool::Mouse;
     if (isPen && inRange) penSeen(ms);
     Lock l(m_mutex);
-    if (!inRange) { m_penButtonDown = m_penButtonDown && isPen && button; m_pick.pending = m_pick.pending && m_pick.kind == PickKind::Select; if (m_editor) { m_editor->leave(); return setHover(0) | Drawing; } return setHover(0); }
+    if (!inRange) { m_penButtonDown = m_penButtonDown && isPen && button; m_pick.pending = false; if (m_editor) { m_editor->leave(); return setHover(0) | Drawing; } return setHover(0); }
     unsigned change = 0;
     if (isPen) {
         if (m_touchCount && handNear(at)) m_isHand = true;
@@ -434,20 +437,25 @@ unsigned View::pick() {
     Lock gl(m_gl);
     if (!m_renderer.ready()) return 0;
     upload();
-    Request r;
+    std::vector<Request> wanted;
     Camera camera;
     SceneStyle style;
     unsigned kinds;
     {
         Lock l(m_mutex);
         kinds = m_pickable;
-        r = m_pick;
+        wanted.swap(m_taps);
+        if (wanted.empty() && m_pick.pending) wanted.push_back(m_pick);
         m_pick.pending = false;
-        if (!r.pending || m_marksRevision != m_uploaded) return 0; // the model is just changing
+        if (wanted.empty() || m_marksRevision != m_uploaded) return 0; // the model is just changing
         camera = m_camera;
         style = m_style;
     }
-    const std::uint32_t id = m_renderer.pick(camera, m_px, r.at * m_density, int(std::lround(r.radius * m_density)), m_density, style, kinds);
+    unsigned change = 0;
+    for (const Request& r : wanted) change |= answer(r, m_renderer.pick(camera, m_px, r.at * m_density, int(std::lround(r.radius * m_density)), m_density, style, kinds));
+    return change;
+}
+unsigned View::answer(const Request& r, std::uint32_t id) {
     Lock l(m_mutex);
     if (m_marksRevision != m_uploaded) return 0;
     if (r.kind == PickKind::Hover) return setHover(id);

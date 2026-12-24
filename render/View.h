@@ -78,6 +78,7 @@ private:
     using Lock = std::lock_guard<std::mutex>;
     enum class PickKind { Hover, Select };
     struct Request { bool pending = false; Vec2 at; float radius = 0; PickKind kind = PickKind::Hover; bool add = false; };
+    unsigned answer(const Request& r, std::uint32_t id);
     unsigned request(Vec2 at, float radius, PickKind kind, bool add = false);
     unsigned setHover(std::uint32_t id);
     unsigned pen(Action action, const std::vector<Vec2>& points, Extra extra, std::int64_t ms);
@@ -104,7 +105,8 @@ private:
     SceneStyle m_style;
     Marks m_marks;
     int m_marksRevision = -1; // the model that m_marks belong to
-    Request m_pick;
+    Request m_pick;               // where the pen hovers
+    std::vector<Request> m_taps;  // each one counts, also when they come faster than the graphics chip answers
     unsigned m_pickable = PickAll;
     bool m_adding = false;
     Vec2 m_size{1, 1}; // dp
