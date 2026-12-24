@@ -160,6 +160,16 @@ std::uint32_t Document::idOf(const Item& item) const {
     return s.IsNull() ? 0 : std::uint32_t(map.FindIndex(s)) | (kind == 'e' ? kEdgeBit : 0);
 }
 
+std::vector<std::uint32_t> Document::areaIds(int step, const std::string& text) const {
+    std::vector<std::uint32_t> ids;
+    if (meshOnly() || step < 1 || step >= int(steps().size())) return ids;
+    std::istringstream in(text);
+    std::string key;
+    double x, y;
+    while (in >> key >> x >> y) if (const auto id = idOf({"", "r:" + std::to_string(steps()[size_t(step)]->feature->id) + ":" + key, gp_Pnt(x, y, 0)})) ids.push_back(id);
+    return ids;
+}
+
 // ---- commands --------------------------------------------------------------------
 
 std::string Document::feature(int step, const std::string& spec, int revision, std::shared_ptr<Feature>& out) const {

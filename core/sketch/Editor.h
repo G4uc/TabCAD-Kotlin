@@ -7,7 +7,7 @@ namespace tabcad {
 enum class SketchTool { Select, Line, Rectangle, Circle, Arc, Polygon, Slot, Point, Trim, Corner, Mirror, Dimension, Constrain };
 
 // How something in the sketch is drawn; the app has a colour for each.
-enum class Ink { Free, Fixed, Reference, Construction, Selected, Hover, Draft, Dimension, Driven, Area, Snap, Remove, Axis, Glyph };
+enum class Ink { Free, Fixed, Reference, Construction, Selected, Hover, Draft, Dimension, Driven, Area, Snap, Remove, Axis, Glyph, PickedArea, HoverArea };
 struct Mark {
     enum Kind { Line, Area, Spot, Text } kind = Line; // an open line, a filled outline, a dot, a text around a point
     Ink ink = Ink::Free;
@@ -35,7 +35,7 @@ public:
     void release(Dot p, double mm);
     void cancelStroke(); // another finger came down
     void hover(Dot p, double mm);
-    void leave() { m_hovering = false; m_hoverId = 0; }
+    void leave() { m_hovering = false; m_hoverId = 0; m_hoverArea.clear(); }
     void escape(); // ends the line that is being drawn, then the tool
 
     std::string constrain(Rule rule); // the selected items, or the ones tapped next
@@ -50,6 +50,7 @@ public:
     std::string setDimension(int rule, const std::string& text);
 
     const std::vector<int>& selection() const { return m_selected; }
+    std::vector<Region> pickedAreas() const;
     std::vector<Rule> possible() const; // constraints for the selected items
     int freedoms() const { return m_freedoms; }
     int areas() const { return int(m_regions.size()); }
@@ -68,6 +69,7 @@ private:
     struct Snap { Dot at; int point = 0, curve = 0, middle = 0; bool level = false, upright = false; };
     Snap snap(Dot p, double mm, const Dot* from = nullptr) const;
     int hit(Dot p, double mm) const;      // a dimension, constraint, point or curve
+    std::string areaAt(Dot p) const;      // the key of the area there
     int pointFor(const Snap& s);          // an existing point, or a new one tied to what it snapped to
     void attach(int point, const Snap& s);
     size_t needed() const;
@@ -95,12 +97,15 @@ private:
 
     std::vector<Snap> m_placed;  // points of the shape that is being drawn
     bool m_pressed = false, m_moved = false, m_first = false, m_add = false;
+    Dot m_grab;                  // where the label was that is dragged
     Dot m_pressAt, m_at;         // where the stroke began and where the pointer is
     double m_mm = 0.1;
     bool m_hovering = false;
     int m_hoverId = 0, m_dragId = 0;
     Sketch m_before;             // the drawing when the drag began
     std::vector<int> m_selected; // or the items picked for a dimension or constraint
+    std::vector<std::string> m_areas; // the selected ones, by key
+    std::string m_hoverArea;
     std::vector<Sketch> m_undo, m_redo;
 
     std::vector<int> m_free;     // not decided yet, sorted

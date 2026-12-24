@@ -97,6 +97,8 @@ public:
     int step() const { return meshOnly() ? 0 : m_history[m_now].at; }
     const std::vector<StepPtr>& steps() const { return model().steps; }
     std::vector<std::string> labels() const;
+    // Ids of areas of a sketch in the view; `text` has one line for each: key, x and y of a point in it.
+    std::vector<std::uint32_t> areaIds(int step, const std::string& text) const;
     int areas() const { return int(m_areas.size()); } // of sketches, in the view
     std::string save(); // empty on failure
     bool timelineSaved() const { return m_timelineSaved; } // false when the last save had to leave it out

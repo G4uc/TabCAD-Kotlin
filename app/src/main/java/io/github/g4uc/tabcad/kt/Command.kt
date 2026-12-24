@@ -72,6 +72,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     fun enabled(work: Workspace): Boolean {
         val part = work.current ?: return this == NewFile || this == Open
         val sketch = work.scene.sketch
+        if (sketch != null && (this == Extrude || this == Revolve)) return !part.busy && sketch.pickedAreas > 0 // it finishes the sketch
         if (!fits(sketch != null) || work.sheet != null && this !in ON_PAPER) return false
         return when (this) {
             None -> false

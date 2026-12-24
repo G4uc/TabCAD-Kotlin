@@ -386,20 +386,30 @@ FN(jfloatArray, sketchMarks)(JNIEnv* env, jobject, jlong h, jobjectArray texts) 
     return a;
 }
 // tool, rule, selected items, freedoms, areas, undo, redo, construction, version, curves and points,
-// placed points, news, and a number that is different for every selection
+// placed points, news, a number that is different for every selection, and selected areas
 FN(jintArray, sketchState)(JNIEnv* env, jobject, jlong h) {
     const SketchEditor* e = view(h).editor();
-    if (!e) return ints(env, std::vector<jint>(13));
+    if (!e) return ints(env, std::vector<jint>(14));
     std::uint32_t key = 0;
     for (int id : e->selection()) key = key * 31 + std::uint32_t(id);
+    const auto areas = e->pickedAreas();
+    for (const auto& r : areas) key = key * 31 + std::uint32_t(std::hash<std::string>()(r.key));
     return ints(env, std::vector<jint>{jint(e->tool()), jint(e->rule()), jint(e->selection().size()), e->freedoms(), e->areas(), e->canUndo(), e->canRedo(),
-                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key)});
+                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key), jint(areas.size())});
 }
 FN(jintArray, sketchPossible)(JNIEnv* env, jobject, jlong h) {
     std::vector<jint> v;
     if (const auto* e = view(h).editor()) for (Rule r : e->possible()) v.push_back(jint(r));
     return ints(env, v);
 }
+// The selected areas, for Document::areaIds()
+FN(jstring, sketchAreas)(JNIEnv* env, jobject, jlong h) {
+    std::string all;
+    char at[80];
+    if (const auto* e = view(h).editor()) for (const auto& r : e->pickedAreas()) { std::snprintf(at, sizeof at, " %.12g %.12g\n", r.inside.x, r.inside.y); all += r.key + at; }
+    return text(env, all);
+}
+FN(jintArray, areaIds)(JNIEnv* env, jobject, jlong h, jint step, jstring areas) { return ints(env, doc(h).areaIds(step, str(env, areas))); }
 FN(jstring, sketchHint)(JNIEnv* env, jobject, jlong h) { const auto* e = view(h).editor(); return text(env, e ? e->hint() : ""); }
 FN(jstring, sketchMessage)(JNIEnv* env, jobject, jlong h) { auto* e = view(h).editor(); return message(env, e ? e->takeMessage() : ""); }
 FN(jstring, sketchText)(JNIEnv* env, jobject, jlong h) { const auto* e = view(h).editor(); return text(env, e ? e->sketch().text() : ""); }

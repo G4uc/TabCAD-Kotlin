@@ -27,7 +27,18 @@ void SketchEditor::changed() {
     std::sort(m_free.begin(), m_free.end());
     m_regions = findRegions(m_sketch);
     m_selected.erase(std::remove_if(m_selected.begin(), m_selected.end(), [&](int id) { return !m_sketch.point(id) && !m_sketch.curve(id) && !m_sketch.rule(id); }), m_selected.end());
+    m_areas.erase(std::remove_if(m_areas.begin(), m_areas.end(), [&](const std::string& k) { return std::none_of(m_regions.begin(), m_regions.end(), [&](const Region& r) { return r.key == k; }); }), m_areas.end());
     m_hoverId = 0;
+    m_hoverArea.clear();
+}
+std::vector<Region> SketchEditor::pickedAreas() const {
+    std::vector<Region> v;
+    for (const auto& k : m_areas) for (const auto& r : m_regions) if (r.key == k) { v.push_back(r); break; }
+    return v;
+}
+std::string SketchEditor::areaAt(Dot p) const {
+    for (const auto& r : m_regions) if (contains(m_sketch, r, p)) return r.key;
+    return {};
 }
 void SketchEditor::remember() {
     m_undo.push_back(m_sketch);
@@ -54,6 +65,7 @@ void SketchEditor::replace(Sketch s) { remember(); m_sketch = std::move(s); chan
 
 void SketchEditor::setTool(SketchTool tool, Rule rule) {
     if (tool != SketchTool::Mirror) m_selected.clear(); // it needs what is selected
+    m_areas.clear();
     m_tool = tool;
     m_rule = rule;
     cancelStroke();
@@ -63,7 +75,7 @@ void SketchEditor::escape() {
     if (!m_placed.empty()) m_placed.clear();
     else if ((m_tool == SketchTool::Dimension || m_tool == SketchTool::Constrain) && !m_selected.empty()) m_selected.clear();
     else if (m_tool != SketchTool::Select) setTool(SketchTool::Select);
-    else m_selected.clear();
+    else { m_selected.clear(); m_areas.clear(); }
 }
 void SketchEditor::cancelStroke() {
     if (m_dragId) { m_sketch = m_before; changed(); }
@@ -108,9 +120,10 @@ SketchEditor::Snap SketchEditor::snap(Dot p, double mm, const Dot* from) const {
 }
 
 int SketchEditor::hit(Dot p, double mm) const {
-    for (const auto& r : m_sketch.rules) if (isDimension(r.kind)) {
+    const bool sizes = m_tool == SketchTool::Select || m_tool == SketchTool::Dimension;
+    if (sizes) for (const auto& r : m_sketch.rules) if (isDimension(r.kind)) {
         const Dot d = p - r.label;
-        if (std::abs(d.x) < (double(sizeText(r).size()) * 4 + 8) * mm && std::abs(d.y) < 13 * mm) return r.id;
+        if (std::abs(d.x) < (double(sizeText(r).size()) * 4 + 4 + m_reach) * mm && std::abs(d.y) < (9 + m_reach) * mm) return r.id;
     }
     int best = 0;
     double nearest = (m_reach + 2) * mm;
@@ -119,6 +132,17 @@ int SketchEditor::hit(Dot p, double mm) const {
     if (m_tool == SketchTool::Select) for (size_t i = 0; i < m_sketch.rules.size(); ++i) if (!isDimension(m_sketch.rules[i].kind) && size(glyphAt(i, mm) - p) < 8 * mm) return m_sketch.rules[i].id;
     nearest = (m_reach + 2) * mm;
     for (const auto& c : m_sketch.curves) if (const double d = distanceTo(m_sketch, c, p); d < nearest) { nearest = d; best = c.id; }
+    if (best || !sizes || (m_tool == SketchTool::Dimension && !m_selected.empty())) return best;
+    nearest = m_reach * mm;
+    for (const auto& r : m_sketch.rules) if (isDimension(r.kind)) { // the lines of a dimension belong to it
+        std::vector<Mark> parts;
+        dimension(parts, r.kind, r.items, r.label, "", Ink::Dimension, mm);
+        for (const auto& m : parts) if (m.kind == Mark::Line) for (size_t i = 0; i + 1 < m.points.size(); ++i) {
+            const Dot a = m.points[i], w = m.points[i + 1] - a;
+            const double l = dot(w, w), t = l > 0 ? std::clamp(dot(p - a, w) / l, 0., 1.) : 0;
+            if (const double d = size(a + w * t - p); d < nearest) { nearest = d; best = r.id; }
+        }
+    }
     return best;
 }
 
@@ -163,15 +187,19 @@ void SketchEditor::move(Dot p, double mm) {
     if (!m_pressed) return;
     if (!m_moved && size(p - m_pressAt) > kSlop * mm) {
         m_moved = true;
-        if (m_tool == SketchTool::Select && !m_add) {
+        if (m_tool == SketchTool::Select || m_tool == SketchTool::Dimension) {
             m_dragId = hit(m_pressAt, mm);
+            const auto* label = m_sketch.rule(m_dragId);
+            if (label && !isDimension(label->kind)) label = nullptr;
+            if (label) m_grab = label->label;
+            else if (m_add || m_tool == SketchTool::Dimension) m_dragId = 0;
             m_before = m_sketch;
         }
     }
     if (m_tool == SketchTool::Trim) { m_hoverId = hit(p, mm); return; }
     if (!m_moved || !m_dragId) return;
     m_sketch = m_before; // always from the start, so that the way there does not matter
-    for (auto& r : m_sketch.rules) if (r.id == m_dragId) { r.label = p; return; }
+    for (auto& r : m_sketch.rules) if (r.id == m_dragId) { r.label = m_grab + (p - m_pressAt); return; }
     const Snap s = m_sketch.point(m_dragId) && m_grid ? Snap{{std::round(p.x / gridStep(mm)) * gridStep(mm), std::round(p.y / gridStep(mm)) * gridStep(mm)}, 0, 0, 0, false, false} : Snap{p, 0, 0, 0, false, false};
     m_sketch.drag(m_dragId, m_pressAt, s.at);
 }
@@ -198,7 +226,7 @@ void SketchEditor::release(Dot p, double mm) {
     if (m_tool == SketchTool::Select) { // a box around things
         const Dot lo{std::min(p.x, m_pressAt.x), std::min(p.y, m_pressAt.y)}, hi{std::max(p.x, m_pressAt.x), std::max(p.y, m_pressAt.y)};
         const auto in = [&](Dot q) { return q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y; };
-        if (!m_add) m_selected.clear();
+        if (!m_add) { m_selected.clear(); m_areas.clear(); }
         for (const auto& c : m_sketch.curves) {
             const auto o = outline(c, 0, c.kind == CurveKind::Line ? 1 : sweep(m_sketch, c));
             if (std::all_of(o.begin(), o.end(), in) && !has(m_selected, c.id)) m_selected.push_back(c.id);
@@ -210,7 +238,9 @@ void SketchEditor::hover(Dot p, double mm) {
     m_mm = mm;
     m_at = p;
     m_hovering = true;
-    if (!m_pressed) m_hoverId = needed() ? 0 : hit(p, mm);
+    if (m_pressed) return;
+    m_hoverId = needed() ? 0 : hit(p, mm);
+    m_hoverArea = m_tool == SketchTool::Select && !m_hoverId ? areaAt(p) : std::string();
 }
 
 void SketchEditor::place(const Snap& s) {
@@ -281,9 +311,17 @@ void SketchEditor::tap(Dot p, double mm, bool add) {
     const int id = hit(p, mm);
     switch (m_tool) {
     case SketchTool::Select:
-        if (const auto* r = m_sketch.rule(id); r && isDimension(r->kind) && !add) { m_editDimension = id; m_selected = {id}; break; }
-        if (!add) m_selected.clear();
-        if (!id) break;
+        if (const auto* r = m_sketch.rule(id); r && isDimension(r->kind) && !add) { m_editDimension = id; m_selected = {id}; m_areas.clear(); break; }
+        if (!id) { // inside an area
+            const std::string key = areaAt(p);
+            const auto known = std::find(m_areas.begin(), m_areas.end(), key);
+            const bool again = known != m_areas.end();
+            if (again && add) m_areas.erase(known);
+            if (!add) { m_selected.clear(); m_areas.clear(); }
+            if (!again && !key.empty()) m_areas.push_back(key);
+            break;
+        }
+        if (!add) { m_selected.clear(); m_areas.clear(); }
         if (has(m_selected, id)) m_selected.erase(std::find(m_selected.begin(), m_selected.end(), id)); else m_selected.push_back(id);
         break;
     case SketchTool::Trim: {
@@ -435,7 +473,7 @@ void SketchEditor::toggleConstruction() {
 std::string SketchEditor::hint() const {
     const size_t n = m_placed.size();
     switch (m_tool) {
-    case SketchTool::Select: return "";
+    case SketchTool::Select: return m_areas.empty() ? "" : "Tap Extrude to pull the selected area";
     case SketchTool::Line: return n ? "Tap the end of the line; tap the same point again to stop" : "Tap or drag to draw a line";
     case SketchTool::Rectangle: return n ? "Tap the opposite corner" : "Tap or drag from corner to corner";
     case SketchTool::Circle: return n ? "Tap a point on the circle" : "Tap the centre, or drag from it";
@@ -565,7 +603,7 @@ void SketchEditor::draft(std::vector<Mark>& out, double mm) const {
 std::vector<Mark> SketchEditor::marks(double mm) const {
     std::vector<Mark> out;
     for (const auto& r : m_regions) {
-        Mark m{Mark::Area, Ink::Area, {}, {}};
+        Mark m{Mark::Area, std::find(m_areas.begin(), m_areas.end(), r.key) != m_areas.end() ? Ink::PickedArea : r.key == m_hoverArea ? Ink::HoverArea : Ink::Area, {}, {}};
         const auto add = [&](const Loop& l) {
             const Dot start = l[0].a;
             for (const auto& p : l) { const auto o = outline(*m_sketch.curve(p.curve), p.from, p.to); m.points.insert(m.points.end(), o.begin(), o.end()); }

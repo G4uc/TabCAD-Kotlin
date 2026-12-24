@@ -65,6 +65,8 @@ fun SketchRibbon(work: Workspace, actions: Actions, modifier: Modifier) {
     Row(modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
         Group("SELECT") { Tool(Command.Select, work, actions, 50) }
         Divider()
+        Group("SOLID") { Tool(Command.Extrude, work, actions, 50) }
+        Divider()
         Group("CREATE") { for (t in DRAW) Tool(t, work, actions, 50) }
         Divider()
         Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions, 50) }
@@ -193,10 +195,10 @@ fun BoxScope.AskSize(work: Workspace) {
 
 // The order of Ink in core/sketch/Editor.h
 private fun inks(c: Palette): List<Color> = when {
-    c.contrast && c.dark -> listOf(0xFF4FC3FF, 0xFFFFFFFF, 0xFFE08BFF, 0xFFFFB000, 0xFFFFD400, 0xFFFFF0A0, 0xFFFFD400, 0xFFFFFFFF, 0xFFBDBDBD, 0x402AA0FF, 0xFFFF9500, 0xFFFF4040, 0xFFFFFFFF, 0xFFFFFFFF)
-    c.contrast -> listOf(0xFF0033CC, 0xFF000000, 0xFF7A00B8, 0xFFB35900, 0xFFD00070, 0xFFFF5FB0, 0xFFD00070, 0xFF000000, 0xFF555555, 0x400033CC, 0xFFD05000, 0xFFC00000, 0xFF000000, 0xFF000000)
-    c.dark -> listOf(0xFF5EA8FF, 0xFFE8ECEF, 0xFFC98BF0, 0xFFF0A63C, 0xFF00C8FF, 0xFF8FE3FF, 0xFF38ABDF, 0xFFD5DBE1, 0xFF93A0AD, 0x3038ABDF, 0xFFFFB347, 0xFFFF5B5B, 0xFF8A97A5, 0xFFB4C0CC)
-    else -> listOf(0xFF1565D8, 0xFF1B1F24, 0xFF8E3FBF, 0xFFC77700, 0xFF00A2E8, 0xFF7CCBF2, 0xFF0B84BF, 0xFF30363D, 0xFF7A828C, 0x300B84BF, 0xFFE08A00, 0xFFE01B1B, 0xFF5B6570, 0xFF5B6570)
+    c.contrast && c.dark -> listOf(0xFF4FC3FF, 0xFFFFFFFF, 0xFFE08BFF, 0xFFFFB000, 0xFFFFD400, 0xFFFFF0A0, 0xFFFFD400, 0xFFFFFFFF, 0xFFBDBDBD, 0x402AA0FF, 0xFFFF9500, 0xFFFF4040, 0xFFFFFFFF, 0xFFFFFFFF, 0xA0FFD400, 0x602AA0FF)
+    c.contrast -> listOf(0xFF0033CC, 0xFF000000, 0xFF7A00B8, 0xFFB35900, 0xFFD00070, 0xFFFF5FB0, 0xFFD00070, 0xFF000000, 0xFF555555, 0x400033CC, 0xFFD05000, 0xFFC00000, 0xFF000000, 0xFF000000, 0x90D00070, 0x600033CC)
+    c.dark -> listOf(0xFF5EA8FF, 0xFFE8ECEF, 0xFFC98BF0, 0xFFF0A63C, 0xFF00C8FF, 0xFF8FE3FF, 0xFF38ABDF, 0xFFD5DBE1, 0xFF93A0AD, 0x3038ABDF, 0xFFFFB347, 0xFFFF5B5B, 0xFF8A97A5, 0xFFB4C0CC, 0x9000A8FF, 0x5038ABDF)
+    else -> listOf(0xFF1565D8, 0xFF1B1F24, 0xFF8E3FBF, 0xFFC77700, 0xFF00A2E8, 0xFF7CCBF2, 0xFF0B84BF, 0xFF30363D, 0xFF7A828C, 0x300B84BF, 0xFFE08A00, 0xFFE01B1B, 0xFF5B6570, 0xFF5B6570, 0x9000A2E8, 0x500B84BF)
 }.map(::Color)
 
 /** Everything of the open sketch; the shapes and their places come from C++. It takes no touches. */

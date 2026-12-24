@@ -120,6 +120,8 @@ object Native {
     external fun sketchMarks(view: Long, texts: Array<String?>): FloatArray
     external fun sketchState(view: Long): IntArray
     external fun sketchPossible(view: Long): IntArray
+    external fun sketchAreas(view: Long): String
+    external fun areaIds(doc: Long, step: Int, areas: String): IntArray
     external fun sketchHint(view: Long): String
     external fun sketchMessage(view: Long): String?
     external fun sketchText(view: Long): String

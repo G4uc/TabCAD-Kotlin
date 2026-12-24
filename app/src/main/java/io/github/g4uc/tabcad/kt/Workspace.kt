@@ -315,11 +315,23 @@ class Workspace(private val context: Context, private val settings: Settings) {
 
     fun start(kind: Kind) {
         val part = current ?: return
-        if (!part.canEdit || sketch != null || form?.kind == kind && form?.step == -1) return
+        if (sketch != null) { startFromSketch(part, kind); return }
+        if (!part.canEdit || form?.kind == kind && form?.step == -1) return
         val editing = (form?.step ?: -1) >= 0
         val picked = if (editing) emptyList() else scene.selected // ids of the edited step mean something else
         val closing = closeForm()
         if (editing) launch { closing?.join(); start(part, kind, picked) } else start(part, kind, picked)
+    }
+    /** Finishes the sketch and goes on with the areas that are selected in it. */
+    private fun startFromSketch(part: Part, kind: Kind) {
+        val areas = Native.sketchAreas(scene.handle)
+        val edited = sketch?.step ?: return
+        if (areas.isEmpty()) return
+        launch {
+            if (!leaveSketch() || current !== part) return@launch
+            val step = if (edited < 0) part.step else edited
+            start(part, kind, onKernel(part, null) { Native.areaIds(it, step, areas) }?.toList().orEmpty())
+        }
     }
     private fun start(part: Part, kind: Kind, picked: List<Int>) {
         if (part !== current || form != null) return

@@ -26,6 +26,7 @@ class SketchState(private val n: IntArray) {
     val items get() = n[9]
     val news get() = n[11] != 0
     val selection get() = n[12]
+    val pickedAreas get() = n[13]
     fun same(other: IntArray) = n.contentEquals(other)
 }
 /** A dimension waits for its size. */
@@ -200,7 +201,7 @@ class Scene3D {
             if (id != 0) asking = Asking(id, text[0].orEmpty())
         }
         onSketch(before != null && s.version != before.version, message)
-        trace("sketch tool ${s.tool} items ${s.items} areas ${s.areas} freedoms ${s.freedoms} selected ${s.selected}")
+        trace("sketch tool ${s.tool} items ${s.items} areas ${s.areas} freedoms ${s.freedoms} selected ${s.selected} picked ${s.pickedAreas}")
     }
 
     companion object {
