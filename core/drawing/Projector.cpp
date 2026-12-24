@@ -70,6 +70,7 @@ std::vector<Span> rest(std::vector<Span> taken, double tiny) {
     std::vector<Span> left;
     double at = 0;
     for (const auto& [from, to] : taken) {
+        if (from >= 1) break;
         if (from - at > tiny) left.push_back({at, from});
         at = std::max(at, to);
     }
