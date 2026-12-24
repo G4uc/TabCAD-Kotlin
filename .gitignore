@@ -1,0 +1,21 @@
+build/
+.gradle/
+.kotlin/
+.cxx/
+local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+keystore.properties
+.claude/
+*.log
+
+# local only: tests, helpers, credentials
+/tests/
+/local/
+.env
+.env.*
+*.p12
+*.pem
+*.key
