@@ -358,9 +358,27 @@ std::vector<FreePath> outlineStroke(const FreePath& path, double width) {
         for (size_t i = 1; i < loop.size(); ++i) area += cross(loop[i - 1] - loop[0], loop[i] - loop[0]) / 2;
         if (std::abs(area) < 0.03 * width * width) continue; // a hole that nobody meant
         if (runs.size() > 1 && runs.front().what == runs.back().what) { runs.front().p.insert(runs.front().p.begin(), runs.back().p.begin(), runs.back().p.end()); runs.pop_back(); }
-        // Where two of them meet is found by going to and fro between them.
+        // Neighbours along the stroke, and a piece and the round at its end, touch exactly beside the joint.
+        const auto beside = [&](int one, int two, Dot near, Dot& found) {
+            double best = width / 2;
+            const auto look = [&](Dot at, Dot way, bool left) {
+                const Dot q = at + normal(way) * (left ? half : -half);
+                if (const double d = size(q - near); d < best) { best = d; found = q; }
+            };
+            for (const auto& [a, b] : {std::pair{one, two}, std::pair{two, one}}) {
+                if (a < 0) continue;
+                const int i = (a - 1) / 2, next = i + 1 == count && path.closed ? 0 : i + 1;
+                const auto& k = path.pieces[size_t(i)];
+                if (b > 0) { if ((b - 1) / 2 == next && a % 2 == b % 2 && joined[size_t(i)]) look(k.b, leaving(k), a % 2); continue; }
+                if (-1 - b == next) look(k.b, leaving(k), a % 2);
+                if (-1 - b == i) look(k.a, leaving({k.kind, k.b, k.a, k.c, k.r, !k.left}) * -1, a % 2);
+            }
+            return best < width / 2;
+        };
+        // Where others meet is found by going to and fro between them.
         const auto meet = [&](const Run& a, const Run& b) {
             Dot q = (a.p.back() + b.p.front()) * 0.5;
+            if (Dot exact; beside(a.what, b.what, q, exact)) return exact;
             for (int i = 0; i < 40; ++i) q = onto(b.what, onto(a.what, q));
             return size(q - a.p.back()) < width ? q : (a.p.back() + b.p.front()) * 0.5;
         };
@@ -381,7 +399,9 @@ std::vector<FreePath> outlineStroke(const FreePath& path, double width) {
             const Dot through = onto(now.what, now.p[now.p.size() / 2]), u = through - a, v = b - a;
             const double d = 2 * cross(u, v);
             if (straight(now.what) || std::abs(d) < 1e-9 * dot(v, v)) { round.pieces.push_back(line(a, b)); continue; }
-            const Dot c = a + Dot{v.y * dot(u, u) - u.y * dot(v, v), u.x * dot(v, v) - v.x * dot(u, u)} * (1 / d);
+            Dot c = a + Dot{v.y * dot(u, u) - u.y * dot(v, v), u.x * dot(v, v) - v.x * dot(u, u)} * (1 / d);
+            const Dot own = now.what > 0 ? path.pieces[size_t((now.what - 1) / 2)].c : -1 - now.what < count ? path.pieces[size_t(-1 - now.what)].a : path.pieces.back().b;
+            if (std::abs(size(a - own) - size(b - own)) < 1e-7 && std::abs(size(a - own) - size(through - own)) < 1e-7) c = own;
             round.pieces.push_back({CurveKind::Arc, a, b, c, size(a - c), d > 0});
         }
         for (size_t i = 0; i < round.pieces.size() && round.pieces.size() > 1; ++i) round.pieces[i].b = round.pieces[(i + 1) % round.pieces.size()].a;

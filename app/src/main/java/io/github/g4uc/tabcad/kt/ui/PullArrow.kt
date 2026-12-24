@@ -76,6 +76,7 @@ private fun PullArrow(form: Form, handle: Handle, see: FloatArray) {
     val middle = end + way * 34f
     var held by remember { mutableStateOf<Offset?>(null) } // the place to touch stays under the finger while it pulls
     val state by rememberUpdatedState(Triple(value, way, dp))
+    val place by rememberUpdatedState(middle)
     val color = if (held != null) c.warning else handle.color ?: c.accent
     Canvas(Modifier.fillMaxSize()) {
         fun at(p: Offset) = Offset(p.x.dp.toPx(), p.y.dp.toPx())
@@ -92,7 +93,7 @@ private fun PullArrow(form: Form, handle: Handle, see: FloatArray) {
     Box(Modifier.at((touch.x - 30).dp, (touch.y - 30).dp).size(60.dp).semantics { contentDescription = "Pull ${handle.key}" }.pointerInput(Unit) {
         var from = 0.0
         var sum = Offset.Zero
-        detectDragGestures(onDragStart = { from = state.first; sum = Offset.Zero; held = middle }, onDragEnd = { held = null }, onDragCancel = { held = null }) { change, by ->
+        detectDragGestures(onDragStart = { from = state.first; sum = Offset.Zero; held = place }, onDragEnd = { held = null }, onDragCancel = { held = null }) { change, by ->
             change.consume()
             sum += Offset(by.x / density, by.y / density)
             val (_, along, scale) = state

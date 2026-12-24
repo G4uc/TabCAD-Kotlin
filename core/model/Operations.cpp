@@ -1,5 +1,6 @@
 #include "Operations.h"
 #include "Shell.h"
+#include "Taper.h"
 #include "Thread.h"
 #include "core/kernel/Fillet.h"
 #include <BRepAdaptor_Curve.hxx>
@@ -82,6 +83,9 @@ TopoDS_Shape merged(const TopoDS_Shape& shape, const Body& before, FaceNames& na
         TopExp::MapShapes(shape, TopAbs_EDGE, edges);
         if (!before.empty()) TopExp::MapShapes(before.shape, TopAbs_EDGE, old);
         for (int i = 1; i <= edges.Extent(); ++i) if (old.Contains(edges(i)) && !may.Contains(edges(i))) unify.KeepShape(edges(i));
+        // Walls made of straight lines are never one with their neighbour, and the kernel can crash when it tries.
+        for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) if (BRepAdaptor_Surface(TopoDS::Face(f.Current())).GetType() == GeomAbs_BSplineSurface)
+            for (TopExp_Explorer e(f.Current(), TopAbs_EDGE); e.More(); e.Next()) unify.KeepShape(e.Current());
         unify.Build();
         const TopoDS_Shape result = unify.Shape();
         if (result.IsNull() || !BRepCheck_Analyzer(result).IsValid() || std::abs(volumeOf(result) - volumeOf(shape)) > 1e-6 * std::abs(volumeOf(shape))) return shape;
@@ -121,6 +125,9 @@ Outcome combine(const Body& in, std::vector<Solid> made, Combine how, const std:
         FaceNames all;
         for (const auto& m : made) follow(fuse, nameBody(m.shape, m.names, {}, step), all);
         const TopoDS_Shape one = onlySolids(merged(fuse.Shape(), {}, all));
+        double sum = 0, most = 0;
+        for (const auto& m : made) { const double v = volumeOf(m.shape); sum += v; most = std::max(most, v); }
+        if (const double v = volumeOf(one); !sound(one) || v > sum * (1 + 1e-6) || v < most * (1 - 1e-6)) return failed("The profiles cannot be joined.");
         tool = nameBody(one, all, {}, step);
     } else tool = nameBody(made[0].shape, made[0].names, {}, step);
     if (in.empty()) return {tool, {}};
@@ -296,24 +303,39 @@ Outcome extrude(const Body& in, const std::vector<ProfileFace>& profiles, double
             gp_Trsf t;
             t.SetTranslation(gp_Vec(p.up) * from);
             const ProfileFace start = moved(p, t);
+            Solid own; // with tapered walls made here
+            if (tapers) {
+                const Tapered t = taperedPrism(start, to > from ? p.up : p.up.Reversed(), std::abs(to - from), std::tan(taper * kPi / 180) * std::abs(to - from));
+                if (t.known && (t.shape.IsNull() || !sound(t.shape))) return false;
+                own.shape = t.shape;
+                for (const auto& [f, n] : t.names) own.names.set(f, step + ":" + n);
+                if (t.known && (t.exact || t.hard)) { made.push_back(std::move(own)); return true; }
+            }
             BRepPrimAPI_MakePrism prism(start.face, gp_Vec(p.up) * (to - from));
             Solid s{prism.Shape(), {}};
             nameAll(prism.FirstShape(), step + ":start", s.names);
             nameAll(prism.LastShape(), step + ":end", s.names);
             nameSides(prism, start, step, s.names);
             if (tapers) { // the profile keeps its size, the far end grows with a positive angle
-                const gp_Dir way = to > from ? p.up : p.up.Reversed();
-                BRepOffsetAPI_DraftAngle draft(s.shape);
-                const gp_Pln neutral(middle(start.face), way);
-                for (const auto& [e, n] : start.edges) for (const auto& f : prism.Generated(e)) if (f.ShapeType() == TopAbs_FACE) {
-                    draft.Add(TopoDS::Face(f), way, -taper * kPi / 180, neutral);
-                    if (!draft.AddDone()) return false;
-                }
-                draft.Build();
-                if (!draft.IsDone() || !sound(onlySolids(draft.Shape())) || BRepExtrema_DistShapeShape(draft.Shape(), start.face).Value() > 1e-6) return false;
-                FaceNames names;
-                follow(draft, nameBody(s.shape, s.names, {}, step), names);
-                s = {draft.Shape(), names};
+                const auto drafted = [&] {
+                    const gp_Dir way = to > from ? p.up : p.up.Reversed();
+                    BRepOffsetAPI_DraftAngle draft(s.shape);
+                    const gp_Pln neutral(middle(start.face), way);
+                    for (const auto& [e, n] : start.edges) for (const auto& f : prism.Generated(e)) if (f.ShapeType() == TopAbs_FACE) {
+                        draft.Add(TopoDS::Face(f), way, -taper * kPi / 180, neutral);
+                        if (!draft.AddDone()) return false;
+                    }
+                    draft.Build();
+                    if (!draft.IsDone() || !sound(onlySolids(draft.Shape())) || BRepExtrema_DistShapeShape(draft.Shape(), start.face).Value() > 1e-6) return false;
+                    FaceNames names;
+                    follow(draft, nameBody(s.shape, s.names, {}, step), names);
+                    s = {draft.Shape(), names};
+                    return true;
+                };
+                bool done = false;
+                try { done = drafted(); } catch (const Standard_Failure&) {}
+                if (!done && own.shape.IsNull()) return false;
+                if (!done) s = std::move(own);
             }
             made.push_back(std::move(s));
             return true;
