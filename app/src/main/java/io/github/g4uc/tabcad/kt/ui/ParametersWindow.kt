@@ -74,7 +74,7 @@ fun ParametersWindow(work: Workspace) {
                 list.forEachIndexed { i, p ->
                     key(i, p.name, p.text) { ParameterRow(p, { name, text -> run({ work.setParameter(i, name, text) }) }) { run({ work.removeParameter(i) }) } }
                 }
-                key("new") { ParameterRow(null, { name, text -> run({ work.setParameter(list.size, name, text) }) { ++added } }, null, added) }
+                key("new") { ParameterRow(null, { name, text -> run({ work.setParameter(list.size, name, text) }) { ++added } }, added, null) }
             }
             error?.let { Label(it, Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp), 13, c.warning, lines = 3) }
             Label("Lengths are in mm. For example: width / 2 + 3 mm, max(a, b), 1 in.", Modifier.padding(18.dp, 12.dp), 12, c.dim, lines = 2)
@@ -83,7 +83,7 @@ fun ParametersWindow(work: Workspace) {
 }
 
 @Composable
-private fun ParameterRow(now: ParameterInfo?, onChange: (String, String) -> Unit, onDelete: (() -> Unit)?, added: Int = 0) {
+private fun ParameterRow(now: ParameterInfo?, onChange: (String, String) -> Unit, added: Int = 0, onDelete: (() -> Unit)?) {
     val c = LocalPalette.current
     var name by remember { mutableStateOf(now?.name.orEmpty()) }
     var text by remember { mutableStateOf(now?.text.orEmpty()) }
