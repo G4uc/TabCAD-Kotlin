@@ -47,7 +47,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -151,7 +150,7 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
                 if (!moved && way.getDistance() > (if (pen != null) 5.dp else 10.dp).toPx()) moved = true
                 if (!moved) continue
                 val h = hold
-                if (h == null) { pan += one.positionChange(); continue }
+                if (h == null) { pan += one.position - one.previousPosition; continue }
                 var by = way / scale(p)
                 if (!h.dimension) by = when (h.id) { FRONT, ISO -> by; TOP, BOTTOM -> Offset(0f, by.y); else -> Offset(by.x, 0f) } // stays in line
                 moving = h to by
