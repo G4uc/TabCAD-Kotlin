@@ -190,7 +190,7 @@ std::vector<double> Sketch::eases() const {
         const bool fixed = p.fixed || std::any_of(rules.begin(), rules.end(), [&](const SketchRule& r) { return r.kind == Rule::Fix && r.items[0] == p.id; });
         e.insert(e.end(), 2, fixed ? 0. : 1.);
     }
-    for (const auto& c : curves) e.push_back(c.kind == CurveKind::Line ? 0 : 1);
+    for (const auto& c : curves) e.push_back(c.kind == CurveKind::Line || c.fixed ? 0 : 1);
     return e;
 }
 
@@ -236,7 +236,7 @@ void Sketch::equations(const std::vector<double>& x, const std::vector<double>& 
         for (size_t i = 0; i < local.size(); ++i) if (f.d[i] != 0) e.slope.push_back({local[i], f.d[i]});
         out.push_back(std::move(e));
     };
-    for (const auto& c : curves) if (c.kind == CurveKind::Arc) {
+    for (const auto& c : curves) if (c.kind == CurveKind::Arc && !c.fixed) {
         local.clear();
         const DualDot centre = P(c.c);
         const Dual r = R(c.id);
@@ -465,7 +465,17 @@ void Sketch::drag(int id, Dot from, Dot to) {
         }
     } else return;
     if (eases()[pointIndex(id) >= 0 ? size_t(2 * pointIndex(id)) : 0] == 0 && point(id)) return;
-    if (next.solve(held, 0.03)) *this = std::move(next);
+    if (!next.solve(held, 0.03)) return;
+    // The held point gave way a little. Where it can go all the way, it should.
+    if (const Dot reach = to; point(id)) for (int i = 0; i < 3; ++i) {
+        const double off = size(next.at(id) - reach);
+        if (off < 1e-9 || off > 0.02 * size(reach - at(id))) break;
+        Sketch closer = next;
+        closer.points[size_t(pointIndex(id))].at = reach;
+        if (!closer.solve(held, 0.03) || size(closer.at(id) - reach) >= off) break;
+        next = std::move(closer);
+    }
+    *this = std::move(next);
 }
 
 // ---- geometry ------------------------------------------------------------------------
@@ -548,7 +558,7 @@ int Sketch::cutPoint(Dot where, int cutter) {
 
 bool Sketch::trim(int curveId, Dot near) {
     const auto* found = curve(curveId);
-    if (!found) return false;
+    if (!found || found->fixed) return false;
     const SketchCurve c = *found;
     const double end = c.kind == CurveKind::Line ? 1 : sweep(*this, c);
     const double tiny = c.kind == CurveKind::Line ? 1e-6 / size(at(c.b) - at(c.a)) : 1e-6 / c.r * 180 / kPi;
@@ -593,6 +603,7 @@ std::string Sketch::roundCorner(int pointId, double r) {
     std::vector<int> ends;
     for (const auto& c : curves) if (uses(c, pointId)) ends.push_back(c.id);
     if (ends.size() != 2 || curve(ends[0])->kind != CurveKind::Line || curve(ends[1])->kind != CurveKind::Line) return "Select a corner between two lines.";
+    if (curve(ends[0])->fixed || curve(ends[1])->fixed) return "Edges of the body cannot be changed in a sketch.";
     if (!(r > 0)) return "Radius must be greater than zero.";
     Sketch next = *this;
     const Dot p = at(pointId);
@@ -662,7 +673,7 @@ std::string Sketch::text() const {
     o.precision(17);
     o << "sketch 1 " << m_next << ' ' << points.size() << ' ' << curves.size() << ' ' << rules.size() << '\n';
     for (const auto& p : points) o << p.id << ' ' << p.at.x << ' ' << p.at.y << ' ' << p.fixed << ' ' << p.own << '\n';
-    for (const auto& c : curves) o << c.id << ' ' << int(c.kind) << ' ' << c.a << ' ' << c.b << ' ' << c.c << ' ' << c.r << ' ' << c.construction << '\n';
+    for (const auto& c : curves) o << c.id << ' ' << int(c.kind) << ' ' << c.a << ' ' << c.b << ' ' << c.c << ' ' << c.r << ' ' << c.construction << ' ' << c.fixed << '\n';
     for (const auto& r : rules) {
         o << r.id << ' ' << int(r.kind) << ' ' << r.value << ' ' << r.driven << ' ' << r.label.x << ' ' << r.label.y << ' ' << r.items.size();
         for (int i : r.items) o << ' ' << i;
@@ -692,7 +703,7 @@ bool Sketch::read(const std::string& text, Sketch& out) {
     for (size_t i = 0; i < nc; ++i) {
         SketchCurve c;
         int kind = 0;
-        if (!(in >> c.id >> kind >> c.a >> c.b >> c.c >> c.r >> c.construction) || kind < 0 || kind > 2 || !fine(c.r) || !fresh(c.id)) return false;
+        if (!(in >> c.id >> kind >> c.a >> c.b >> c.c >> c.r >> c.construction >> c.fixed) || kind < 0 || kind > 2 || !fine(c.r) || !fresh(c.id)) return false;
         c.kind = CurveKind(kind);
         const bool ends = s.point(c.a) && s.point(c.b), centre = s.point(c.c) && c.r > 0;
         if (c.kind == CurveKind::Line ? !ends : c.kind == CurveKind::Circle ? !centre : !(ends && centre)) return false;

@@ -12,6 +12,9 @@ struct SceneStyle {
     bool endless = false;  // the grid has no border and its spacing follows the zoom
     bool contrast = false; // strong colours and thicker lines
 };
+struct GridPlane { Vec3 origin, x{1, 0, 0}, y{0, 1, 0}; bool sketch = false; }; // the ground, or an open sketch
+// What a tap may find
+enum Pickable : unsigned { PickFaces = 1, PickEdges = 2, PickAreas = 4, PickCurves = 8, PickAll = 15 };
 // Highlighted items of the model, which stay visible above the preview of a command.
 struct Marks {
     std::uint32_t hover = 0;
@@ -27,14 +30,14 @@ public:
     bool ready() const { return m_faces.id != 0; }
     void setMesh(const Mesh& mesh);
     void setPreview(const Mesh* mesh); // drawn in place of the model, but never picked
-    void draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style);
-    // The nearest edge inside `radius` wins, otherwise the face right under the point.
-    std::uint32_t pick(const Camera& cam, Vec2 px, Vec2 at, int radius, float density, SceneStyle style);
+    void draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane = {});
+    // The nearest edge or curve inside `radius` wins, otherwise the face right under the point.
+    std::uint32_t pick(const Camera& cam, Vec2 px, Vec2 at, int radius, float density, SceneStyle style, unsigned kinds = PickAll);
 
 private:
     struct Program {
         GLuint id = 0;
-        GLint mvp = -1, ids = -1, eye = -1, up = -1, viewport = -1, width = -1, color = -1, bias = -1;
+        GLint mvp = -1, ids = -1, alpha = -1, eye = -1, up = -1, viewport = -1, width = -1, color = -1, bias = -1;
         GLint origin = -1, dx = -1, dy = -1, depth = -1, base = -1, pixel = -1, step = -1, minor = -1; // endless grid
     };
     struct Buffer { GLuint vao = 0, vbo = 0; int count = 0; };
@@ -45,16 +48,17 @@ private:
     static void uploadFaces(Buffer& b, const std::vector<TriVertex>& triangles);
     static void uploadLines(Buffer& b, const std::vector<Segment>& segments);
     static void pointLines(int first);
-    void drawFaces(const Frame& f, Vec3 color, const Buffer& b, Range r);
+    void drawFaces(const Frame& f, Vec3 color, const Buffer& b, Range r, float alpha = 1, float bias = 0);
+    void drawAreas(const Frame& f, Vec3 color, Range r, float alpha);
     void drawLines(const Frame& f, Vec3 color, float width, float bias, const Buffer& b, Range r);
     void drawBody(const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines);
     void drawMarks(const Frame& f, float density, const Marks& marks, SceneStyle style);
-    void drawEndlessGrid(const Camera& cam, const Frame& f, float density, Vec3 color);
+    void drawEndlessGrid(const Camera& cam, const Frame& f, float density, Vec3 color, const GridPlane& plane);
     static void begin(const Frame& f);
     Program m_faces, m_lines, m_grid;
-    Buffer m_faceBuffer, m_lineBuffer, m_gridBuffer, m_previewFaces, m_previewLines;
+    Buffer m_faceBuffer, m_lineBuffer, m_gridBuffer, m_previewFaces, m_previewLines, m_areaBuffer, m_curveBuffer;
     GLuint m_emptyVao = 0;
-    Ranges m_faceRanges, m_edgeRanges;
+    Ranges m_faceRanges, m_edgeRanges, m_areaRanges, m_curveRanges;
     bool m_preview = false;
     GLuint m_pickFbo = 0, m_pickColor = 0, m_pickDepth = 0;
     int m_pickSize = 0;

@@ -1,6 +1,7 @@
 #pragma once
 #include "SceneRenderer.h"
 #include "core/document/Document.h"
+#include "core/sketch/Editor.h"
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -25,6 +26,7 @@ public:
         Later = 8,            // call later() after laterDelay(), in place of an earlier request
         Selection = 16,       // other items are selected
         Holding = 32,         // holding() is different
+        Drawing = 64,         // the open sketch looks different, or has a message
     };
 
     // ---- UI thread; every call returns what has to happen next
@@ -37,6 +39,15 @@ public:
     unsigned orbitBy(Vec2 d);
     unsigned setAngles(float yaw, float pitch);
     unsigned clearSelection();
+    // While a sketch is open the pen draws in it, and so does one finger with `fingerDraws`.
+    // Fingers turn and move the view as always. Picks of the body still work with `picking`.
+    unsigned openSketch(std::shared_ptr<SketchEditor> editor, const gp_Ax3& plane, bool fingerDraws);
+    unsigned closeSketch();
+    unsigned lookAtSketch();
+    void setPickable(unsigned kinds) { Lock l(m_mutex); m_pickable = kinds; } // of Pickable
+    void setPicking(bool on) { Lock l(m_mutex); m_picking = on; }
+    std::vector<Mark> sketchMarks() const; // points in dp
+    double dpSize() const;                 // of one dp in the plane, in millimetres
     struct Extra { bool button = false, add = false; float contact = 0; }; // Ctrl or Shift is down; size of the largest touch
     // `points` are the ones still touching; none after the last one is lifted.
     unsigned touch(Action action, Tool tool, const std::vector<Vec2>& points, Extra extra, std::int64_t ms);
@@ -60,6 +71,7 @@ public:
     void draw();
 
 private:
+    using Lock = std::lock_guard<std::mutex>;
     enum class PickKind { Hover, Select };
     struct Request { bool pending = false; Vec2 at; float radius = 0; PickKind kind = PickKind::Hover; bool add = false; };
     unsigned request(Vec2 at, float radius, PickKind kind, bool add = false);
@@ -69,6 +81,9 @@ private:
     unsigned finger(Action action, const std::vector<Vec2>& points, Extra extra, std::int64_t ms);
     unsigned penButton(bool down, Vec2 at);
     void cancel(std::int64_t ms);
+    bool drawsAt(Vec2 at, Dot& p) const; // false when the view looks along the plane
+    unsigned sketchTap(Vec2 at, bool add, double reach);
+    unsigned sketchPen(Action action, const std::vector<Vec2>& points, bool add, double reach);
     bool resting(std::int64_t ms) const;
     bool handNear(Vec2 pen) const;
     unsigned updateHold(std::int64_t ms);
@@ -86,7 +101,13 @@ private:
     Marks m_marks;
     int m_marksRevision = -1; // the model that m_marks belong to
     Request m_pick;
+    unsigned m_pickable = PickAll;
     Vec2 m_size{1, 1}; // dp
+
+    // sketch
+    std::shared_ptr<SketchEditor> m_editor;
+    Vec3 m_origin, m_x{1, 0, 0}, m_y{0, 1, 0};
+    bool m_fingerDraws = false, m_picking = false, m_stroke = false;
 
     // pen and mouse
     Vec2 m_pressAt;

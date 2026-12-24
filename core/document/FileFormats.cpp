@@ -2,12 +2,14 @@
 #include "core/kernel/ShapeIO.h"
 #include "render/Math.h"
 #include <BRep_Builder.hxx>
-#include <TopExp_Explorer.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <cmath>
 #include <cstring>
 #include <locale>
+#include <set>
 #include <sstream>
 #include <zlib.h>
 
@@ -17,6 +19,7 @@ namespace {
 const std::string kMagic("TABCAD\x01\n", 8);
 const std::string kEmptyMagic("TABCAD\x02\n", 8); // no body yet; older versions say that the file is too new
 const std::string kTimeline("TIMELINE", 8);
+constexpr std::uint32_t kTimelineVersion = 1;
 constexpr std::uint32_t kMaxSteps = 5000;
 constexpr std::uint32_t kMaxGeometry = 256u << 20; // keep 4 GB tablets safe
 constexpr std::uint32_t kMaxTriangles = 1000000;   // about 84 MB in memory
@@ -107,66 +110,149 @@ std::string unpacked(const std::string& data, size_t& at) {
     return raw;
 }
 
-// step count, current step; per step: where its shape is, label, data; then the other shapes
-enum Where : std::uint8_t { NoBody = 0, Current = 1, Stored = 2 };
+// Reads what the writer below made; after the first problem `good` stays false.
+struct Reader {
+    const std::string& raw;
+    size_t at = 0;
+    bool good = true;
+    template <class T> T number() {
+        if (!good || raw.size() - at < sizeof(T)) { good = false; return T{}; }
+        at += sizeof(T);
+        return read<T>(raw.data() + at - sizeof(T));
+    }
+    std::uint32_t count(std::uint32_t most) { const auto n = number<std::uint32_t>(); if (n > most) good = false; return good ? n : 0; }
+    double real() { const double v = number<double>(); if (!(std::abs(v) < 1e9)) good = false; return good ? v : 0; }
+    std::string text() {
+        const auto n = number<std::uint32_t>();
+        if (!good || n > raw.size() - at) { good = false; return {}; }
+        at += n;
+        return raw.substr(at - n, n);
+    }
+    std::string line() { std::string t = text(); for (char& c : t) if (c < 32 || c > 126) c = '?'; return t; } // shown to the user
+};
+void put(std::string& b, const std::string& t) { put(b, std::uint32_t(t.size())); b += t; }
+void put(std::string& b, const Item& i) { put(b, i.role); put(b, i.name); put(b, i.near.X()); put(b, i.near.Y()); put(b, i.near.Z()); }
+Item readItem(Reader& r) {
+    Item i;
+    i.role = r.line();
+    i.name = r.line();
+    const double x = r.real(), y = r.real(), z = r.real();
+    i.near = gp_Pnt(x, y, z);
+    if (i.name.size() < 3 || i.name[1] != ':') r.good = false;
+    return i;
+}
 
-std::string timelineBytes(const std::vector<Step>& steps, int at) {
+// version, step count, current step, parameters; per step: feature, label, error, number
+// of its shape (0 = none, 1 = the current one, others as stored), face names; then the shapes
+std::string timelineBytes(const Model& model, int at) {
     std::string b;
-    put(b, std::uint32_t(steps.size()));
+    put(b, kTimelineVersion);
+    put(b, std::uint32_t(model.steps.size()));
     put(b, std::uint32_t(at));
+    put(b, std::uint32_t(model.parameters.items.size()));
+    for (const auto& p : model.parameters.items) { put(b, p.name); put(b, p.text); }
     TopoDS_Compound others;
     BRep_Builder builder;
     builder.MakeCompound(others);
-    bool any = false;
-    for (size_t i = 0; i < steps.size(); ++i) {
-        const Step& s = steps[i];
-        const Where w = s.shape.IsNull() ? NoBody : int(i) == at ? Current : Stored;
-        if (w == Stored) { builder.Add(others, s.shape); any = true; } // faces that steps share are written once
-        put(b, w);
-        for (const std::string* t : {&s.label, &s.data}) { put(b, std::uint32_t(t->size())); b += *t; }
+    std::vector<TopoDS_Shape> shapes{model.steps[size_t(at)]->body.shape};
+    const std::vector<std::string>* last = nullptr;
+    for (const auto& s : model.steps) {
+        const Feature& f = *s->feature;
+        put(b, std::uint32_t(f.id));
+        put(b, f.kind);
+        put(b, std::uint8_t(f.suppressed));
+        put(b, std::uint32_t(f.values.size()));
+        for (const auto& [k, v] : f.values) { put(b, k); put(b, v); }
+        put(b, std::uint32_t(f.items.size()));
+        for (const auto& i : f.items) put(b, i);
+        put(b, std::uint8_t(s->isSketch()));
+        if (s->isSketch()) {
+            put(b, f.sketch.text());
+            put(b, std::uint32_t(f.projections.size()));
+            for (const auto& p : f.projections) { put(b, std::int32_t(p.id)); put(b, p.edge); }
+        }
+        put(b, s->label);
+        put(b, s->error);
+        const TopoDS_Shape& shape = s->body.shape;
+        std::uint32_t number = 0;
+        if (!shape.IsNull()) {
+            while (number < shapes.size() && !shape.IsSame(shapes[number])) ++number;
+            if (number == shapes.size()) { shapes.push_back(shape); builder.Add(others, shape); } // faces that steps share are written once
+            ++number;
+        }
+        put(b, number);
+        const bool same = last && *last == s->body.names;
+        put(b, std::uint8_t(same));
+        if (!same) { put(b, std::uint32_t(s->body.names.size())); for (const auto& n : s->body.names) put(b, n); }
+        last = &s->body.names;
     }
-    if (any) {
-        const std::string shapes = shapeToBytes(others);
-        if (shapes.empty()) return {};
-        b += shapes;
+    put(b, std::uint32_t(shapes.size() - 1));
+    if (shapes.size() > 1) {
+        const std::string bytes = shapeToBytes(others);
+        if (bytes.empty()) return {};
+        b += bytes;
     }
     return b;
 }
 
+int faceCount(const TopoDS_Shape& s) {
+    TopTools_IndexedMapOfShape faces;
+    if (!s.IsNull()) TopExp::MapShapes(s, TopAbs_FACE, faces);
+    return faces.Extent();
+}
+
 bool parseTimeline(const std::string& raw, const TopoDS_Shape& current, LoadedFile& f) {
-    size_t p = 0;
-    const auto number = [&](std::uint32_t& v) { if (raw.size() - p < 4) return false; v = read<std::uint32_t>(raw.data() + p); p += 4; return true; };
-    const auto text = [&](std::string& t) {
-        std::uint32_t n = 0;
-        if (!number(n) || n > raw.size() - p) return false;
-        t = raw.substr(p, n);
-        p += n;
-        for (char& c : t) if (c < 32 || c > 126) c = '?';
-        return true;
-    };
-    std::uint32_t count = 0, at = 0;
-    if (!number(count) || !number(at) || count == 0 || count > kMaxSteps || at >= count) return false;
-    std::vector<Step> steps(count);
-    std::vector<size_t> stored;
-    for (size_t i = 0; i < count; ++i) {
-        if (p >= raw.size()) return false;
-        const auto w = std::uint8_t(raw[p++]);
-        if (w > Stored || (w == Current) != (i == at && !current.IsNull())) return false;
-        if (!text(steps[i].label) || !text(steps[i].data)) return false;
-        if (w == Current) steps[i].shape = current;
-        if (w == Stored) stored.push_back(i);
-    }
-    if (!stored.empty()) {
-        const TopoDS_Shape all = shapeFromBytes(raw.substr(p));
-        if (all.IsNull() || all.ShapeType() != TopAbs_COMPOUND) return false;
-        size_t k = 0;
-        for (TopoDS_Iterator it(all); it.More(); it.Next(), ++k) {
-            if (k >= stored.size() || !TopExp_Explorer(it.Value(), TopAbs_FACE).More()) return false;
-            steps[stored[k]].shape = it.Value();
+    Reader r{raw};
+    if (r.number<std::uint32_t>() != kTimelineVersion) return false;
+    const std::uint32_t count = r.count(kMaxSteps), at = r.count(kMaxSteps);
+    if (!r.good || count == 0 || at >= count) return false;
+    Model model;
+    for (std::uint32_t n = r.count(1000); n && r.good; --n) { Parameter p; p.name = r.line(); p.text = r.line(); model.parameters.items.push_back(p); }
+    std::vector<std::shared_ptr<Step>> steps;
+    std::vector<std::uint32_t> shapeOf;
+    std::set<int> ids;
+    for (std::uint32_t i = 0; i < count && r.good; ++i) {
+        auto s = std::make_shared<Step>();
+        auto feature = std::make_shared<Feature>();
+        feature->id = int(r.count(1000000));
+        if (!ids.insert(feature->id).second) return false;
+        feature->kind = r.line();
+        feature->suppressed = r.number<std::uint8_t>() != 0;
+        for (std::uint32_t n = r.count(100); n && r.good; --n) { const std::string k = r.line(); feature->values[k] = r.line(); }
+        for (std::uint32_t n = r.count(100000); n && r.good; --n) feature->items.push_back(readItem(r));
+        const bool sketch = r.number<std::uint8_t>() != 0;
+        if (sketch != (feature->kind == "sketch")) return false;
+        if (sketch) {
+            if (!Sketch::read(r.text(), feature->sketch)) return false;
+            for (std::uint32_t n = r.count(100000); n && r.good; --n) { Projection p; p.id = r.number<std::int32_t>(); p.edge = readItem(r); feature->projections.push_back(p); }
         }
-        if (k != stored.size()) return false;
+        s->feature = feature;
+        s->label = r.line();
+        s->error = r.line();
+        shapeOf.push_back(r.number<std::uint32_t>());
+        if (r.number<std::uint8_t>()) { if (steps.empty()) return false; s->body.names = steps.back()->body.names; }
+        else for (std::uint32_t n = r.count(1000000); n && r.good; --n) s->body.names.push_back(r.line());
+        steps.push_back(s);
     }
-    f.steps = std::move(steps);
+    const std::uint32_t stored = r.count(kMaxSteps);
+    if (!r.good || (shapeOf[at] == 1) != !current.IsNull() || shapeOf[at] > 1) return false;
+    std::vector<TopoDS_Shape> shapes{{}, current};
+    if (stored) {
+        const TopoDS_Shape all = shapeFromBytes(raw.substr(r.at));
+        if (all.IsNull() || all.ShapeType() != TopAbs_COMPOUND) return false;
+        for (TopoDS_Iterator it(all); it.More(); it.Next()) shapes.push_back(it.Value());
+        if (shapes.size() != size_t(stored) + 2) return false;
+    }
+    std::vector<int> faces;
+    for (const auto& s : shapes) faces.push_back(faceCount(s));
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto n = shapeOf[i];
+        if (n >= shapes.size() || (n && !faces[n]) || steps[i]->body.names.size() != size_t(faces[n])) return false;
+        steps[i]->body.shape = shapes[n];
+        model.steps.push_back(steps[i]);
+    }
+    model.restore();
+    f.model = std::move(model);
     f.at = int(at);
     return true;
 }
@@ -194,7 +280,7 @@ LoadedFile parseFile(const std::string& data) {
             }
             f.timelineLost = !good;
         }
-        if (!body && f.steps.empty()) f.error = "The file is damaged and cannot be opened.";
+        if (!body && f.model.steps.empty()) f.error = "The file is damaged and cannot be opened.";
         return f;
     }
     const std::string head = data.substr(0, 200);
@@ -211,11 +297,11 @@ std::string nativeBytes(const TopoDS_Shape& shape) {
     return body.empty() ? body : kMagic + body;
 }
 
-std::string nativeBytes(const std::vector<Step>& steps, int at) {
-    if (at < 0 || at >= int(steps.size())) return {};
-    const bool body = !steps[size_t(at)].shape.IsNull();
-    const std::string head = body ? nativeBytes(steps[size_t(at)].shape) : kEmptyMagic;
-    const std::string timeline = packed(timelineBytes(steps, at));
+std::string nativeBytes(const Model& model, int at) {
+    if (at < 0 || at >= int(model.steps.size())) return {};
+    const TopoDS_Shape& shape = model.steps[size_t(at)]->body.shape;
+    const std::string head = shape.IsNull() ? kEmptyMagic : nativeBytes(shape);
+    const std::string timeline = packed(timelineBytes(model, at));
     return head.empty() || timeline.empty() ? std::string() : head + kTimeline + timeline;
 }
 

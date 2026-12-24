@@ -1,10 +1,8 @@
 #pragma once
-#include "render/Camera.h"
 #include "core/document/FileFormats.h"
-#include "core/kernel/Fillet.h"
+#include "core/model/Model.h"
+#include "render/Camera.h"
 #include "render/Mesh.h"
-#include <TopoDS_Shape.hxx>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -33,7 +31,14 @@ private:
     int m_revision = 0; // changes with the model, unique across parts
 };
 
-// One open part with its history. All calls must come from one thread.
+// One open part with its timeline. All calls must come from one thread.
+//
+// Commands are lines of text:
+//   kind=extrude
+//   distance=10 mm
+//   operation=cut                  (also "auto")
+//   @profile=4194305 4194306       picked ids, or names such as p:XY and a:Z
+// A role that is missing keeps what the step had before.
 class Document {
 public:
     static std::unique_ptr<Document> empty();
@@ -43,36 +48,82 @@ public:
 
     // Commands return an empty text, or the reason why nothing changed. With `preview`
     // the part stays as it is and only the view shows what would happen.
-    // `ids` are picked edges, or faces to round all their edges.
-    std::string fillet(const std::vector<std::uint32_t>& ids, int revision, double radius, bool preview = false);
-    std::string box(double length, double width, double height, bool preview = false);
+    // Step -1 adds a new step behind the current one, others are changed.
+    std::string apply(int step, const std::string& spec, int revision, bool preview);
+    bool works(int step, const std::string& spec, int revision) const;
     void endPreview();
-    bool filletWorks(const std::vector<std::uint32_t>& ids, int revision, double radius) const;
-    std::string goTo(int step);
+    // While a step is edited, the view shows the part as it was before that step.
+    std::string edit(int step);
+    void endEdit();
+    std::string describe(int step) const; // in the form of apply(), with ids of what edit() shows
+
+    // Sketches are drawn in an editor outside of the document, which gets them as text.
+    std::string beginSketch(const std::string& spec, int revision, std::string& text); // new, on a plane
+    std::string editSketch(int step, std::string& text);
+    std::string project(const std::vector<std::uint32_t>& ids, int revision, std::string& text);
+    std::string finishSketch(const std::string& text);
+    void draft(const std::string& text) { m_draftText = text; } // so that a backup has the open sketch too
+    void cancelSketch();
+    bool sketching() const { return m_draft != nullptr; }
+    gp_Ax3 sketchPlane() const { return m_draftPlane; }
+
+    std::string goTo(int step); // moves the marker of the timeline
+    std::string undo() { return travel(-1); }
+    std::string redo() { return travel(1); }
+    bool canUndo() const { return m_now > 0; }
+    bool canRedo() const { return m_now + 1 < m_history.size(); }
+    std::string remove(int step);
+    std::string suppress(int step, bool on);
+    std::string show(int step, bool visible); // a sketch
+    bool visible(int step) const;
+
+    const Parameters& parameters() const { return model().parameters; }
+    std::string setParameter(int index, const std::string& name, const std::string& text); // behind the last one: new
+    std::string removeParameter(int index);
 
     void setActive(bool active); // parts in the background keep no triangles
-    bool meshOnly() const { return m_steps.empty(); }
-    bool noBody() const { return !meshOnly() && m_steps[size_t(m_at)].shape.IsNull(); }
+    bool meshOnly() const { return m_history.empty(); }
+    bool noBody() const { return !meshOnly() && body().empty(); }
     bool native() const { return m_native; }
-    int step() const { return m_at; }
+    int step() const { return meshOnly() ? 0 : m_history[m_now].at; }
+    const std::vector<StepPtr>& steps() const { return model().steps; }
     std::vector<std::string> labels() const;
     std::string save(); // empty on failure
     bool timelineSaved() const { return m_timelineSaved; } // false when the last save had to leave it out
     std::string exportStl();
-    std::string backup() { return meshOnly() ? exportStl() : save(); }
+    std::string backup();
     const std::shared_ptr<Scene>& scene() const { return m_scene; }
 
 private:
-    struct Result { std::string key, error; TopoDS_Shape shape; std::shared_ptr<const Mesh> mesh; };
-    explicit Document(std::vector<Step> steps, int at = 0);
+    struct State { Model model; int at = 0; };
+    struct Result { std::string key; Step step; std::shared_ptr<const Mesh> mesh; };
+    explicit Document(Model model, int at = 0);
     explicit Document(std::shared_ptr<const Mesh> mesh);
-    const TopoDS_Shape& shape() const { return m_steps[size_t(m_at)].shape; }
-    std::vector<TopoDS_Edge> pickedEdges(const std::vector<std::uint32_t>& ids, int revision) const; // empty when one is not there
-    std::string run(const std::string& key, const std::string& label, bool preview, const std::function<OpResult()>& make);
-    std::vector<Step> m_steps; // m_at is the one shown, later ones can be redone
-    int m_at = 0;
+    static std::unique_ptr<Document> with(const TopoDS_Shape& shape, const char* kind, const std::string& name);
+
+    const Model& model() const { return m_history[m_now].model; }
+    const Body& body() const { return model().steps[size_t(step())]->body; }
+    size_t base() const { return m_editing >= 0 ? size_t(m_editing) : size_t(step()) + 1; } // steps that the view shows
+    const Body& shown() const { return model().steps[base() - 1]->body; }
+    std::string feature(int step, const std::string& spec, int revision, std::shared_ptr<Feature>& out) const;
+    bool item(std::uint32_t id, Item& out) const;
+    std::uint32_t idOf(const Item& item) const;
+    State changed(int step, StepPtr next) const; // the part with this step added or replaced
+    void commit(State state);
+    std::string travel(int by);
+    std::shared_ptr<const Mesh> mesh(const Body& body);
+    void refresh(bool changed = true);
+
+    std::vector<State> m_history; // m_history[m_now] is the present, the others are for undo and redo
+    size_t m_now = 0;
+    int m_editing = -1;
     bool m_native = false, m_timelineSaved = true;
+    std::vector<Item> m_areas, m_curves; // of the sketches in the view, by id
     Result m_last; // of the last command, so that OK after a preview costs nothing
+    std::shared_ptr<Feature> m_draft; // the sketch that is open in the editor
+    int m_draftStep = -1;
+    gp_Ax3 m_draftPlane;
+    std::string m_draftText;
     std::shared_ptr<Scene> m_scene = std::make_shared<Scene>();
 };
 

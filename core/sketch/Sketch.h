@@ -30,6 +30,7 @@ struct SketchCurve {
     int c = 0;         // centre
     double r = 0;
     bool construction = false;
+    bool fixed = false; // follows an edge of the body and cannot be changed here
 };
 struct SketchRule {
     int id = 0;

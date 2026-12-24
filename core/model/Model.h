@@ -1,0 +1,71 @@
+#pragma once
+#include "Operations.h"
+#include "core/params/Expression.h"
+#include <map>
+#include <memory>
+
+namespace tabcad {
+
+// Something that a step uses, by a name that survives changes of earlier steps:
+//   f:<face>  e:<edge>  r:<sketch step>:<region key>  c:<sketch step>:<curve>
+//   p:XY p:XZ p:YZ  a:X a:Y a:Z
+struct Item {
+    std::string role, name;
+    gp_Pnt near; // decides when the name fits several; for regions in the plane of the sketch
+};
+struct Projection { int id = 0; Item edge; }; // the curve or point of the sketch that follows an edge
+
+// What the user asked for in one step
+struct Feature {
+    int id = 0;
+    std::string kind; // new body box sketch extrude revolve sweep loft shell fillet chamfer
+    std::map<std::string, std::string> values; // expressions and choices
+    std::vector<Item> items;
+    bool suppressed = false;
+    Sketch sketch;
+    std::vector<Projection> projections;
+
+    std::string value(const std::string& key, const std::string& other = {}) const { const auto v = values.find(key); return v == values.end() ? other : v->second; }
+    std::vector<const Item*> with(const std::string& role) const;
+};
+
+// A step with its result
+struct Step {
+    std::shared_ptr<const Feature> feature;
+    Body body;                                      // the part after this step
+    std::string label, error;                       // with an error the step changes nothing
+    std::vector<double> numbers;                    // what its expressions gave
+    gp_Ax3 plane;                                   // sketches: where it lies,
+    std::shared_ptr<const Sketch> sketch;           // the drawing with the current sizes,
+    std::shared_ptr<const std::vector<Region>> regions; // and its areas
+    bool isSketch() const { return feature->kind == "sketch"; }
+};
+using StepPtr = std::shared_ptr<const Step>;
+
+struct Model {
+    std::vector<StepPtr> steps;
+    Parameters parameters;
+
+    int find(int id) const; // index of the step with this id, or -1
+    int nextId() const;
+    // The result of `feature` after the first `count` steps
+    Step compute(std::shared_ptr<const Feature> feature, size_t count) const;
+    void computeFrom(size_t first, bool changed); // later steps; `changed` = something before them did
+    void restore(); // sketches and numbers after reading a file; the bodies are kept
+    bool uses(size_t step, int sketchId) const;
+    // A new name in every expression that uses the parameter
+    void rename(const std::string& from, const std::string& to);
+    bool mentions(const std::string& name) const;
+
+private:
+    std::vector<double> numbers(const Feature& f) const;
+    std::string label(const Feature& f, size_t count, const std::map<std::string, double>& numbers) const;
+    std::string locate(const Feature& f, const Body& body, Step& out) const;
+    std::string profiles(const Feature& f, const Body& body, size_t count, bool separate, std::vector<ProfileFace>& out) const;
+};
+
+gp_Ax3 facePlane(const gp_Pnt& on, const gp_Dir& up);
+// Adds the edge to the sketch as a fixed curve; false when its shape is not supported.
+bool project(Sketch& s, const gp_Ax3& plane, const TopoDS_Edge& edge, int& id);
+
+} // namespace tabcad

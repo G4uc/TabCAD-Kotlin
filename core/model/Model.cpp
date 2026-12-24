@@ -1,0 +1,397 @@
+#include "Model.h"
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
+#include <Standard_Failure.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <gp_Circ.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Pln.hxx>
+
+namespace tabcad {
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kMaxSize = 100000; // mm
+const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset"};
+bool replaceWord(std::string& t, const std::string& from, const std::string& to) { // true when it was there
+    const auto part = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+    bool any = false;
+    for (size_t p = 0; (p = t.find(from, p)) != std::string::npos;) {
+        size_t start = p, end = p + from.size();
+        while (start > 0 && part(t[start - 1])) --start;
+        while (end < t.size() && part(t[end])) ++end;
+        if (start == p && end == p + from.size()) { t.replace(p, from.size(), to); p += to.size(); any = true; } else p = end;
+    }
+    return any;
+}
+template <class... T> std::string format(const char* f, T... v) { char b[200]; std::snprintf(b, sizeof b, f, v...); return b; }
+
+// "3:12,-14" -> 3 and "12,-14"
+bool split(const std::string& name, int& step, std::string& rest) {
+    const size_t colon = name.find(':', 2);
+    if (colon == std::string::npos) return false;
+    step = std::atoi(name.c_str() + 2);
+    rest = name.substr(colon + 1);
+    return true;
+}
+Combine combineOf(const std::string& o) { return o == "cut" ? Combine::Cut : o == "intersect" ? Combine::Intersect : o == "new" ? Combine::NewBody : Combine::Join; }
+double reach(const Body& body, const std::vector<ProfileFace>& profiles) { // farther than anything there is
+    Bnd_Box box;
+    if (!body.empty()) BRepBndLib::Add(body.shape, box);
+    for (const auto& p : profiles) BRepBndLib::Add(p.face, box);
+    return box.IsVoid() ? 1000 : std::sqrt(box.SquareExtent()) + 10;
+}
+// Puts the points of a projected curve where its edge is now.
+bool lay(Sketch& s, const gp_Ax3& plane, const TopoDS_Edge& edge, int& id) {
+    const BRepAdaptor_Curve c(edge);
+    const auto at = [&](double u) { return flat(plane, c.Value(u)); };
+    const double u0 = c.FirstParameter(), u1 = c.LastParameter();
+    const auto put = [&](int& p, Dot where) {
+        for (auto& q : s.points) if (p ? q.id == p : q.fixed && size(q.at - where) < 1e-7) { q.at = where; p = q.id; return; }
+        p = s.addPoint(where);
+        s.points.back().fixed = true;
+    };
+    SketchCurve* known = nullptr;
+    for (auto& k : s.curves) if (k.id == id) known = &k;
+    const auto finish = [&] { s.curves.back().fixed = true; id = s.curves.back().id; return true; };
+    if (c.GetType() == GeomAbs_Line) {
+        const Dot a = at(u0), b = at(u1);
+        if (size(b - a) < 1e-6) { // seen from its end
+            if (known) return false;
+            put(id, a);
+            return true;
+        }
+        int pa = known ? known->a : 0, pb = known ? known->b : 0;
+        if ((known && known->kind != CurveKind::Line) || (!known && id)) return false;
+        put(pa, a);
+        put(pb, b);
+        if (known) return true;
+        s.addLine(pa, pb);
+        return finish();
+    }
+    if (c.GetType() != GeomAbs_Circle) return false;
+    const gp_Circ circle = c.Circle();
+    const double side = circle.Axis().Direction().Dot(plane.Direction());
+    if (std::abs(std::abs(side) - 1) > 1e-9) return false;
+    const bool full = u1 - u0 > 2 * kPi - 1e-9;
+    if ((known && known->kind != (full ? CurveKind::Circle : CurveKind::Arc)) || (!known && id)) return false;
+    int centre = known ? known->c : 0, pa = known ? known->a : 0, pb = known ? known->b : 0;
+    put(centre, flat(plane, circle.Location()));
+    if (!full) { put(pa, at(side > 0 ? u0 : u1)); put(pb, at(side > 0 ? u1 : u0)); }
+    if (known) { for (auto& k : s.curves) if (k.id == id) k.r = circle.Radius(); return true; }
+    if (full) s.addCircle(centre, circle.Radius()); else s.addArc(centre, pa, pb);
+    s.curves.back().r = circle.Radius();
+    return finish();
+}
+} // namespace
+
+std::vector<const Item*> Feature::with(const std::string& role) const {
+    std::vector<const Item*> v;
+    for (const auto& i : items) if (i.role == role) v.push_back(&i);
+    return v;
+}
+int Model::find(int id) const {
+    for (size_t i = 0; i < steps.size(); ++i) if (steps[i]->feature->id == id) return int(i);
+    return -1;
+}
+int Model::nextId() const {
+    int id = 0;
+    for (const auto& s : steps) id = std::max(id, s->feature->id + 1);
+    return id;
+}
+bool Model::uses(size_t step, int sketchId) const {
+    const auto& f = *steps[step]->feature;
+    return !f.suppressed && std::any_of(f.items.begin(), f.items.end(), [&](const Item& i) { int id = 0; std::string rest; return (i.name[0] == 'r' || i.name[0] == 'c') && split(i.name, id, rest) && id == sketchId; });
+}
+
+gp_Ax3 facePlane(const gp_Pnt& on, const gp_Dir& up) {
+    // X is horizontal and Y points up; the origin of the part is the origin of the sketch.
+    const gp_Dir x = std::abs(up.Z()) > 0.9999 ? gp_Dir(1, 0, 0) : gp_Dir(gp_Vec(0, 0, 1).Crossed(gp_Vec(up)));
+    const gp_Vec v(gp_Pnt(0, 0, 0), on);
+    return gp_Ax3(gp_Pnt(0, 0, 0).Translated(gp_Vec(up) * v.Dot(gp_Vec(up))), up, x);
+}
+bool project(Sketch& s, const gp_Ax3& plane, const TopoDS_Edge& edge, int& id) {
+    id = 0;
+    return lay(s, plane, edge, id);
+}
+
+std::string Model::locate(const Feature& f, const Body& body, Step& out) const {
+    const auto on = f.with("plane");
+    if (on.empty()) return "Select a plane or a flat face.";
+    const std::string& name = on[0]->name;
+    gp_Ax3 plane;
+    if (name == "p:XY") plane = gp_Ax3(gp_Pnt(), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
+    else if (name == "p:XZ") plane = gp_Ax3(gp_Pnt(), gp_Dir(0, -1, 0), gp_Dir(1, 0, 0));
+    else if (name == "p:YZ") plane = gp_Ax3(gp_Pnt(), gp_Dir(1, 0, 0), gp_Dir(0, 1, 0));
+    else {
+        const TopoDS_Face face = findFace(body, name.substr(2), on[0]->near);
+        ProfileFace p;
+        if (face.IsNull()) return "The face of this sketch does not exist any more.";
+        if (!profileFace(body, face, p)) return "A sketch needs a flat face.";
+        plane = facePlane(middle(face), p.up);
+    }
+    const Value offset = parameters.value(f.value("offset", "0"));
+    if (!offset.ok()) return offset.error;
+    plane.SetLocation(plane.Location().Translated(gp_Vec(plane.Direction()) * offset.number));
+    out.plane = plane;
+    return {};
+}
+
+std::string Model::profiles(const Feature& f, const Body& body, size_t count, bool separate, std::vector<ProfileFace>& out) const {
+    std::vector<std::pair<int, std::vector<int>>> chosen; // sketch step, regions
+    for (const Item* i : f.with("profile")) {
+        if (i->name[0] == 'f') {
+            ProfileFace p;
+            const TopoDS_Face face = findFace(body, i->name.substr(2), i->near);
+            if (face.IsNull()) return "The face that this step used does not exist any more.";
+            if (!profileFace(body, face, p)) return "Only flat faces can be used as a profile.";
+            out.push_back(p);
+            continue;
+        }
+        int id = 0;
+        std::string key;
+        if (i->name[0] != 'r' || !split(i->name, id, key)) return "Select a closed area of a sketch, or a flat face.";
+        const int at = find(id);
+        if (at < 0 || size_t(at) >= count || !steps[size_t(at)]->sketch) return "The sketch that this step used does not exist any more.";
+        const Step& s = *steps[size_t(at)];
+        const int region = findRegion(*s.sketch, *s.regions, key, {i->near.X(), i->near.Y()});
+        if (region < 0) return "The area that this step used is not closed any more.";
+        const auto group = std::find_if(chosen.begin(), chosen.end(), [&](const auto& c) { return c.first == at; });
+        if (separate || group == chosen.end()) chosen.push_back({at, {region}});
+        else if (std::find(group->second.begin(), group->second.end(), region) == group->second.end()) group->second.push_back(region);
+    }
+    for (const auto& [at, regions] : chosen) {
+        const Step& s = *steps[size_t(at)];
+        for (const auto& r : joinRegions(*s.sketch, *s.regions, regions)) out.push_back(profileFace(*s.sketch, r, s.plane));
+    }
+    return out.empty() ? "Select a closed area of a sketch, or a flat face." : "";
+}
+
+std::string Model::label(const Feature& f, size_t count, const std::map<std::string, double>& n) const {
+    const auto number = [&](const char* k) { const auto v = n.find(k); return v == n.end() ? 0. : v->second; };
+    if (f.kind == "new") return "New file";
+    if (f.kind == "body") return f.value("name", "Body");
+    if (f.kind == "box") return format("Box %g x %g x %g mm", number("length"), number("width"), number("height"));
+    if (f.kind == "sketch") {
+        int k = 1;
+        for (size_t i = 0; i < std::min(count, steps.size()); ++i) k += steps[i]->isSketch();
+        return "Sketch " + std::to_string(k);
+    }
+    if (f.kind == "extrude") return f.value("extent") == "all" ? "Extrude through all" : format("Extrude %g mm", number("distance"));
+    if (f.kind == "revolve") return format("Revolve %g deg", number("angle"));
+    if (f.kind == "sweep") return "Sweep";
+    if (f.kind == "loft") return "Loft";
+    if (f.kind == "shell") return format("Shell %g mm", number("thickness"));
+    if (f.kind == "fillet") return format("Fillet %g mm", number("radius"));
+    if (f.kind == "chamfer") return format("Chamfer %g mm", number("distance"));
+    return "Unknown step";
+}
+
+Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const {
+    const Feature& f = *feature;
+    Step out;
+    out.feature = feature;
+    out.numbers = numbers(f);
+    const Body before = count ? steps[count - 1]->body : Body();
+    std::map<std::string, double> n;
+    std::string problem;
+    // Reads a size; the first one that is wrong stops the step.
+    const auto number = [&](const char* key, double low, double high) {
+        const Value v = parameters.value(f.value(key));
+        n[key] = v.number;
+        if (!problem.empty()) return v.number;
+        if (!v.ok()) problem = v.error;
+        else if (v.number < low || v.number > high) problem = format("The %s can be from %g to %g.", key, low, high);
+        return v.number;
+    };
+    const std::string step = std::to_string(f.id);
+    const auto run = [&]() -> Outcome {
+        const auto stop = [](const std::string& why) { return Outcome{{}, why}; };
+        const auto edgesOf = [&](const char* role, std::vector<TopoDS_Edge>& edges) -> std::string {
+            const auto add = [&](const TopoDS_Edge& e) { if (std::none_of(edges.begin(), edges.end(), [&](const TopoDS_Edge& k) { return k.IsSame(e); })) edges.push_back(e); };
+            for (const Item* i : f.with(role)) {
+                int id = 0;
+                std::string rest;
+                if (i->name[0] == 'c' && split(i->name, id, rest)) {
+                    const int at = find(id);
+                    if (at < 0 || size_t(at) >= count || !steps[size_t(at)]->sketch) return "The sketch that this step used does not exist any more.";
+                    const auto* c = steps[size_t(at)]->sketch->curve(std::atoi(rest.c_str()));
+                    if (!c) return "A curve that this step used does not exist any more.";
+                    edges.push_back(curveEdge(*steps[size_t(at)]->sketch, *c, steps[size_t(at)]->plane));
+                } else if (i->name[0] == 'f') {
+                    const TopoDS_Face face = findFace(before, i->name.substr(2), i->near);
+                    if (face.IsNull()) return "A face that this step used does not exist any more.";
+                    for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) // no poles and seams
+                        if (const auto& edge = TopoDS::Edge(e.Current()); !BRep_Tool::Degenerated(edge) && !BRep_Tool::IsClosed(edge, face)) add(edge);
+                } else {
+                    const TopoDS_Edge e = i->name[0] == 'e' ? findEdge(before, i->name.substr(2), i->near) : TopoDS_Edge();
+                    if (e.IsNull()) return "An edge that this step used does not exist any more.";
+                    add(e);
+                }
+            }
+            return {};
+        };
+        const std::string operation = f.value("operation", "join");
+        const Combine how = combineOf(operation);
+        if (f.kind == "new") return {};
+        if (f.kind == "box") {
+            const double l = number("length", 0.01, kMaxSize), w = number("width", 0.01, kMaxSize), h = number("height", 0.01, kMaxSize);
+            if (!problem.empty()) return stop(problem);
+            if (!before.empty()) return stop("This file already has a body.");
+            return {baseBody(BRepPrimAPI_MakeBox(l, w, h).Shape(), step), {}};
+        }
+        if (f.kind == "sketch") {
+            if (const auto e = locate(f, before, out); !e.empty()) return stop(e);
+            Sketch s = f.sketch;
+            for (const auto& p : f.projections) {
+                int id = p.id;
+                if (!s.curve(id) && !s.point(id)) continue; // erased
+                const TopoDS_Edge edge = findEdge(before, p.edge.name.substr(2), p.edge.near);
+                if (edge.IsNull() || !lay(s, out.plane, edge, id)) return stop("An edge that this sketch follows does not exist any more.");
+            }
+            if (!f.projections.empty() && !s.solve()) return stop("The sketch does not fit the changed body.");
+            if (const auto e = s.update(parameters); !e.empty()) return stop(e);
+            out.regions = std::make_shared<const std::vector<Region>>(findRegions(s));
+            out.sketch = std::make_shared<const Sketch>(std::move(s));
+            return {before, {}};
+        }
+        std::vector<ProfileFace> faces;
+        if (f.kind == "extrude" || f.kind == "revolve" || f.kind == "sweep" || f.kind == "loft")
+            if (const auto e = profiles(f, before, count, f.kind == "loft", faces); !e.empty()) return stop(e);
+        const std::string direction = f.value("direction", "one");
+        if (f.kind == "extrude") {
+            if (f.value("extent") == "all") {
+                const double far = reach(before, faces);
+                return extrude(before, faces, direction == "one" ? 0 : -far, direction == "back" ? 0 : far, how, step);
+            }
+            const double d = number("distance", -kMaxSize, kMaxSize), other = direction == "two" ? number("distance2", -kMaxSize, kMaxSize) : 0;
+            if (!problem.empty()) return stop(problem);
+            return extrude(before, faces, direction == "symmetric" ? -d / 2 : -other, direction == "symmetric" ? d / 2 : d, how, step);
+        }
+        if (f.kind == "revolve") {
+            const double a = number("angle", -360, 360);
+            if (!problem.empty()) return stop(problem);
+            const auto picked = f.with("axis");
+            if (picked.empty()) return stop("Select an axis.");
+            gp_Ax1 axis;
+            const std::string& name = picked[0]->name;
+            if (name[0] == 'a') axis = gp_Ax1(gp_Pnt(), name == "a:X" ? gp_Dir(1, 0, 0) : name == "a:Y" ? gp_Dir(0, 1, 0) : gp_Dir(0, 0, 1));
+            else if (name[0] == 'f') {
+                const TopoDS_Face face = findFace(before, name.substr(2), picked[0]->near);
+                if (face.IsNull()) return stop("The axis of this step does not exist any more.");
+                const BRepAdaptor_Surface s(face);
+                if (s.GetType() != GeomAbs_Cylinder) return stop("Select a straight line or a round face as the axis.");
+                axis = s.Cylinder().Axis();
+            } else {
+                std::vector<TopoDS_Edge> e;
+                if (const auto why = edgesOf("axis", e); !why.empty()) return stop(why);
+                const BRepAdaptor_Curve c(e[0]);
+                if (c.GetType() == GeomAbs_Line) axis = gp_Ax1(c.Value(c.FirstParameter()), c.Line().Direction());
+                else if (c.GetType() == GeomAbs_Circle) axis = c.Circle().Axis();
+                else return stop("Select a straight line as the axis.");
+            }
+            return revolve(before, faces, axis, direction == "symmetric" ? -a / 2 : 0, direction == "symmetric" ? a / 2 : a, how, step);
+        }
+        if (f.kind == "sweep") {
+            std::vector<TopoDS_Edge> path;
+            if (const auto why = edgesOf("path", path); !why.empty()) return stop(why);
+            return sweepAlong(before, faces, path, how, step);
+        }
+        if (f.kind == "loft") return loft(before, faces, f.value("ruled") == "1", how, step);
+        if (f.kind == "shell") {
+            const double t = number("thickness", 0.001, kMaxSize);
+            if (!problem.empty()) return stop(problem);
+            std::vector<TopoDS_Face> open;
+            for (const Item* i : f.with("face")) {
+                open.push_back(i->name[0] == 'f' ? findFace(before, i->name.substr(2), i->near) : TopoDS_Face());
+                if (open.back().IsNull()) return stop(i->name[0] == 'f' ? "A face that this step used does not exist any more." : "Select faces, not edges.");
+            }
+            return shell(before, open, t, step);
+        }
+        if (f.kind == "fillet" || f.kind == "chamfer") {
+            const char* key = f.kind == "fillet" ? "radius" : "distance";
+            const double r = number(key, 0, kMaxSize);
+            if (!problem.empty()) return stop(problem);
+            std::vector<TopoDS_Edge> edges;
+            if (const auto why = edgesOf("edge", edges); !why.empty()) return stop(why);
+            return f.kind == "fillet" ? fillet(before, edges, r, step) : chamfer(before, edges, r, step);
+        }
+        return stop("This step was made by a newer version.");
+    };
+    out.body = before;
+    if (!f.suppressed) {
+        Outcome r;
+        try { r = run(); } catch (const Standard_Failure&) { r.error = "The geometry kernel could not do this."; }
+        if (r.ok()) out.body = std::move(r.body);
+        else { out.error = r.error; out.sketch = nullptr; out.regions = nullptr; }
+    } else for (const auto& [k, v] : f.values) n[k] = parameters.value(v).number;
+    out.label = label(f, count, n);
+    return out;
+}
+
+std::vector<double> Model::numbers(const Feature& f) const {
+    std::vector<double> n;
+    const auto add = [&](const std::string& t) { const Value v = parameters.value(t); n.push_back(v.ok() ? v.number : -1e300); };
+    for (const char* k : kExpressions) if (const auto v = f.values.find(k); v != f.values.end()) add(v->second);
+    for (const auto& r : f.sketch.rules) if (!r.text.empty()) add(r.text);
+    return n;
+}
+
+void Model::computeFrom(size_t first, bool changed) {
+    for (size_t i = first; i < steps.size(); ++i) {
+        const Step& old = *steps[i];
+        if (old.feature->kind == "body") continue; // its shape came from a file
+        if (!changed && old.numbers == numbers(*old.feature)) continue;
+        auto next = std::make_shared<const Step>(compute(old.feature, i));
+        changed = changed || !next->body.shape.IsSame(old.body.shape) || next->isSketch();
+        steps[i] = next;
+    }
+}
+
+void Model::restore() {
+    for (size_t i = 0; i < steps.size(); ++i) {
+        auto s = std::make_shared<Step>(*steps[i]);
+        s->numbers = numbers(*s->feature);
+        if (s->isSketch()) {
+            const Step now = compute(s->feature, i);
+            s->plane = now.plane;
+            s->sketch = now.sketch;
+            s->regions = now.regions;
+            s->error = now.error;
+        }
+        steps[i] = s;
+    }
+}
+
+void Model::rename(const std::string& from, const std::string& to) {
+    for (auto& p : parameters.items) replaceWord(p.text, from, to);
+    for (auto& s : steps) {
+        auto f = std::make_shared<Feature>(*s->feature);
+        bool any = false;
+        for (const char* k : kExpressions) if (const auto v = f->values.find(k); v != f->values.end()) any = replaceWord(v->second, from, to) || any;
+        for (auto& r : f->sketch.rules) any = replaceWord(r.text, from, to) || any;
+        if (!any) continue;
+        auto next = std::make_shared<Step>(*s);
+        if (s->sketch) { auto k = std::make_shared<Sketch>(*s->sketch); for (auto& r : k->rules) replaceWord(r.text, from, to); next->sketch = k; }
+        next->feature = f;
+        s = next;
+    }
+}
+bool Model::mentions(const std::string& name) const {
+    const auto in = [&](std::string t) { return replaceWord(t, name, name); };
+    if (std::any_of(parameters.items.begin(), parameters.items.end(), [&](const Parameter& p) { return in(p.text); })) return true;
+    return std::any_of(steps.begin(), steps.end(), [&](const StepPtr& s) {
+        const Feature& f = *s->feature;
+        return std::any_of(std::begin(kExpressions), std::end(kExpressions), [&](const char* k) { return in(f.value(k)); }) ||
+               std::any_of(f.sketch.rules.begin(), f.sketch.rules.end(), [&](const SketchRule& r) { return in(r.text); });
+    });
+}
+
+} // namespace tabcad

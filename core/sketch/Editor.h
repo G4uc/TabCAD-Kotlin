@@ -1,0 +1,108 @@
+#pragma once
+#include "Regions.h"
+#include <memory>
+
+namespace tabcad {
+
+enum class SketchTool { Select, Line, Rectangle, Circle, Arc, Polygon, Slot, Point, Trim, Corner, Mirror, Dimension, Constrain };
+
+// How something in the sketch is drawn; the app has a colour for each.
+enum class Ink { Free, Fixed, Reference, Construction, Selected, Hover, Draft, Dimension, Driven, Area, Snap, Remove, Axis, Glyph };
+struct Mark {
+    enum Kind { Line, Area, Spot, Text } kind = Line; // an open line, a filled outline, a dot, a text around a point
+    Ink ink = Ink::Free;
+    std::vector<Dot> points;
+    std::string text;
+};
+
+// Drawing in a sketch: tools, snapping and selection. It works in millimetres on the plane;
+// `mm` is the size of one dp on the screen, which decides how close a tap has to be.
+class SketchEditor {
+public:
+    explicit SketchEditor(Sketch s, Parameters parameters = {});
+
+    const Sketch& sketch() const { return m_sketch; }
+    SketchTool tool() const { return m_tool; }
+    void setTool(SketchTool tool, Rule rule = Rule::Coincident);
+    void setSides(int n) { m_sides = n < 3 ? 3 : n > 64 ? 64 : n; }
+    void setRadius(double r) { if (r > 0) m_radius = r; }
+    void setGrid(bool snaps) { m_grid = snaps; }
+    void setReach(double dp) { m_reach = dp; } // of a tap: larger for a finger than for a pen
+
+    // One pointer that draws. `add` keeps what is selected.
+    void press(Dot p, double mm, bool add);
+    void move(Dot p, double mm);
+    void release(Dot p, double mm);
+    void cancelStroke(); // another finger came down
+    void hover(Dot p, double mm);
+    void leave() { m_hovering = false; m_hoverId = 0; }
+    void escape(); // ends the line that is being drawn, then the tool
+
+    std::string constrain(Rule rule); // the selected items, or the ones tapped next
+    void erase();
+    void toggleConstruction();
+    bool construction() const { return m_construction; }
+    void undo();
+    void redo();
+    bool canUndo() const { return !m_undo.empty(); }
+    bool canRedo() const { return !m_redo.empty(); }
+    void replace(Sketch s); // edges of the body were added
+    std::string setDimension(int rule, const std::string& text);
+
+    const std::vector<int>& selection() const { return m_selected; }
+    std::vector<Rule> possible() const; // constraints for the selected items
+    int freedoms() const { return m_freedoms; }
+    int areas() const { return int(m_regions.size()); }
+    std::string takeMessage() { std::string m; m.swap(m_message); return m; }
+    int takeDimension() { const int d = m_editDimension; m_editDimension = 0; return d; } // whose size should be asked for
+    std::string hint() const;
+    double gridStep(double mm) const;
+
+    std::vector<Mark> marks(double mm) const;
+
+private:
+    struct Snap { Dot at; int point = 0, curve = 0, middle = 0; bool level = false, upright = false; };
+    Snap snap(Dot p, double mm, const Dot* from = nullptr) const;
+    int hit(Dot p, double mm) const;      // a dimension, constraint, point or curve
+    int pointFor(const Snap& s);          // an existing point, or a new one tied to what it snapped to
+    void attach(int point, const Snap& s);
+    size_t needed() const;
+    void place(const Snap& s);
+    void create();
+    void tap(Dot p, double mm, bool add);
+    void dimensionTap(Dot p, double mm);
+    bool ruleFor(Dot label, Rule& kind) const; // of the picked items
+    void constrainTap(int id);
+    void remember();
+    void changed();
+    std::vector<Dot> outline(const SketchCurve& c, double from, double to) const;
+    void draft(std::vector<Mark>& out, double mm) const;
+    void dimension(std::vector<Mark>& out, Rule kind, const std::vector<int>& items, Dot label, const std::string& text, Ink ink, double mm) const;
+    Dot glyphAt(size_t rule, double mm) const;
+    std::string sizeText(const SketchRule& r) const;
+
+    Sketch m_sketch;
+    Parameters m_parameters;
+    SketchTool m_tool = SketchTool::Select;
+    Rule m_rule = Rule::Coincident;
+    int m_sides = 6;
+    double m_radius = 5, m_reach = 8;
+    bool m_grid = true, m_construction = false;
+
+    std::vector<Snap> m_placed;  // points of the shape that is being drawn
+    bool m_pressed = false, m_moved = false, m_first = false, m_add = false;
+    Dot m_pressAt, m_at;         // where the stroke began and where the pointer is
+    double m_mm = 0.1;
+    bool m_hovering = false;
+    int m_hoverId = 0, m_dragId = 0;
+    Sketch m_before;             // the drawing when the drag began
+    std::vector<int> m_selected; // or the items picked for a dimension or constraint
+    std::vector<Sketch> m_undo, m_redo;
+
+    std::vector<int> m_free;     // not decided yet, sorted
+    std::vector<Region> m_regions;
+    int m_freedoms = 0, m_editDimension = 0;
+    std::string m_message;
+};
+
+} // namespace tabcad

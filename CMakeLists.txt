@@ -19,7 +19,8 @@ endif()
 
 add_library(tabcad_core STATIC
   core/kernel/Fillet.cpp core/kernel/ShapeIO.cpp core/kernel/TestPart.cpp core/document/Document.cpp core/document/FileFormats.cpp
-  core/params/Expression.cpp core/sketch/Solver.cpp core/sketch/Sketch.cpp
+  core/params/Expression.cpp core/sketch/Solver.cpp core/sketch/Sketch.cpp core/sketch/Regions.cpp core/sketch/Editor.cpp
+  core/model/Body.cpp core/model/Operations.cpp core/model/Model.cpp
   render/Mesh.cpp render/SceneRenderer.cpp render/View.cpp)
 target_compile_options(tabcad_core PRIVATE -Wall -Wextra)
 target_include_directories(tabcad_core PUBLIC ${CMAKE_SOURCE_DIR})
@@ -30,7 +31,7 @@ else()
   set(TABCAD_GL GLESv2 EGL)
 endif()
 target_link_libraries(tabcad_core PUBLIC
-  -Wl,--start-group TKFillet TKBool TKBO TKPrim TKMesh TKShHealing TKTopAlgo TKGeomAlgo TKBRep TKGeomBase TKG3d TKG2d TKMath TKernel -Wl,--end-group
+  -Wl,--start-group TKOffset TKFillet TKBool TKBO TKPrim TKMesh TKShHealing TKTopAlgo TKGeomAlgo TKBRep TKGeomBase TKG3d TKG2d TKMath TKernel -Wl,--end-group
   ${TABCAD_GL} z)
 
 if(ANDROID)

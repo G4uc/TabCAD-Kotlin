@@ -10,6 +10,8 @@ namespace tabcad {
 // Picking ids: 0 = nothing, face i = i, edge i = i | kEdgeBit (indices from 1,
 // matching TopExp::MapShapes order on the source shape).
 constexpr std::uint32_t kEdgeBit = 0x800000u;
+// Closed areas and curves of the sketches that are shown, counted from 1 over all of them
+constexpr std::uint32_t kAreaBit = 0x400000u, kCurveBit = 0x200000u;
 
 struct TriVertex { float p[3]; float n[3]; std::uint32_t id; };
 struct Segment { float a[3]; float b[3]; std::uint32_t id; };
@@ -17,6 +19,8 @@ struct Segment { float a[3]; float b[3]; std::uint32_t id; };
 struct Mesh {
     std::vector<TriVertex> triangles;
     std::vector<Segment> segments;
+    std::vector<TriVertex> areas; // sketches
+    std::vector<Segment> curves;
     float min[3] = {0, 0, 0};
     float max[3] = {0, 0, 0};
 };

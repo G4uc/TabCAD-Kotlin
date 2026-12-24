@@ -1,21 +1,21 @@
 #include "Document.h"
 #include "core/kernel/TestPart.h"
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
-#include <BRep_Tool.hxx>
+#include <Standard_Failure.hxx>
 #include <TopExp.hxx>
-#include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
-#include <TopoDS_Face.hxx>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <cstdio>
+#include <sstream>
 
 namespace tabcad {
 namespace {
 constexpr size_t kMaxSteps = 1000;
-constexpr double kMaxSize = 100000; // mm
-template <class... T> std::string format(const char* f, T... v) { char b[160]; std::snprintf(b, sizeof b, f, v...); return b; }
+constexpr size_t kMaxHistory = 200;
+const char* const kNoMesh = "Meshes cannot be edited yet.";
 }
 
 void Scene::setMesh(std::shared_ptr<const Mesh> mesh, bool changed) {
@@ -26,22 +26,33 @@ void Scene::setMesh(std::shared_ptr<const Mesh> mesh, bool changed) {
     if (changed) m_revision = ++next;
 }
 
-Document::Document(std::vector<Step> steps, int at) : m_steps(std::move(steps)), m_at(at) { m_scene->setMesh(nullptr, true); }
+Document::Document(Model model, int at) { m_history.push_back({std::move(model), at}); m_scene->setMesh(nullptr, true); }
 Document::Document(std::shared_ptr<const Mesh> mesh) { m_scene->setMesh(std::move(mesh), true); }
 
-std::unique_ptr<Document> Document::empty() { return std::unique_ptr<Document>(new Document({{{}, "New file", "new"}})); }
-std::unique_ptr<Document> Document::block() { return std::unique_ptr<Document>(new Document({{BRepPrimAPI_MakeBox(60., 40., 20.).Shape(), "Block", "body"}})); }
-std::unique_ptr<Document> Document::testPart() { return std::unique_ptr<Document>(new Document({{TestPart::make(), "Plate with pocket", "body"}})); }
+std::unique_ptr<Document> Document::with(const TopoDS_Shape& shape, const char* kind, const std::string& name) {
+    auto f = std::make_shared<Feature>();
+    f->kind = kind;
+    f->values["name"] = name;
+    auto s = std::make_shared<Step>();
+    s->feature = f;
+    s->body = baseBody(shape, "0");
+    s->label = name;
+    Model m;
+    m.steps.push_back(s);
+    return std::unique_ptr<Document>(new Document(std::move(m)));
+}
+std::unique_ptr<Document> Document::empty() { return with({}, "new", "New file"); }
+std::unique_ptr<Document> Document::block() { return with(BRepPrimAPI_MakeBox(60., 40., 20.).Shape(), "body", "Block"); }
+std::unique_ptr<Document> Document::testPart() { return with(TestPart::make(), "body", "Plate with pocket"); }
 std::unique_ptr<Document> Document::open(const std::string& data, std::string& error) {
     LoadedFile f = parseFile(data);
     error = f.error;
     if (!error.empty()) return nullptr;
     if (f.mesh) return std::unique_ptr<Document>(new Document(f.mesh));
-    const auto mesh = buildMesh(f.shape);
-    if (!f.shape.IsNull() && mesh->triangles.empty()) { error = "The file is damaged and cannot be displayed."; return nullptr; }
-    if (f.steps.empty()) { f.steps = {{f.shape, f.timelineLost ? "Body, its timeline was damaged" : "Imported body", "body"}}; f.at = 0; }
-    std::unique_ptr<Document> d(new Document(std::move(f.steps), f.at));
-    d->m_scene->setMesh(mesh, false);
+    std::unique_ptr<Document> d = f.model.steps.empty() ? with(f.shape, "body", f.timelineLost ? "Body, its timeline was damaged" : "Imported body")
+                                                        : std::unique_ptr<Document>(new Document(std::move(f.model), f.at));
+    d->refresh(false);
+    if (!f.shape.IsNull() && d->m_scene->content().mesh->triangles.empty()) { error = "The file is damaged and cannot be displayed."; return nullptr; }
     d->m_native = f.native;
     return d;
 }
@@ -50,110 +61,381 @@ void Document::setActive(bool active) {
     if (meshOnly()) return;
     m_last = {};
     if (!active) m_scene->setMesh(nullptr, false);
-    else if (!m_scene->content().mesh) m_scene->setMesh(buildMesh(shape()), false);
+    else if (!m_scene->content().mesh) refresh(false);
+}
+
+// ---- what the view shows ------------------------------------------------------------
+
+bool Document::visible(int step) const {
+    const auto& s = *steps()[size_t(step)];
+    if (!s.sketch) return false;
+    if (const std::string v = s.feature->value("visible"); !v.empty()) return v == "1";
+    for (size_t i = size_t(step) + 1; i < base(); ++i) if (model().uses(i, s.feature->id)) return false; // used: out of the way
+    return true;
+}
+
+// The body together with the sketches; ids of sketch items are positions in m_areas and m_curves.
+std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
+    auto all = std::make_shared<Mesh>(*buildMesh(body.shape));
+    m_areas.clear();
+    m_curves.clear();
+    for (size_t i = 0; i < base(); ++i) {
+        const Step& s = *steps()[i];
+        if (!s.sketch || !visible(int(i)) || int(i) == m_draftStep) continue;
+        const std::string id = std::to_string(s.feature->id);
+        try {
+            for (const auto& r : *s.regions) {
+                m_areas.push_back({{}, "r:" + id + ":" + r.key, gp_Pnt(r.inside.x, r.inside.y, 0)});
+                const auto flatMesh = buildMesh(profileFace(*s.sketch, r, s.plane).face);
+                for (auto v : flatMesh->triangles) { v.id = kAreaBit | std::uint32_t(m_areas.size()); all->areas.push_back(v); }
+            }
+            for (const auto& c : s.sketch->curves) {
+                m_curves.push_back({{}, "c:" + id + ":" + std::to_string(c.id), {}});
+                const int parts = c.kind == CurveKind::Line ? 1 : std::max(8, int(sweep(*s.sketch, c) / 5));
+                const double end = c.kind == CurveKind::Line ? 1 : sweep(*s.sketch, c);
+                gp_Pnt a = place(s.plane, along(*s.sketch, c, 0));
+                for (int k = 1; k <= parts; ++k) {
+                    const gp_Pnt b = place(s.plane, along(*s.sketch, c, end * k / parts));
+                    all->curves.push_back({{float(a.X()), float(a.Y()), float(a.Z())}, {float(b.X()), float(b.Y()), float(b.Z())}, kCurveBit | std::uint32_t(m_curves.size())});
+                    a = b;
+                }
+            }
+        } catch (const Standard_Failure&) { // an area that cannot be shown can still be missing
+        }
+    }
+    if (body.empty() && !all->curves.empty()) { // the camera fits what there is
+        for (int k = 0; k < 3; ++k) { all->min[k] = 1e30f; all->max[k] = -1e30f; }
+        for (const auto& c : all->curves) for (int k = 0; k < 3; ++k) { all->min[k] = std::min({all->min[k], c.a[k], c.b[k]}); all->max[k] = std::max({all->max[k], c.a[k], c.b[k]}); }
+    }
+    return all;
+}
+void Document::refresh(bool changed) {
+    m_last = {};
+    m_scene->setMesh(mesh(shown()), changed);
+}
+
+bool Document::item(std::uint32_t id, Item& out) const {
+    if (id & (kAreaBit | kCurveBit)) {
+        const auto& all = id & kAreaBit ? m_areas : m_curves;
+        const size_t i = id & 0xFFFFF;
+        if (i < 1 || i > all.size()) return false;
+        out = all[i - 1];
+        return true;
+    }
+    const Body& b = shown();
+    if (b.empty()) return false;
+    TopTools_IndexedMapOfShape map;
+    TopExp::MapShapes(b.shape, id & kEdgeBit ? TopAbs_EDGE : TopAbs_FACE, map);
+    const int i = int(id & ~kEdgeBit);
+    if (i < 1 || i > map.Extent()) return false;
+    if (id & kEdgeBit) { const auto e = TopoDS::Edge(map(i)); out.name = "e:" + edgeName(b, e); out.near = middle(e); }
+    else { out.name = "f:" + b.names[size_t(i - 1)]; out.near = middle(TopoDS::Face(map(i))); }
+    return true;
+}
+std::uint32_t Document::idOf(const Item& item) const {
+    const char kind = item.name[0];
+    if (kind == 'r' || kind == 'c') {
+        const auto& all = kind == 'r' ? m_areas : m_curves;
+        std::uint32_t best = 0;
+        double nearest = 1e300;
+        for (size_t i = 0; i < all.size(); ++i) if (all[i].name == item.name && all[i].near.Distance(item.near) < nearest) { nearest = all[i].near.Distance(item.near); best = std::uint32_t(i + 1); }
+        return best ? best | (kind == 'r' ? kAreaBit : kCurveBit) : 0;
+    }
+    const Body& b = shown();
+    if (b.empty() || (kind != 'f' && kind != 'e')) return 0;
+    TopTools_IndexedMapOfShape map;
+    TopExp::MapShapes(b.shape, kind == 'e' ? TopAbs_EDGE : TopAbs_FACE, map);
+    const std::string name = item.name.substr(2);
+    const TopoDS_Shape s = kind == 'e' ? TopoDS_Shape(findEdge(b, name, item.near)) : TopoDS_Shape(findFace(b, name, item.near));
+    return s.IsNull() ? 0 : std::uint32_t(map.FindIndex(s)) | (kind == 'e' ? kEdgeBit : 0);
 }
 
 // ---- commands --------------------------------------------------------------------
 
-std::string Document::run(const std::string& key, const std::string& label, bool preview, const std::function<OpResult()>& make) {
-    if (m_last.key != key) {
-        const OpResult r = make();
-        m_last = {key, r.error, r.shape, r.ok ? buildMesh(r.shape) : nullptr};
-        if (r.ok && m_last.mesh->triangles.empty()) m_last.error = "The result cannot be displayed. The part is unchanged.";
+std::string Document::feature(int step, const std::string& spec, int revision, std::shared_ptr<Feature>& out) const {
+    if (meshOnly()) return kNoMesh;
+    if (step >= int(steps().size()) || step == 0) return "This step cannot be changed.";
+    if (revision != m_scene->content().revision) return "The part changed in the meantime. Select again.";
+    out = step < 0 ? std::make_shared<Feature>() : std::make_shared<Feature>(*steps()[size_t(step)]->feature);
+    if (step < 0) out->id = model().nextId();
+    std::istringstream lines(spec);
+    for (std::string line; std::getline(lines, line);) {
+        const size_t is = line.find('=');
+        if (is == std::string::npos) continue;
+        const std::string key = line.substr(0, is), value = line.substr(is + 1);
+        if (key == "kind") { out->kind = value; continue; }
+        if (key[0] != '@') { out->values[key] = value; continue; }
+        const std::string role = key.substr(1);
+        out->items.erase(std::remove_if(out->items.begin(), out->items.end(), [&](const Item& i) { return i.role == role; }), out->items.end());
+        std::istringstream words(value);
+        for (std::string w; words >> w;) {
+            Item i;
+            if (w.size() > 2 && w[1] == ':') i.name = w;
+            else if (!item(std::uint32_t(std::strtoul(w.c_str(), nullptr, 10)), i)) return "Select an item first.";
+            i.role = role;
+            out->items.push_back(std::move(i));
+        }
     }
-    if (!m_last.error.empty()) { m_scene->setPreview(nullptr); return m_last.error; }
-    if (preview) { m_scene->setPreview(m_last.mesh); return {}; }
-    if (m_steps.size() >= kMaxSteps) return "The timeline is full.";
-    const Result done = std::move(m_last);
-    m_last = {};
-    m_steps.resize(size_t(m_at) + 1);
-    m_steps.push_back({done.shape, label, key.substr(0, key.find('|'))});
-    m_at = int(m_steps.size()) - 1;
-    m_scene->setMesh(done.mesh, true);
+    if (out->value("operation") == "auto") { // out of a face adds material, into it takes it away
+        const auto from = out->with("profile");
+        bool face = !from.empty() && !shown().empty();
+        for (const Item* i : from) {
+            if (i->name[0] == 'f') continue;
+            const int at = model().find(std::atoi(i->name.c_str() + 2));
+            const auto on = at < 0 ? std::vector<const Item*>() : steps()[size_t(at)]->feature->with("plane");
+            face = face && !on.empty() && on[0]->name[0] == 'f';
+        }
+        const Value d = parameters().value(out->value("distance", "1"));
+        const std::string way = out->value("direction", "one");
+        out->values["operation"] = face && out->kind == "extrude" && ((way == "one" && d.ok() && d.number < 0) || out->value("extent") == "all") ? "cut" : "join";
+    }
     return {};
+}
+
+std::string Document::apply(int step, const std::string& spec, int revision, bool preview) {
+    const std::string key = std::to_string(step) + "|" + std::to_string(revision) + "|" + spec;
+    if (m_last.key != key || !m_last.step.feature) {
+        m_last = {};
+        std::shared_ptr<Feature> f;
+        if (const auto e = feature(step, spec, revision, f); !e.empty()) { m_scene->setPreview(nullptr); return e; }
+        m_last.step = model().compute(f, step < 0 ? base() : size_t(step));
+        if (m_last.step.error.empty()) {
+            m_last.mesh = buildMesh(m_last.step.body.shape);
+            if (!m_last.step.body.empty() && m_last.mesh->triangles.empty()) m_last.step.error = "The result cannot be displayed. The part is unchanged.";
+        }
+        m_last.key = key;
+    }
+    if (!m_last.step.error.empty()) { m_scene->setPreview(nullptr); return m_last.step.error; }
+    if (preview) { m_scene->setPreview(m_last.mesh); return {}; }
+    if (step < 0 && steps().size() >= kMaxSteps) return "The timeline is full.";
+    commit(changed(step, std::make_shared<const Step>(std::move(m_last.step))));
+    return {};
+}
+bool Document::works(int step, const std::string& spec, int revision) const {
+    std::shared_ptr<Feature> f;
+    return feature(step, spec, revision, f).empty() && model().compute(f, step < 0 ? base() : size_t(step)).error.empty();
 }
 void Document::endPreview() {
     m_scene->setPreview(nullptr);
     m_last = {};
 }
 
-std::vector<TopoDS_Edge> Document::pickedEdges(const std::vector<std::uint32_t>& ids, int revision) const {
-    if (meshOnly() || revision != m_scene->content().revision || shape().IsNull()) return {};
-    TopTools_IndexedMapOfShape edges, faces, picked;
-    TopExp::MapShapes(shape(), TopAbs_EDGE, edges);
-    TopExp::MapShapes(shape(), TopAbs_FACE, faces);
-    for (const std::uint32_t id : ids) {
-        const bool isEdge = id & kEdgeBit;
-        const auto& all = isEdge ? edges : faces;
-        const int index = int(id & ~kEdgeBit);
-        if (index < 1 || index > all.Extent()) return {};
-        if (isEdge) { picked.Add(all(index)); continue; }
-        const TopoDS_Face& face = TopoDS::Face(all(index));
-        for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
-            const TopoDS_Edge& edge = TopoDS::Edge(e.Current());
-            if (!BRep_Tool::Degenerated(edge) && !BRep_Tool::IsClosed(edge, face)) picked.Add(edge); // no poles and seams
-        }
-    }
-    std::vector<TopoDS_Edge> result;
-    for (int i = 1; i <= picked.Extent(); ++i) result.push_back(TopoDS::Edge(picked(i)));
-    return result;
+Document::State Document::changed(int step, StepPtr next) const {
+    State s = m_history[m_now];
+    auto& steps = s.model.steps;
+    if (step < 0) { step = s.at + 1; steps.insert(steps.begin() + step, std::move(next)); s.at = step; }
+    else steps[size_t(step)] = std::move(next);
+    s.model.computeFrom(size_t(step) + 1, true);
+    return s;
 }
-
-std::string Document::fillet(const std::vector<std::uint32_t>& ids, int revision, double radius, bool preview) {
-    if (meshOnly()) return "Meshes cannot be edited yet.";
-    const auto edges = pickedEdges(ids, revision);
-    if (edges.empty()) return "Select an edge first.";
-    std::string key = "fillet items=";
-    for (const std::uint32_t id : ids) key += format(id & kEdgeBit ? "e%u," : "f%u,", id & ~kEdgeBit);
-    key.back() = ' ';
-    return run(key + format("radius=%.12g|%d", radius, revision), format("Fillet %g mm", radius), preview,
-               [&] { return filletEdges(shape(), edges, radius); });
+void Document::commit(State state) {
+    m_history.resize(m_now + 1);
+    m_history.push_back(std::move(state));
+    if (m_history.size() > kMaxHistory) m_history.erase(m_history.begin());
+    m_now = m_history.size() - 1;
+    m_editing = -1;
+    refresh();
 }
-bool Document::filletWorks(const std::vector<std::uint32_t>& ids, int revision, double radius) const {
-    const auto edges = pickedEdges(ids, revision);
-    return !edges.empty() && filletEdges(shape(), edges, radius).ok;
-}
-
-std::string Document::box(double length, double width, double height, bool preview) {
-    if (!noBody()) return "This file already has a body.";
-    for (double v : {length, width, height}) if (!(v >= 0.01 && v <= kMaxSize)) return "Sizes can be from 0.01 to 100000 mm.";
-    return run(format("box length=%.12g width=%.12g height=%.12g|%d", length, width, height, m_scene->content().revision),
-               format("Box %g x %g x %g mm", length, width, height), preview, [&] {
-                   OpResult r;
-                   r.shape = BRepPrimAPI_MakeBox(length, width, height).Shape();
-                   r.ok = true;
-                   return r;
-               });
-}
-
-std::string Document::goTo(int step) {
-    if (step < 0 || step >= int(m_steps.size()) || step == m_at) return "Nothing to change.";
-    const TopoDS_Shape& wanted = m_steps[size_t(step)].shape;
-    const auto mesh = buildMesh(wanted);
-    if (!wanted.IsNull() && mesh->triangles.empty()) return "This step is damaged and cannot be shown.";
-    m_at = step;
-    m_last = {};
-    m_scene->setMesh(mesh, true);
+std::string Document::travel(int by) {
+    if (meshOnly() || (by < 0 ? !canUndo() : !canRedo())) return "Nothing to change.";
+    m_now = size_t(int(m_now) + by);
+    m_editing = -1;
+    refresh();
     return {};
 }
 
+std::string Document::goTo(int step) {
+    if (meshOnly() || step < 0 || step >= int(steps().size()) || (step == this->step() && m_editing < 0)) return "Nothing to change.";
+    m_editing = -1;
+    const int old = m_history[m_now].at;
+    m_history[m_now].at = step;
+    refresh();
+    if (!body().empty() && m_scene->content().mesh->triangles.empty()) { m_history[m_now].at = old; refresh(); return "This step is damaged and cannot be shown."; }
+    return {};
+}
+
+std::string Document::edit(int step) {
+    if (meshOnly() || step < 1 || step >= int(steps().size())) return "This step cannot be changed.";
+    m_editing = step;
+    refresh();
+    return {};
+}
+void Document::endEdit() {
+    if (m_editing < 0) return;
+    m_editing = -1;
+    refresh();
+}
+std::string Document::describe(int step) const {
+    if (meshOnly() || step < 0 || step >= int(steps().size())) return {};
+    const Feature& f = *steps()[size_t(step)]->feature;
+    std::string t = "kind=" + f.kind + "\n", role;
+    for (const auto& [k, v] : f.values) t += k + "=" + v + "\n";
+    for (const auto& i : f.items) {
+        if (i.role != role) { t += (role.empty() ? "@" : "\n@") + i.role + "="; role = i.role; } else t += " ";
+        const std::uint32_t id = idOf(i);
+        t += id ? std::to_string(id) : i.name;
+    }
+    return t;
+}
+
+std::string Document::remove(int step) {
+    if (meshOnly() || step < 1 || step >= int(steps().size())) return "This step cannot be deleted.";
+    State s = m_history[m_now];
+    s.model.steps.erase(s.model.steps.begin() + step);
+    if (s.at >= step) --s.at;
+    s.model.computeFrom(size_t(step), true);
+    commit(std::move(s));
+    return {};
+}
+std::string Document::suppress(int step, bool on) {
+    if (meshOnly() || step < 1 || step >= int(steps().size())) return "This step cannot be suppressed.";
+    auto f = std::make_shared<Feature>(*steps()[size_t(step)]->feature);
+    f->suppressed = on;
+    commit(changed(step, std::make_shared<const Step>(model().compute(f, size_t(step)))));
+    return {};
+}
+std::string Document::show(int step, bool on) {
+    if (meshOnly() || step < 1 || step >= int(steps().size()) || !steps()[size_t(step)]->isSketch()) return "This is not a sketch.";
+    auto s = std::make_shared<Step>(*steps()[size_t(step)]);
+    auto f = std::make_shared<Feature>(*s->feature);
+    f->values["visible"] = on ? "1" : "0";
+    s->feature = f;
+    m_history[m_now].model.steps[size_t(step)] = s;
+    refresh();
+    return {};
+}
+
+// ---- parameters -------------------------------------------------------------------
+
+std::string Document::setParameter(int index, const std::string& name, const std::string& text) {
+    if (meshOnly()) return kNoMesh;
+    auto items = parameters().items;
+    if (index < 0 || index > int(items.size())) return "This parameter does not exist.";
+    if (const auto e = parameters().check(size_t(index), name, text); !e.empty()) return e;
+    State s = m_history[m_now];
+    if (index == int(items.size())) s.model.parameters.items.push_back({name, text});
+    else {
+        const std::string old = items[size_t(index)].name;
+        if (old != name) s.model.rename(old, name);
+        s.model.parameters.items[size_t(index)] = {name, text};
+    }
+    s.model.computeFrom(1, false);
+    commit(std::move(s));
+    return {};
+}
+std::string Document::removeParameter(int index) {
+    if (meshOnly() || index < 0 || index >= int(parameters().items.size())) return "This parameter does not exist.";
+    const std::string name = parameters().items[size_t(index)].name;
+    if (model().mentions(name)) return "\"" + name + "\" is still used.";
+    State s = m_history[m_now];
+    s.model.parameters.items.erase(s.model.parameters.items.begin() + index);
+    commit(std::move(s));
+    return {};
+}
+
+// ---- sketches ------------------------------------------------------------------------
+
+std::string Document::beginSketch(const std::string& spec, int revision, std::string& text) {
+    std::shared_ptr<Feature> f;
+    if (const auto e = feature(-1, "kind=sketch\n" + spec, revision, f); !e.empty()) return e;
+    const Step s = model().compute(f, base());
+    if (!s.error.empty()) return s.error;
+    if (const auto on = f->with("plane"); on[0]->name[0] == 'f') { // the outline of the face helps to place things
+        const TopoDS_Face face = findFace(shown(), on[0]->name.substr(2), on[0]->near);
+        ProfileFace p;
+        profileFace(shown(), face, p);
+        for (const auto& [e, n] : p.edges) {
+            Projection follow;
+            const TopoDS_Edge edge = TopoDS::Edge(e);
+            if (tabcad::project(f->sketch, s.plane, edge, follow.id)) { follow.edge = {"", "e:" + edgeName(shown(), edge), middle(edge)}; f->projections.push_back(follow); }
+        }
+    }
+    m_draft = f;
+    m_draftStep = -1;
+    m_draftPlane = s.plane;
+    m_draftText = text = f->sketch.text();
+    return {};
+}
+std::string Document::editSketch(int step, std::string& text) {
+    if (meshOnly() || step < 1 || step >= int(steps().size()) || !steps()[size_t(step)]->isSketch()) return "This is not a sketch.";
+    const Step& s = *steps()[size_t(step)];
+    if (!s.sketch) return s.error.empty() ? "This sketch is suppressed." : s.error;
+    m_draft = std::make_shared<Feature>(*s.feature);
+    m_draftStep = step;
+    m_draftPlane = s.plane;
+    m_draftText = text = s.sketch->text();
+    return edit(step);
+}
+std::string Document::project(const std::vector<std::uint32_t>& ids, int revision, std::string& text) {
+    if (!m_draft || revision != m_scene->content().revision) return "Select again.";
+    Sketch s;
+    if (!Sketch::read(text, s)) return "The sketch is damaged.";
+    auto next = m_draft->projections;
+    TopTools_IndexedMapOfShape edges;
+    if (!shown().empty()) TopExp::MapShapes(shown().shape, TopAbs_EDGE, edges);
+    for (const auto id : ids) {
+        Projection p;
+        const int i = int(id & ~kEdgeBit);
+        if (!(id & kEdgeBit) || i > edges.Extent() || !item(id, p.edge)) return "Select edges of the body.";
+        if (std::any_of(next.begin(), next.end(), [&](const Projection& q) { return q.edge.name == p.edge.name && q.edge.near.Distance(p.edge.near) < 1e-6 && (s.curve(q.id) || s.point(q.id)); })) continue;
+        if (!tabcad::project(s, m_draftPlane, TopoDS::Edge(edges(i)), p.id)) return "Only straight edges and circles parallel to the sketch can be projected.";
+        next.push_back(std::move(p));
+    }
+    m_draft->projections = std::move(next);
+    m_draftText = text = s.text();
+    return {};
+}
+std::string Document::finishSketch(const std::string& text) {
+    if (!m_draft) return "No sketch is open.";
+    auto f = std::make_shared<Feature>(*m_draft);
+    if (!Sketch::read(text, f->sketch)) return "The sketch is damaged.";
+    const int at = m_draftStep;
+    Step s = model().compute(f, at < 0 ? base() : size_t(at));
+    if (!s.error.empty()) return s.error;
+    m_draft = nullptr;
+    m_draftStep = -1;
+    m_draftText.clear();
+    commit(changed(at, std::make_shared<const Step>(std::move(s))));
+    return {};
+}
+void Document::cancelSketch() {
+    m_draft = nullptr;
+    m_draftStep = -1;
+    m_draftText.clear();
+    endEdit();
+}
+
+// ---- files --------------------------------------------------------------------------
+
 std::vector<std::string> Document::labels() const {
     std::vector<std::string> l;
-    for (const auto& s : m_steps) l.push_back(s.label);
+    if (!meshOnly()) for (const auto& s : steps()) l.push_back(s->label);
     return l;
 }
-
 std::string Document::exportStl() {
-    if (noBody()) return {};
-    const auto mesh = m_scene->content().mesh;
-    return stlBytes(mesh ? *mesh : *buildMesh(shape()));
+    if (meshOnly()) { const auto m = m_scene->content().mesh; return m ? stlBytes(*m) : std::string(); }
+    return noBody() ? std::string() : stlBytes(*buildMesh(body().shape));
 }
-
 std::string Document::save() {
     if (meshOnly()) return {};
-    std::string bytes = nativeBytes(m_steps, m_at);
+    std::string bytes = nativeBytes(model(), step());
     m_timelineSaved = !bytes.empty();
-    if (bytes.empty() && !noBody()) bytes = nativeBytes(shape()); // too long a history must not cost the part
+    if (bytes.empty() && !noBody()) bytes = nativeBytes(body().shape); // too long a history must not cost the part
     return bytes;
+}
+std::string Document::backup() {
+    if (meshOnly()) return exportStl();
+    if (m_draft) { // what is drawn at the moment counts as finished in the backup
+        auto f = std::make_shared<Feature>(*m_draft);
+        if (Sketch::read(m_draftText, f->sketch)) {
+            Step s = model().compute(f, m_draftStep < 0 ? base() : size_t(m_draftStep));
+            if (s.error.empty()) {
+                const State state = changed(m_draftStep, std::make_shared<const Step>(std::move(s)));
+                const std::string bytes = nativeBytes(state.model, state.at);
+                if (!bytes.empty()) return bytes;
+            }
+        }
+    }
+    return save();
 }
 } // namespace tabcad
