@@ -3,17 +3,19 @@ package io.github.g4uc.tabcad.kt.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,6 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -44,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -125,6 +131,26 @@ fun DialogButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifie
 }
 
 /** Floating panel over the 3D view; touches on it never reach the model. */
+/** Moves a window up, over the ribbon if need be, as long as the keyboard of Android would cover its lower part. */
+@Composable
+fun Modifier.aboveKeyboard(): Modifier {
+    val keyboard = WindowInsets.ime
+    return layout { content, space ->
+        val it = content.measure(space)
+        val scale: Density = this
+        val edge = 4.dp.roundToPx()
+        layout(it.width, it.height) {
+            val high = keyboard.getBottom(scale)
+            val at = coordinates
+            val up = if (high == 0 || at == null) 0 else {
+                val top = at.positionInRoot().y.toInt()
+                (top + it.height + edge - (at.findRootCoordinates().size.height - high)).coerceIn(0, top.coerceAtLeast(0))
+            }
+            it.place(0, -up)
+        }
+    }
+}
+
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalPalette.current

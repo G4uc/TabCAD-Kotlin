@@ -235,7 +235,7 @@ private fun BoxScope.CubeAndCommand(work: Workspace) {
             ViewCube(scene, Modifier.align(Alignment.Center))
             IconButton("home", "Home view", scene::fit, size = 32.dp)
         }
-        if (scene.sketch != null) SketchPalette(work, Modifier.padding(top = 8.dp)) else if (work.measuring) MeasureWindow(work, Modifier.padding(top = 8.dp)) else CommandWindow(work, Modifier.padding(top = 8.dp))
+        if (scene.sketch != null) SketchPalette(work, Modifier.padding(top = 8.dp).aboveKeyboard()) else if (work.measuring) MeasureWindow(work, Modifier.padding(top = 8.dp)) else CommandWindow(work, Modifier.padding(top = 8.dp).aboveKeyboard())
     }
 }
 

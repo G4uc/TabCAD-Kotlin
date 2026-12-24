@@ -188,13 +188,13 @@ fun BoxScope.AskSize(work: Workspace) {
         Panel(Modifier.align(Alignment.TopCenter).padding(top = 48.dp).width(360.dp)) {
             Heading("DIMENSION")
             Row(Modifier.padding(10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                ValueField(text, { text = it; error = null }, "Dimension value", Modifier.weight(1f), "", error != null, letters, focused = true, onDone = ::done)
+                ValueField(text, { text = it; error = null }, "Dimension value", Modifier.weight(1f), "", error != null, letters, focused = true, parameters = parameters.map { it.name }, onDone = ::done)
                 Box {
-                    IconButton("fx", "Expression", { if (parameters.isEmpty()) letters = !letters else choosing = true }, lit = letters, size = 34.dp)
+                    IconButton("fx", "Expression", { if (parameters.isEmpty() || letters) letters = !letters else choosing = true }, lit = letters, size = 34.dp)
                     MenuPopup(choosing, { choosing = false }) {
-                        MenuItem("Type an expression") { choosing = false; letters = true }
+                        for (p in parameters) MenuItem("${p.name} = ${p.value}") { choosing = false; text = if (Form.number(text) != null) p.name else text + p.name }
                         MenuLine()
-                        for (p in parameters) MenuItem("${p.name} = ${p.value}") { choosing = false; letters = true; text = if (Form.number(text) != null) p.name else text + p.name }
+                        MenuItem("Use the keyboard") { choosing = false; letters = true }
                     }
                 }
                 DialogButton("OK", ::done, primary = true)

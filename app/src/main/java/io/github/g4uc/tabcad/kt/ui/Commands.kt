@@ -143,13 +143,12 @@ internal fun ChoiceRow(field: Choice, now: String, onChange: (String) -> Unit) {
     }
 }
 
-/** Number or expression. Numbers have a small keypad; the keyboard opens only when letters are wanted. [onKeypad] is its last key. */
+/** Number or expression, with a small keypad. The keyboard opens only when it is asked for. [onKeypad] is the last key of the keypad. */
 @Composable
-fun ValueField(text: String, onText: (String) -> Unit, name: String, modifier: Modifier, unit: String = "", wrong: Boolean = false, letters: Boolean = false, focused: Boolean = false, onKeypad: (() -> Unit)? = null, onDone: () -> Unit) {
+fun ValueField(text: String, onText: (String) -> Unit, name: String, modifier: Modifier, unit: String = "", wrong: Boolean = false, letters: Boolean = false, focused: Boolean = false, parameters: List<String> = emptyList(), onKeypad: (() -> Unit)? = null, onDone: () -> Unit) {
     var typing by remember { mutableStateOf(false) }
-    val simple = Form.number(text) != null || text.isEmpty() || text == "-"
     LaunchedEffect(letters) { if (!letters) typing = false }
-    if (simple && !letters && !typing) NumberField(text, onText, name, modifier, unit, wrong, focused, { typing = true }, onDone, onKeypad ?: onDone)
+    if (!letters && !typing) NumberField(text, onText, name, modifier, unit, wrong, focused, parameters, { typing = true }, onDone, onKeypad ?: onDone)
     else TextValueField(text, onText, name, modifier, unit, wrong, focused || letters || typing, { typing = it }, onDone)
 }
 @Composable
@@ -197,14 +196,14 @@ fun ValueRow(field: Size, text: String, parameters: List<String>, result: Double
             if (field.label.length < 10) Glyph("flip", c.dim, c.accent, 18.dp, Modifier.align(Alignment.CenterEnd))
         } else Label(field.label, Modifier.width(LABEL - 4.dp))
         IconButton("minus", "Smaller ${field.label.lowercase()}", { change(-field.step) }, enabled = number != null, size = 34.dp)
-        ValueField(text, onText, "${field.label} value", Modifier.weight(1f), field.unit, wrong || result?.isNaN() == true, letters, onKeypad = { focus.clearFocus() }, onDone = onDone)
+        ValueField(text, onText, "${field.label} value", Modifier.weight(1f), field.unit, wrong || result?.isNaN() == true, letters, parameters = parameters, onKeypad = { focus.clearFocus() }, onDone = onDone)
         IconButton("plus", "Larger ${field.label.lowercase()}", { change(field.step) }, enabled = number != null, size = 34.dp)
         Box {
-            IconButton("fx", "Expression for ${field.label.lowercase()}", { if (parameters.isEmpty()) letters = !letters else choosing = true }, lit = letters, size = 32.dp)
+            IconButton("fx", "Expression for ${field.label.lowercase()}", { if (parameters.isEmpty() || letters) letters = !letters else choosing = true }, lit = letters, size = 32.dp)
             MenuPopup(choosing, { choosing = false }) {
-                MenuItem("Type an expression") { choosing = false; letters = true }
+                for (p in parameters) MenuItem(p) { choosing = false; onText(if (number != null || text.isBlank()) p else "$text$p") }
                 MenuLine()
-                for (p in parameters) MenuItem(p) { choosing = false; letters = true; onText(if (number != null || text.isBlank()) p else "$text$p") }
+                MenuItem("Use the keyboard") { choosing = false; letters = true }
             }
         }
     }
