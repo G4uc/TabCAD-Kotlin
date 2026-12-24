@@ -1,9 +1,8 @@
 #include "Document.h"
 #include "FileFormats.h"
 #include "core/kernel/Fillet.h"
-#include <BRepAlgoAPI_Cut.hxx>
+#include "core/kernel/TestPart.h"
 #include <BRepPrimAPI_MakeBox.hxx>
-#include <BRepPrimAPI_MakeSphere.hxx>
 #include <TopExp.hxx>
 #include <TopoDS.hxx>
 #include <atomic>
@@ -28,8 +27,7 @@ Document::Document(std::shared_ptr<const Mesh> mesh) { m_scene->setMesh(std::mov
 
 std::unique_ptr<Document> Document::block() { return std::unique_ptr<Document>(new Document(makeBlock(), "Block")); }
 std::unique_ptr<Document> Document::testPart() {
-    return std::unique_ptr<Document>(new Document(
-        BRepAlgoAPI_Cut(makeBlock(), BRepPrimAPI_MakeSphere(gp_Pnt(30, 0, 20), 10.).Shape()).Shape(), "Block with cut"));
+    return std::unique_ptr<Document>(new Document(TestPart::make(), "Plate with pocket"));
 }
 std::unique_ptr<Document> Document::open(const std::string& data, std::string& error) {
     LoadedFile f = parseFile(data);

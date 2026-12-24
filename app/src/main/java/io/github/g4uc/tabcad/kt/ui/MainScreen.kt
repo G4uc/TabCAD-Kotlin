@@ -143,7 +143,7 @@ private fun TopBar(work: Workspace, actions: Actions) {
             MenuPopup(newMenu, { newMenu = false }) {
                 fun item(action: () -> Unit) = { newMenu = false; action() }
                 MenuItem("New Block", onClick = item(work::newBlock))
-                MenuItem("Test Part with Round Cut", onClick = item(work::newTestPart))
+                MenuItem("Test Part with Round Pocket", onClick = item(work::newTestPart))
                 MenuItem("Open…", onClick = item(actions::open))
                 if (work.recent.isNotEmpty()) MenuLine()
                 for (r in work.recent) MenuItem(r.name, onClick = item { work.open(r.uri) })
