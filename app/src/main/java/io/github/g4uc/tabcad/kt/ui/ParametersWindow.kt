@@ -97,14 +97,14 @@ private fun ParameterRow(now: ParameterInfo?, onChange: (String, String) -> Unit
 }
 
 @Composable
-private fun TextBox(text: String, onText: (String) -> Unit, about: String, modifier: Modifier, empty: String, onLeave: () -> Unit, onDone: () -> Unit) {
+internal fun TextBox(text: String, onText: (String) -> Unit, about: String, modifier: Modifier, empty: String, onLeave: () -> Unit, onDone: () -> Unit, letters: Boolean = false) {
     val c = LocalPalette.current
     var has by remember { mutableStateOf(false) }
     BasicTextField(
         text, { onText(it.take(200)) },
         modifier.height(36.dp).background(c.raised, Rounded).border(1.dp, if (has) c.accent else c.line, Rounded).onFocusChanged { if (has && !it.isFocused) onLeave(); has = it.isFocused }.semantics { contentDescription = about },
         textStyle = TextStyle(color = c.text, fontSize = 14.sp), singleLine = true, cursorBrush = SolidColor(c.accent),
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { onDone() },
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = if (letters) KeyboardType.Text else KeyboardType.Ascii, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { onDone() },
         decorationBox = { inner ->
             Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Alignment.CenterStart) {
                 if (text.isEmpty()) Label(empty, color = c.off)

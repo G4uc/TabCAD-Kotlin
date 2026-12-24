@@ -48,17 +48,17 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
             MenuLine()
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 18.dp)) {
                 Title("DISPLAY")
-                Choice("Theme", listOf("" to "System", "light" to "Light", "dark" to "Dark"), settings.theme) { settings.theme = it }
+                Switcher("Theme", listOf("" to "System", "light" to "Light", "dark" to "Dark"), settings.theme) { settings.theme = it }
                 Switch("High contrast", "Strong colours and thicker lines", settings.contrast) { settings.contrast = it }
                 Switch("Infinite grid", "The grid has no border and follows the zoom", settings.endlessGrid) { settings.endlessGrid = it }
                 Title("FILES")
-                Choice("Autosave after", Settings.AUTOSAVE_MINUTES.map { it to if (it == 0) "Off" else "$it min" }, settings.autosave) { settings.autosave = it; work.autosaveChanged() }
+                Switcher("Autosave after", Settings.AUTOSAVE_MINUTES.map { it to if (it == 0) "Off" else "$it min" }, settings.autosave) { settings.autosave = it; work.autosaveChanged() }
                 Label("Saves changes to the part's file. Parts that have no file yet are kept by the automatic backup.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 3)
                 Title("INPUT")
                 Switch("Pen mode", "On: the pen draws and its button opens the menu, fingers move the view. Off: one finger draws in sketches, two move the view, and the menu has its own button at the bottom.", settings.penMode) { settings.penMode = it }
                 Title("MENU")
                 var sketch by remember { mutableStateOf(false) }
-                Choice("Menu for", listOf(false to "Solid", true to "Sketch"), sketch) { sketch = it }
+                Switcher("Menu for", listOf(false to "Solid", true to "Sketch"), sketch) { sketch = it }
                 Label("Tap a place to choose its command.", size = 12, color = c.dim)
                 val menu = if (sketch) settings.sketchMenu else settings.menu
                 val first = if (sketch) Settings.DEFAULT_SKETCH_MENU else Settings.DEFAULT_MENU
@@ -90,7 +90,7 @@ private fun Switch(name: String, about: String, on: Boolean, onChange: (Boolean)
 }
 
 @Composable
-private fun <T> Choice(name: String, options: List<Pair<T, String>>, now: T, onChange: (T) -> Unit) {
+internal fun <T> Switcher(name: String, options: List<Pair<T, String>>, now: T, onChange: (T) -> Unit) {
     val c = LocalPalette.current
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Label(name, Modifier.weight(1f), 14)

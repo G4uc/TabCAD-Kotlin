@@ -1,4 +1,5 @@
 #pragma once
+#include "core/document/Export.h"
 #include "core/document/FileFormats.h"
 #include "core/model/Model.h"
 #include "render/Camera.h"
@@ -81,6 +82,14 @@ public:
     std::string setParameter(int index, const std::string& name, const std::string& text); // behind the last one: new
     std::string removeParameter(int index);
 
+    // The 2D drawing. A command is one line, for example "paper A3", "view 2" (on or off),
+    // "tap 120 80 3 1" (x, y, reach in mm, 1 = with the dimension tool) or "move 0 1 5 0".
+    std::string draw(const std::string& command);
+    bool hasDrawing() const { return !meshOnly() && m_history[m_now].drawing; }
+    const Drawing* drawing() const { return hasDrawing() ? m_history[m_now].drawing.get() : nullptr; }
+    const Chosen& chosen() const { return m_chosen; } // on the paper
+    Plot plot(bool withChosen = true);
+
     void setActive(bool active); // parts in the background keep no triangles
     bool meshOnly() const { return m_history.empty(); }
     bool noBody() const { return !meshOnly() && body().empty(); }
@@ -91,12 +100,14 @@ public:
     int areas() const { return int(m_areas.size()); } // of sketches, in the view
     std::string save(); // empty on failure
     bool timelineSaved() const { return m_timelineSaved; } // false when the last save had to leave it out
-    std::string exportStl();
+    std::string exportStl() { return exportMesh(MeshFormat::Stl, Quality::Medium); }
+    std::string exportMesh(MeshFormat format, Quality quality); // empty on failure
+    PrintCheck printCheck(Quality quality);
     std::string backup();
     const std::shared_ptr<Scene>& scene() const { return m_scene; }
 
 private:
-    struct State { Model model; int at = 0; };
+    struct State { Model model; int at = 0; std::shared_ptr<const Drawing> drawing; };
     struct Result { std::string key; Step step; std::shared_ptr<const Mesh> mesh; };
     explicit Document(Model model, int at = 0);
     explicit Document(std::shared_ptr<const Mesh> mesh);
@@ -111,8 +122,11 @@ private:
     std::uint32_t idOf(const Item& item) const;
     State changed(int step, StepPtr next) const; // the part with this step added or replaced
     void commit(State state);
+    void record(State state);
     std::string travel(int by);
+    const Projector& projector();
     std::shared_ptr<const Mesh> mesh(const Body& body);
+    std::shared_ptr<const Mesh> printed(Quality quality);
     void refresh(bool changed = true);
 
     std::vector<State> m_history; // m_history[m_now] is the present, the others are for undo and redo
@@ -125,6 +139,8 @@ private:
     int m_draftStep = -1;
     gp_Ax3 m_draftPlane;
     std::string m_draftText;
+    std::unique_ptr<Projector> m_projector;
+    Chosen m_chosen;
     std::shared_ptr<Scene> m_scene = std::make_shared<Scene>();
 };
 

@@ -99,6 +99,7 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
     }
 
     override fun onHoverEvent(e: MotionEvent): Boolean {
+        if (scene.covered) return true
         val tool = tool(e, 0)
         val near = e.actionMasked != MotionEvent.ACTION_HOVER_EXIT
         scene.perform(Native.viewHover(scene.handle, tool, e.x / density, e.y / density, near, button(e), e.eventTime))

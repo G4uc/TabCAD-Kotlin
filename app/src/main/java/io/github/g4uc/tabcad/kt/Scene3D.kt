@@ -44,6 +44,8 @@ class Scene3D {
     var onSelect: (List<Int>) -> Unit = {}
     /** A finger rests on the glass: taps add and remove items. */
     var holding by mutableStateOf(false); private set
+    /** Something else stands in front of the view: the pen above it means nothing. */
+    var covered = false
     var menuAt by mutableStateOf<Offset?>(null) // dp in the view, null = closed
     var penInfo by mutableStateOf("")
     var bodyVisible by mutableStateOf(true); private set

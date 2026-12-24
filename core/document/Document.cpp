@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <locale>
 #include <sstream>
 
 namespace tabcad {
@@ -26,7 +27,7 @@ void Scene::setMesh(std::shared_ptr<const Mesh> mesh, bool changed) {
     if (changed) m_revision = ++next;
 }
 
-Document::Document(Model model, int at) { m_history.push_back({std::move(model), at}); m_scene->setMesh(nullptr, true); }
+Document::Document(Model model, int at) { m_history.push_back({std::move(model), at, nullptr}); m_scene->setMesh(nullptr, true); }
 Document::Document(std::shared_ptr<const Mesh> mesh) { m_scene->setMesh(std::move(mesh), true); }
 
 std::unique_ptr<Document> Document::with(const TopoDS_Shape& shape, const char* kind, const std::string& name) {
@@ -54,6 +55,7 @@ std::unique_ptr<Document> Document::open(const std::string& data, std::string& e
     d->refresh(false);
     if (!f.shape.IsNull() && d->m_scene->content().mesh->triangles.empty()) { error = "The file is damaged and cannot be displayed."; return nullptr; }
     d->m_native = f.native;
+    if (!d->meshOnly()) d->m_history[0].drawing = f.drawing;
     return d;
 }
 
@@ -229,17 +231,21 @@ Document::State Document::changed(int step, StepPtr next) const {
     return s;
 }
 void Document::commit(State state) {
+    record(std::move(state));
+    refresh();
+}
+void Document::record(State state) {
     m_history.resize(m_now + 1);
     m_history.push_back(std::move(state));
     if (m_history.size() > kMaxHistory) m_history.erase(m_history.begin());
     m_now = m_history.size() - 1;
     m_editing = -1;
-    refresh();
 }
 std::string Document::travel(int by) {
     if (meshOnly() || (by < 0 ? !canUndo() : !canRedo())) return "Nothing to change.";
     m_now = size_t(int(m_now) + by);
     m_editing = -1;
+    m_chosen = {};
     refresh();
     return {};
 }
@@ -405,6 +411,117 @@ void Document::cancelSketch() {
     endEdit();
 }
 
+// ---- the 2D drawing ------------------------------------------------------------------
+
+const Projector& Document::projector() {
+    if (!m_projector || !m_projector->of(body())) { m_projector = std::make_unique<Projector>(body()); m_chosen.edges.clear(); }
+    return *m_projector;
+}
+Plot Document::plot(bool withChosen) { return hasDrawing() ? tabcad::plot(*drawing(), projector(), withChosen ? m_chosen : Chosen{}) : Plot{}; }
+
+std::string Document::draw(const std::string& command) {
+    if (meshOnly()) return "Drawings need a body. Meshes cannot be used yet.";
+    if (noBody()) return "There is no body to draw yet.";
+    const size_t space = command.find(' ');
+    const std::string what = command.substr(0, space), rest = space == std::string::npos ? "" : command.substr(space + 1);
+    State next = m_history[m_now];
+    const auto keep = [&](Drawing d) { next.drawing = std::make_shared<const Drawing>(std::move(d)); record(std::move(next)); return std::string(); };
+    if (what == "open") { // "open 2026-12-24|Title"; an existing drawing stays as it is
+        if (hasDrawing()) return {};
+        const size_t bar = rest.find('|');
+        Drawing d = Drawing::standard(bar == std::string::npos ? rest : rest.substr(bar + 1));
+        if (bar != std::string::npos) d.date = rest.substr(0, bar);
+        return keep(std::move(d));
+    }
+    if (!hasDrawing()) return "There is no drawing yet.";
+    Drawing d = *drawing();
+    const Projector& p = projector();
+    std::istringstream in(rest);
+    in.imbue(std::locale::classic());
+    int n = 0;
+    if (what == "clear") { m_chosen = {}; return {}; }
+    if (what == "tap") {
+        Dot at;
+        double reach = 0;
+        int dimension = 0;
+        if (!(in >> at.x >> at.y >> reach >> dimension)) return "This is not a place on the paper.";
+        Side side{};
+        int edge = -1;
+        if (dimension) {
+            const bool hit = edgeAt(d, p, at, reach, side, edge);
+            auto& picks = m_chosen.edges;
+            m_chosen.view = m_chosen.dimension = -1;
+            if (hit && picks.size() < 2 && (picks.empty() || picks[0].first == side)) {
+                const auto same = std::find(picks.begin(), picks.end(), std::make_pair(side, edge));
+                if (same == picks.end()) picks.emplace_back(side, edge); else picks.erase(same);
+                return {};
+            }
+            if (picks.empty()) return {};
+            std::vector<int> edges;
+            for (const auto& e : picks) edges.push_back(e.second);
+            DrawingDimension m;
+            const std::string why = measure(d, p, picks[0].first, edges, at, m);
+            picks.clear();
+            if (!why.empty()) return why;
+            d.dimensions.push_back(std::move(m));
+            return keep(std::move(d));
+        }
+        m_chosen = {};
+        const Plot now = tabcad::plot(d, p);
+        for (bool wantDimension : {true, false}) // numbers lie on top of the views
+            for (const auto& b : now.boxes)
+                if (b.dimension == wantDimension && at.x > b.min.x - reach && at.x < b.max.x + reach && at.y > b.min.y - reach && at.y < b.max.y + reach) {
+                    (wantDimension ? m_chosen.dimension : m_chosen.view) = b.id;
+                    return {};
+                }
+        return {};
+    }
+    if (what == "move") { // 1 = a dimension, 0 = a view
+        int dimension = 0;
+        Dot by;
+        if (!(in >> dimension >> n >> by.x >> by.y) || !(std::abs(by.x) + std::abs(by.y) < 1e5)) return "This cannot be moved.";
+        if (dimension) { for (auto& m : d.dimensions) if (m.id == n) { moveLabel(d, p, m, by); return keep(std::move(d)); } }
+        else for (auto& v : d.views) if (int(v.side) == n) { v.moved = v.moved + by; return keep(std::move(d)); }
+        return "This cannot be moved.";
+    }
+    if (what == "delete") {
+        if (m_chosen.dimension >= 0) d.dimensions.erase(std::remove_if(d.dimensions.begin(), d.dimensions.end(), [&](const DrawingDimension& m) { return m.id == m_chosen.dimension; }), d.dimensions.end());
+        else if (m_chosen.view >= 0) { if (d.views.size() < 2) return "A drawing needs at least one view."; n = m_chosen.view; }
+        else return "Select a view or a dimension first.";
+        if (m_chosen.dimension < 0) {
+            d.views.erase(std::remove_if(d.views.begin(), d.views.end(), [&](const DrawingView& v) { return int(v.side) == n; }), d.views.end());
+            d.dimensions.erase(std::remove_if(d.dimensions.begin(), d.dimensions.end(), [&](const DrawingDimension& m) { return int(m.side) == n; }), d.dimensions.end());
+        }
+        m_chosen = {};
+        return keep(std::move(d));
+    }
+    if (what == "view") {
+        if (!(in >> n) || n < 0 || n >= int(Side::Count)) return "There is no such view.";
+        if (d.view(Side(n))) { m_chosen = {}; m_chosen.view = n; return draw("delete"); }
+        DrawingView v;
+        v.side = Side(n);
+        d.views.push_back(v);
+        return keep(std::move(d));
+    }
+    if (what == "title") d.title = rest;
+    else if (what == "author") d.author = rest;
+    else if (what == "date") d.date = rest;
+    else if (what == "material") d.material = rest;
+    else if (what == "paper") d.paper = rest;
+    else if (what == "landscape") d.landscape = rest == "1";
+    else if (what == "first") { // the views change sides
+        d.firstAngle = rest == "1";
+        for (auto& v : d.views) v.moved = {};
+    } else if (what == "hidden") d.hidden = rest == "1";
+    else if (what == "tangent") d.tangent = rest == "1";
+    else if (what == "overall") d.setOverall(rest == "1");
+    else if (what == "arrange") for (auto& v : d.views) v.moved = {};
+    else if (what == "scale") { double s = 0; if (!(in >> s) || !(s >= 0 && s <= 1000)) return "This is not a scale."; d.scale = s; }
+    else return "Unknown command.";
+    if (d.text() == drawing()->text()) return {};
+    return keep(std::move(d));
+}
+
 // ---- files --------------------------------------------------------------------------
 
 std::vector<std::string> Document::labels() const {
@@ -412,13 +529,21 @@ std::vector<std::string> Document::labels() const {
     if (!meshOnly()) for (const auto& s : steps()) l.push_back(s->label);
     return l;
 }
-std::string Document::exportStl() {
-    if (meshOnly()) { const auto m = m_scene->content().mesh; return m ? stlBytes(*m) : std::string(); }
-    return noBody() ? std::string() : stlBytes(*buildMesh(body().shape));
+// An opened mesh is what it is; its quality cannot change.
+std::shared_ptr<const Mesh> Document::printed(Quality quality) {
+    return meshOnly() ? m_scene->content().mesh : noBody() ? nullptr : meshFor(body().shape, quality);
+}
+std::string Document::exportMesh(MeshFormat format, Quality quality) {
+    const auto m = printed(quality);
+    return m ? meshBytes(*m, format) : std::string();
+}
+PrintCheck Document::printCheck(Quality quality) {
+    const auto m = printed(quality);
+    return m ? checkForPrint(*m) : PrintCheck{};
 }
 std::string Document::save() {
     if (meshOnly()) return {};
-    std::string bytes = nativeBytes(model(), step());
+    std::string bytes = nativeBytes(model(), step(), drawing());
     m_timelineSaved = !bytes.empty();
     if (bytes.empty() && !noBody()) bytes = nativeBytes(body().shape); // too long a history must not cost the part
     return bytes;
@@ -431,7 +556,7 @@ std::string Document::backup() {
             Step s = model().compute(f, m_draftStep < 0 ? base() : size_t(m_draftStep));
             if (s.error.empty()) {
                 const State state = changed(m_draftStep, std::make_shared<const Step>(std::move(s)));
-                const std::string bytes = nativeBytes(state.model, state.at);
+                const std::string bytes = nativeBytes(state.model, state.at, state.drawing.get());
                 if (!bytes.empty()) return bytes;
             }
         }

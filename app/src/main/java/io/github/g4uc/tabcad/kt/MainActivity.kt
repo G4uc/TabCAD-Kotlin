@@ -1,5 +1,7 @@
 package io.github.g4uc.tabcad.kt
 
+import android.content.ClipData
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
@@ -17,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import io.github.g4uc.tabcad.kt.ui.Actions
 import io.github.g4uc.tabcad.kt.ui.BOTTOM_HEIGHT
@@ -38,15 +41,18 @@ class MainActivity : ComponentActivity(), Actions {
     // Every picker has its own answer, so a cancelled one can never do another one's work.
     private val openPicker = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) work.open(uri) }
     private val savePicker = registerForActivityResult(CreateDocument(FILE_TYPE)) { uri -> saved(uri) }
-    private val stlPicker = registerForActivityResult(CreateDocument(FILE_TYPE)) { uri ->
+    private var output = Output.ThreeMf
+    private var quality = 1
+    private val exportPicker = registerForActivityResult(CreateDocument(FILE_TYPE)) { uri ->
         val part = saving ?: work.current
         saving = null
-        if (uri != null && part != null) work.exportStl(part, uri)
+        if (uri != null && part != null) work.export(part, uri, output, quality)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        savedInstanceState?.let { output = Output.entries[it.getInt("output")]; quality = it.getInt("quality") }
         window.isNavigationBarContrastEnforced = false
         view = SceneView(this, work.scene)
         val controls = ComposeView(this).apply {
@@ -90,6 +96,12 @@ class MainActivity : ComponentActivity(), Actions {
         super.onDestroy()
     }
 
+    override fun onSaveInstanceState(state: Bundle) { // the system may end the app while a file is picked
+        super.onSaveInstanceState(state)
+        state.putInt("output", output.ordinal)
+        state.putInt("quality", quality)
+    }
+
     // ---- files -----------------------------------------------------------------
 
     override fun open() = openPicker.launch(arrayOf("*/*"))
@@ -100,7 +112,20 @@ class MainActivity : ComponentActivity(), Actions {
         else { saving = part; closeAfterSave = thenClose; savePicker.launch(part.name + ".tabcad") }
     }
     override fun saveAs(part: Part) { saving = part; closeAfterSave = false; savePicker.launch(part.name + ".tabcad") }
-    override fun exportStl(part: Part) { saving = part; stlPicker.launch(part.name + ".stl") }
+    override fun export(part: Part, output: Output, quality: Int) {
+        saving = part
+        this.output = output
+        this.quality = quality
+        exportPicker.launch(part.name + output.extension)
+    }
+    override fun share(part: Part, output: Output, quality: Int) {
+        work.share(part, output, quality) { file ->
+            val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+            val send = Intent(Intent.ACTION_SEND).setType(output.type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = ClipData.newRawUri(file.name, uri)
+            startActivity(Intent.createChooser(send, null))
+        }
+    }
     private fun saved(uri: Uri?) {
         val part = saving ?: work.current
         val close = closeAfterSave && saving != null
@@ -136,6 +161,10 @@ class MainActivity : ComponentActivity(), Actions {
             KeyEvent.KEYCODE_N -> work.newFile()
             KeyEvent.KEYCODE_W -> close(part)
             KeyEvent.KEYCODE_TAB -> work.select(work.parts[(work.parts.indexOf(part) + 1) % work.parts.size])
+            else -> return super.onKeyDown(keyCode, event)
+        } else if (work.sheet != null) when (keyCode) {
+            KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL -> work.draw("delete")
+            KeyEvent.KEYCODE_D -> work.sheet?.dimensioning = true
             else -> return super.onKeyDown(keyCode, event)
         } else {
             val command = (if (work.scene.sketch != null) SKETCH_KEYS else KEYS)[keyCode] ?: return super.onKeyDown(keyCode, event)

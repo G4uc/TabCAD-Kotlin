@@ -142,11 +142,21 @@ FN(jlong, open)(JNIEnv* env, jobject, jint fd, jobjectArray error) {
 }
 FN(void, free)(JNIEnv*, jobject, jlong h) { delete reinterpret_cast<Document*>(h); }
 
-// kind: 0 = .tabcad, 1 = STL, 2 = whichever keeps the whole part. Returns a checksum, or 0 on failure.
-FN(jlong, write)(JNIEnv*, jobject, jlong h, jint fd, jint kind) {
+// kind: 0 = .tabcad, 1 = STL, 2 = whichever keeps the whole part, 3 = 3MF, 4 = OBJ, 5 = DXF of the drawing.
+// Returns a checksum, or 0 on failure.
+FN(jlong, write)(JNIEnv*, jobject, jlong h, jint fd, jint kind, jint quality) {
     jlong sum = 0;
     guarded([&] {
-        const std::string data = kind == 0 ? doc(h).save() : kind == 1 ? doc(h).exportStl() : doc(h).backup();
+        const auto q = Quality(std::clamp(int(quality), 0, 2));
+        std::string data;
+        switch (kind) {
+        case 0: data = doc(h).save(); break;
+        case 1: data = doc(h).exportMesh(MeshFormat::Stl, q); break;
+        case 3: data = doc(h).exportMesh(MeshFormat::ThreeMf, q); break;
+        case 4: data = doc(h).exportMesh(MeshFormat::Obj, q); break;
+        case 5: if (doc(h).hasDrawing()) data = dxf(doc(h).plot(false)); break;
+        default: data = doc(h).backup();
+        }
         if (!data.empty() && writeAll(fd, data)) sum = checksum(data);
         return std::string();
     });
@@ -198,7 +208,57 @@ FN(jobjectArray, steps)(JNIEnv* env, jobject, jlong h) {
 // step, mesh only, has a body, undo, redo, sketch areas in the view
 FN(jintArray, state)(JNIEnv* env, jobject, jlong h) {
     const Document& d = doc(h);
-    return ints(env, std::vector<jint>{d.step(), d.meshOnly(), !d.noBody(), !d.meshOnly() && d.canUndo(), !d.meshOnly() && d.canRedo(), d.areas()});
+    return ints(env, std::vector<jint>{d.step(), d.meshOnly(), !d.noBody(), !d.meshOnly() && d.canUndo(), !d.meshOnly() && d.canRedo(), d.areas(), d.hasDrawing()});
+}
+// triangles, open edges, volume, size in x, y and z
+FN(jdoubleArray, printCheck)(JNIEnv* env, jobject, jlong h, jint quality) {
+    double v[6] = {};
+    guarded([&] {
+        const PrintCheck c = doc(h).printCheck(Quality(std::clamp(int(quality), 0, 2)));
+        v[0] = c.triangles; v[1] = c.open; v[2] = c.volume;
+        std::copy_n(c.size, 3, v + 3);
+        return std::string();
+    });
+    jdoubleArray a = env->NewDoubleArray(6);
+    if (a) env->SetDoubleArrayRegion(a, 0, 6, v);
+    return a;
+}
+
+// ---- the 2D drawing ----------------------------------------------------------------------
+
+FN(jstring, draw)(JNIEnv* env, jobject, jlong h, jstring command) {
+    const std::string c = str(env, command);
+    return message(env, guarded([&] { return doc(h).draw(c); }));
+}
+// The paper: width, height, scale, picked edges, chosen view and dimension; then
+//   0, pen, filled, count, x, y ...     a line
+//   1, pen, x, y, height, angle, align  a text, in words[0] one on each line
+//   2, dimension, id, left, bottom, right, top
+// words[1] is the drawing as it is stored. Nothing at all when there is no drawing.
+FN(jfloatArray, plot)(JNIEnv* env, jobject, jlong h, jboolean chosen, jobjectArray words) {
+    std::vector<float> out;
+    std::string texts, settings;
+    guarded([&] {
+        const Drawing* d = doc(h).drawing();
+        if (!d) return std::string();
+        const Plot p = doc(h).plot(chosen);
+        const Chosen& c = doc(h).chosen();
+        settings = d->text();
+        const auto put = [&](std::initializer_list<double> l) { for (double v : l) out.push_back(float(v)); };
+        put({p.size.x, p.size.y, p.scale, double(c.edges.size()), double(c.view), double(c.dimension)});
+        for (const auto& l : p.lines) {
+            put({0, double(l.pen), double(l.filled), double(l.points.size())});
+            for (Dot q : l.points) put({q.x, q.y});
+        }
+        for (const auto& t : p.texts) { put({1, double(t.pen), t.at.x, t.at.y, t.height, t.angle, double(t.align)}); texts += t.text + "\n"; }
+        for (const auto& b : p.boxes) put({2, double(b.dimension), double(b.id), b.min.x, b.min.y, b.max.x, b.max.y});
+        return std::string();
+    });
+    env->SetObjectArrayElement(words, 0, text(env, texts));
+    env->SetObjectArrayElement(words, 1, text(env, settings));
+    jfloatArray a = env->NewFloatArray(jsize(out.size()));
+    if (a) env->SetFloatArrayRegion(a, 0, jsize(out.size()), out.data());
+    return a;
 }
 // name, expression, and the value or "!" and the reason, for every parameter
 FN(jobjectArray, parameters)(JNIEnv* env, jobject, jlong h) {

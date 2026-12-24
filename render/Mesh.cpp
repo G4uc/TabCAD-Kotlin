@@ -19,7 +19,7 @@
 
 namespace tabcad {
 
-static std::shared_ptr<const Mesh> build(const TopoDS_Shape& shape, double deflection) {
+static std::shared_ptr<const Mesh> build(const TopoDS_Shape& shape, double deflection, double angle) {
     auto mesh = std::make_shared<Mesh>();
     if (shape.IsNull()) return mesh;
     Bnd_Box box;
@@ -27,7 +27,7 @@ static std::shared_ptr<const Mesh> build(const TopoDS_Shape& shape, double defle
     if (box.IsVoid() || box.IsOpen()) return mesh;
     // Parts over a metre need no finer triangles than this; it keeps the memory use bounded.
     deflection = std::max(deflection, std::sqrt(box.SquareExtent()) * 5e-5);
-    BRepMesh_IncrementalMesh(shape, deflection, Standard_False, 0.2, Standard_True);
+    BRepMesh_IncrementalMesh(shape, deflection, Standard_False, angle, Standard_True);
 
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
@@ -92,9 +92,9 @@ static std::shared_ptr<const Mesh> build(const TopoDS_Shape& shape, double defle
     return mesh;
 }
 
-std::shared_ptr<const Mesh> buildMesh(const TopoDS_Shape& shape, double deflection) {
+std::shared_ptr<const Mesh> buildMesh(const TopoDS_Shape& shape, double deflection, double angle) {
     try {
-        return build(shape, deflection);
+        return build(shape, deflection, angle);
     } catch (const Standard_Failure&) {
     } catch (const std::exception&) {
     }

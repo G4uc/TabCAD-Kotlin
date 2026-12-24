@@ -84,16 +84,16 @@ fun SketchRibbon(work: Workspace, actions: Actions, modifier: Modifier) {
     }
 }
 @Composable
-private fun Divider() = Spacer(Modifier.size(1.dp, 68.dp).background(LocalPalette.current.line))
+internal fun Divider() = Spacer(Modifier.size(1.dp, 68.dp).background(LocalPalette.current.line))
 
 @Composable
-fun FinishSketch(work: Workspace, modifier: Modifier) {
+fun FinishButton(name: String, onClick: () -> Unit, modifier: Modifier) {
     val c = LocalPalette.current
     val green = if (c.contrast) c.accent else Color(0xFF2E9E4F)
-    Pressable(work::finishSketch, modifier.size(104.dp, 76.dp), idle = c.raised, border = green, hint = "Finish Sketch") {
+    Pressable(onClick, modifier.size(104.dp, 76.dp), idle = c.raised, border = green, hint = name) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Glyph("check", green, green, 32.dp)
-            Label("FINISH SKETCH", Modifier.padding(top = 4.dp), 11, bold = true)
+            Label(name.uppercase(), Modifier.padding(top = 4.dp), 11, bold = true)
         }
     }
 }
@@ -144,7 +144,7 @@ private fun Option(field: Size, text: String, onDone: () -> Unit, onText: (Strin
     }
 }
 @Composable
-private fun Toggle(name: String, on: Boolean, onClick: () -> Unit) {
+internal fun Toggle(name: String, on: Boolean, onClick: () -> Unit) {
     val c = LocalPalette.current
     Pressable(onClick, Modifier.fillMaxWidth().height(36.dp), hint = "$name ${if (on) "on" else "off"}") {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {

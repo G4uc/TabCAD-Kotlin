@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.g4uc.tabcad.kt.Command
+import io.github.g4uc.tabcad.kt.Output
 import io.github.g4uc.tabcad.kt.Part
 import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.Workspace
@@ -60,7 +61,8 @@ interface Actions {
     fun open()
     fun save(part: Part)
     fun saveAs(part: Part)
-    fun exportStl(part: Part)
+    fun export(part: Part, output: Output, quality: Int = 1)
+    fun share(part: Part, output: Output, quality: Int = 1)
     val settings: Settings
     fun toggleTheme()
     fun close(part: Part)
@@ -82,6 +84,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                 TopBar(work, actions)
                 Ribbon(work, actions)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    work.sheet?.let { DrawingView(work, it, actions.settings.penMode); return@BoxWithConstraints }
                     SketchOverlay(work.scene)
                     Browser(work, Modifier.padding(8.dp))
                     CubeAndCommand(work)
@@ -99,6 +102,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
             Spacer(Modifier.windowInsetsEndWidth(insets).fillMaxHeight().background(palette.panel))
         }
         ParametersWindow(work)
+        ExportWindow(work, actions)
         Questions(work, actions)
     }
 }
@@ -121,10 +125,11 @@ private fun TopBar(work: Workspace, actions: Actions) {
                 MenuLine()
                 MenuItem("Save", part?.canEdit == true, item { part?.let(actions::save) })
                 MenuItem("Save As…", part?.canEdit == true, item { part?.let(actions::saveAs) })
-                MenuItem("Export STL…", part?.busy == false && part.hasBody, item { part?.let(actions::exportStl) })
+                MenuItem("Export for 3D Print…", part?.busy == false && part.hasBody && work.sketch == null, item { work.exportOpen = true })
+                MenuItem("Drawing…", Command.Drawing.enabled(work), item(work::openDrawing))
                 MenuItem("Close", part != null, item { part?.let(actions::close) })
                 MenuLine()
-                MenuItem("Parameters…", part?.canEdit == true && work.sketch == null, item { work.parametersOpen = true })
+                MenuItem("Parameters…", Command.Parameters.enabled(work), item { work.parametersOpen = true })
                 MenuItem("Settings…", onClick = item { settingsOpen = true })
             }
         }
@@ -168,25 +173,33 @@ private val IntrinsicTab = 170.dp
 
 private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Box)
 private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Parameters)
+private val OUTPUT = listOf(Command.Drawing, Command.Print)
 
 @Composable
 private fun Ribbon(work: Workspace, actions: Actions) {
     val c = LocalPalette.current
     val sketching = work.scene.sketch != null
+    val sheet = work.sheet
+    val special = sketching || sheet != null
     Box(Modifier.fillMaxWidth().height(112.dp).background(c.panel)) {
-        Box(Modifier.at((if (sketching) 12 else 126).dp, 0.dp).height(28.dp)) {
-            Label(if (sketching) "SKETCH" else "SOLID", Modifier.align(Alignment.Center).padding(horizontal = 4.dp), 12, c.accent, bold = true)
+        Box(Modifier.at((if (special) 12 else 126).dp, 0.dp).height(28.dp)) {
+            Label(if (sheet != null) "DRAWING" else if (sketching) "SKETCH" else "SOLID", Modifier.align(Alignment.Center).padding(horizontal = 4.dp), 12, c.accent, bold = true)
             Spacer(Modifier.align(Alignment.BottomCenter).size(48.dp, 2.dp).background(c.accent))
         }
-        if (sketching) {
+        if (sheet != null) {
+            DrawingRibbon(work, sheet, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
+            FinishButton("Finish Drawing", work::closeDrawing, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
+        } else if (sketching) {
             SketchRibbon(work, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
-            FinishSketch(work, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
+            FinishButton("Finish Sketch", work::finishSketch, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
         } else {
             Box(Modifier.at(8.dp, 30.dp).size(104.dp, 60.dp).background(c.raised, Rounded).border(1.dp, c.line, Rounded), Alignment.Center) { Label("DESIGN", size = 14, bold = true) }
             Row(Modifier.padding(start = 122.dp, top = 30.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Group("CREATE") { for (t in CREATE) Tool(t, work, actions) }
                 Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
                 Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions) }
+                Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
+                Group("OUTPUT") { for (t in OUTPUT) Tool(t, work, actions) }
             }
         }
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.line))

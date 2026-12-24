@@ -19,6 +19,7 @@ namespace {
 const std::string kMagic("TABCAD\x01\n", 8);
 const std::string kEmptyMagic("TABCAD\x02\n", 8); // no body yet; older versions say that the file is too new
 const std::string kTimeline("TIMELINE", 8);
+const std::string kDrawing("DRAWING2", 8); // the sheet comes last, so versions without drawings do not notice it
 constexpr std::uint32_t kTimelineVersion = 1;
 constexpr std::uint32_t kMaxSteps = 5000;
 constexpr std::uint32_t kMaxGeometry = 256u << 20; // keep 4 GB tablets safe
@@ -277,6 +278,11 @@ LoadedFile parseFile(const std::string& data) {
                 at += kTimeline.size();
                 const std::string raw = unpacked(data, at);
                 good = !raw.empty() && parseTimeline(raw, f.shape, f);
+                if (good && data.compare(at, kDrawing.size(), kDrawing) == 0) {
+                    at += kDrawing.size();
+                    Drawing d;
+                    if (Drawing::read(unpacked(data, at), d)) f.drawing = std::make_shared<const Drawing>(std::move(d));
+                }
             }
             f.timelineLost = !good;
         }
@@ -297,12 +303,13 @@ std::string nativeBytes(const TopoDS_Shape& shape) {
     return body.empty() ? body : kMagic + body;
 }
 
-std::string nativeBytes(const Model& model, int at) {
+std::string nativeBytes(const Model& model, int at, const Drawing* drawing) {
     if (at < 0 || at >= int(model.steps.size())) return {};
     const TopoDS_Shape& shape = model.steps[size_t(at)]->body.shape;
     const std::string head = shape.IsNull() ? kEmptyMagic : nativeBytes(shape);
     const std::string timeline = packed(timelineBytes(model, at));
-    return head.empty() || timeline.empty() ? std::string() : head + kTimeline + timeline;
+    if (head.empty() || timeline.empty()) return {};
+    return head + kTimeline + timeline + (drawing ? kDrawing + packed(drawing->text()) : std::string());
 }
 
 std::string stlBytes(const Mesh& mesh) {

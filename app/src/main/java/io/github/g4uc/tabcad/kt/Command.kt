@@ -21,6 +21,8 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     Chamfer("Chamfer", "chamfer", kind = Kind.Chamfer),
     Shell("Shell", "shell", kind = Kind.Shell),
     Parameters("Parameters", "fx"),
+    Drawing("Drawing", "drawing"),
+    Print("3D Print", "print"),
 
     Select("Select", "select", Place.Sketch, tool = 0),
     Line("Line", "line", Place.Sketch, tool = 1),
@@ -70,13 +72,15 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     fun enabled(work: Workspace): Boolean {
         val part = work.current ?: return this == NewFile || this == Open
         val sketch = work.scene.sketch
-        if (!fits(sketch != null)) return false
+        if (!fits(sketch != null) || work.sheet != null && this !in ON_PAPER) return false
         return when (this) {
             None -> false
             Box -> part.canEdit && !part.hasBody
             Fillet, Chamfer, Shell -> part.canEdit && part.hasBody
             Extrude, Revolve, Sweep, Loft -> part.canEdit && (part.hasBody || part.areas > 0)
             Sketch, Parameters, Save -> part.canEdit
+            Drawing -> part.canEdit && part.hasBody
+            Print -> !part.busy && part.hasBody
             Undo -> sketch?.canUndo ?: part.canUndo
             Redo -> sketch?.canRedo ?: part.canRedo
             Clear -> work.scene.selected.isNotEmpty()
@@ -104,6 +108,8 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
         when (this) {
             None -> Unit
             Parameters -> work.parametersOpen = true
+            Drawing -> work.openDrawing()
+            Print -> work.exportOpen = true
             Undo -> work.undo()
             Redo -> work.redo()
             Clear -> scene.clearSelection()
@@ -129,5 +135,8 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
         }
     }
 
-    companion object { const val CONSTRAIN = 12 }
+    companion object {
+        const val CONSTRAIN = 12
+        private val ON_PAPER = setOf(Undo, Redo, Save, NewFile, Open) // while a drawing is shown
+    }
 }

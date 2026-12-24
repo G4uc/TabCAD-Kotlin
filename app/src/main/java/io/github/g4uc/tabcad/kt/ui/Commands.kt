@@ -122,7 +122,7 @@ private fun PickRow(work: Workspace, form: Form, role: Role) {
 }
 
 @Composable
-private fun ChoiceRow(field: Choice, now: String, onChange: (String) -> Unit) {
+internal fun ChoiceRow(field: Choice, now: String, onChange: (String) -> Unit) {
     val c = LocalPalette.current
     var open by remember { mutableStateOf(false) }
     Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {

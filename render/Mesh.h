@@ -26,6 +26,6 @@ struct Mesh {
 };
 
 // Never throws; no triangles means that the shape cannot be shown.
-std::shared_ptr<const Mesh> buildMesh(const TopoDS_Shape& shape, double deflection = 0.05);
+std::shared_ptr<const Mesh> buildMesh(const TopoDS_Shape& shape, double deflection = 0.05, double angle = 0.2);
 
 } // namespace tabcad

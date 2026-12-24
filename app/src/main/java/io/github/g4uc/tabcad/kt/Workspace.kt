@@ -30,6 +30,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -52,6 +53,7 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     var areas by mutableIntStateOf(0) // of sketches, visible at the moment
     var undo by mutableStateOf(false)
     var redo by mutableStateOf(false)
+    var hasDrawing by mutableStateOf(false)
     var parameters by mutableStateOf(emptyList<ParameterInfo>())
     var message by mutableStateOf("")
         private set
@@ -73,6 +75,16 @@ class SketchSession(val part: Part, val step: Int) { var version = -1; var finis
 
 class Recent(val uri: Uri, val name: String)
 
+/** Files that other programs read. [kind] is that of Native.write(), except for PDF, which Android writes. */
+enum class Output(val title: String, val extension: String, val kind: Int, val type: String) {
+    ThreeMf("3MF", ".3mf", Native.THREE_MF, "model/3mf"), Stl("STL", ".stl", Native.STL, "model/stl"), Obj("OBJ", ".obj", Native.OBJ, "model/obj"),
+    Pdf("PDF", ".pdf", -1, "application/pdf"), Dxf("DXF", ".dxf", Native.DXF, "image/vnd.dxf");
+    companion object { const val PDF = -1; val PRINT = listOf(ThreeMf, Stl, Obj) }
+}
+/** What a 3D printer will get; [open] edges have a hole beside them. */
+class PrintCheck(val triangles: Int, val open: Int, val volume: Double, val size: List<Double>)
+const val SHARE_DIR = "share"
+
 /**
  * The open parts, files and automatic backup. Call it from the UI thread; the slow
  * work happens on one background thread, because the geometry kernel wants it so.
@@ -89,6 +101,10 @@ class Workspace(private val context: Context, private val settings: Settings) {
     var sketch by mutableStateOf<SketchSession?>(null)
         private set
     var parametersOpen by mutableStateOf(false)
+    /** The 2D drawing that is shown in place of the 3D view. */
+    var sheet by mutableStateOf<Sheet?>(null)
+        private set
+    var exportOpen by mutableStateOf(false)
     var preview by mutableStateOf(Preview())
         private set
     /** Set while the start waits for an answer: open the last parts again (true) or start without them? */
@@ -145,6 +161,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         part.undo = s.state[3] != 0
         part.redo = s.state[4] != 0
         part.areas = s.state[5]
+        part.hasDrawing = s.state[6] != 0
         part.parameters = s.parameters
         trace("step ${part.step} of ${s.steps.size - 1}: ${s.steps.drop(1).joinToString { it.label + if (it.error.isEmpty()) "" else " (${it.error})" }}")
     }
@@ -154,6 +171,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (sketch != null) { scope.launch { if (leaveSketch()) select(part) }; return }
         closeForm()
         parametersOpen = false
+        exportOpen = false
+        closeDrawing()
         current = part
         trace("tabs ${parts.size} current ${part.name}")
         scope.launch {
@@ -185,6 +204,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (index < 0) return
         if (sketch?.part === part) { sketch = null; scene.closeSketch() }
         if (current === part) { form = null; previewJob?.cancel(); resetPicking() }
+        if (sheet?.part === part) closeDrawing()
         parts.removeAt(index)
         scope.launch(kernel) { part.closed = true; Native.free(part.handle); File(sessionDir, part.id).delete() }
         if (shown === part) shown = null
@@ -216,6 +236,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         touch(part)
         part.say(if (more) "$wrong step${if (wrong == 1) "" else "s"} in the timeline cannot be done any more" else done ?: part.steps[part.step].label)
         if (shown === part) scene.contentChanged()
+        sheet?.let { if (it.part === part) draw(null) }
     }
     private fun touch(part: Part) {
         part.dirty = true
@@ -252,6 +273,42 @@ class Workspace(private val context: Context, private val settings: Settings) {
         val (error, after) = result ?: return null
         if (error == null) changed(part, after, "Parameters changed")
         return error
+    }
+
+    // ---- the 2D drawing -----------------------------------------------------------------
+
+    fun openDrawing() {
+        val part = current ?: return
+        if (!part.canEdit || !part.hasBody || sketch != null || sheet != null) return
+        val closing = closeForm()
+        sheet = Sheet(part)
+        scene.covered = true
+        launch {
+            closing?.join()
+            if (!part.hasDrawing) part.say("Drawing created")
+            draw("open ${LocalDate.now()}|${part.name}")
+        }
+    }
+    fun closeDrawing() {
+        if (sheet == null) return
+        sheet = null
+        scene.covered = false
+    }
+    /** Sends a command of Document::draw(), or null to only look at the paper again. */
+    fun draw(command: String?) {
+        val s = sheet ?: return
+        launch {
+            val (error, paper, after) = onKernel(s.part, null) { h -> Triple(command?.let { Native.draw(h, it.replace('\n', ' ')) }, Paper.read(h, true), Snapshot(h)) } ?: return@launch
+            if (sheet !== s) return@launch
+            error?.let(s.part::say)
+            val had = s.part.hasDrawing
+            refresh(s.part, after)
+            if (paper == null) { closeDrawing(); return@launch } // its creation was undone, or there is no body
+            val before = s.paper
+            s.paper = paper
+            if (command != null && (if (before == null) !had else before.text != paper.text)) touch(s.part)
+            trace("sheet scale ${paper.scale} picks ${paper.picks} view ${paper.view} dimension ${paper.dimension} dimensions ${paper.held.count { it.dimension }}")
+        }
     }
 
     // ---- windows of commands ---------------------------------------------------------
@@ -407,7 +464,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             if (wrong.isNotEmpty()) scene.previewChanged(wrong)
         }
         var good = 0.0
-        var bad = value
+        var bad: Double = value
         var tries = 0
         while (bad - good > maxOf(0.02, bad * 0.01) && ++tries <= 18) { val v = (good + bad) / 2; if (works(ids, v)) good = v else bad = v }
         val unit = if (good >= 1) 10.0 else 100.0
@@ -556,13 +613,24 @@ class Workspace(private val context: Context, private val settings: Settings) {
         }
     }
 
-    private suspend fun write(part: Part, uri: Uri, kind: Int): Boolean = withTemp { temp ->
-        val sum = onKernel(part, 0L) { writeLocal(it, temp, kind) }
+    private suspend fun write(part: Part, uri: Uri, kind: Int, quality: Int = 1): Boolean = withTemp { temp ->
+        val sum = make(part, temp, kind, quality)
         sum != 0L && withContext(Dispatchers.IO) { runCatching { deliver(temp, uri, sum) }.getOrDefault(false) }
     }
-    private fun writeLocal(handle: Long, file: File, kind: Int): Long = runCatching {
+    /** Writes a file of this [kind] and returns its checksum, or 0. */
+    private suspend fun make(part: Part, file: File, kind: Int, quality: Int): Long {
+        if (kind != Output.PDF) return onKernel(part, 0L) { writeLocal(it, file, kind, quality) }
+        val paper = onKernel(part, null) { Paper.read(it, false) } ?: return 0
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                paper.pdf(file)
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { Native.checksum(it.fd) }
+            }.getOrDefault(0L)
+        }
+    }
+    private fun writeLocal(handle: Long, file: File, kind: Int, quality: Int = 1): Long = runCatching {
         val mode = ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
-        ParcelFileDescriptor.open(file, mode).use { Native.write(handle, it.fd, kind) }
+        ParcelFileDescriptor.open(file, mode).use { Native.write(handle, it.fd, kind, quality) }
     }.getOrDefault(0L)
     private fun deliver(from: File, uri: Uri, sum: Long): Boolean {
         var regular = false
@@ -621,13 +689,28 @@ class Workspace(private val context: Context, private val settings: Settings) {
         for (part in parts) { part.autosave?.cancel(); part.autosave = null; scheduleAutosave(part) }
     }
 
-    fun exportStl(part: Part, uri: Uri) = launch {
+    fun export(part: Part, uri: Uri, output: Output, quality: Int) = launch {
         if (part.busy || part !in parts) return@launch
         part.busy = true
-        val ok = write(part, uri, Native.STL)
+        val ok = write(part, uri, output.kind, quality)
         part.busy = false
-        if (ok) part.say("STL exported") else problem = "The STL file could not be written."
+        if (ok) part.say("${output.title} exported") else problem = "The ${output.title} file could not be written."
     }
+    /** Makes a file for another app; [then] gets it. */
+    fun share(part: Part, output: Output, quality: Int, then: (File) -> Unit) = launch {
+        if (part.busy || part !in parts) return@launch
+        part.busy = true
+        val file = withContext(Dispatchers.IO) { // the one of the last time is not needed any more
+            val dir = File(context.cacheDir, SHARE_DIR)
+            dir.deleteRecursively()
+            dir.mkdirs()
+            File(dir, part.name.map { if (it.isLetterOrDigit() || it in " .-_()") it else '_' }.joinToString("").take(80).trim('.', ' ').ifEmpty { "part" } + output.extension)
+        }
+        val ok = make(part, file, output.kind, quality) != 0L
+        part.busy = false
+        if (ok) then(file) else problem = "The ${output.title} file could not be written."
+    }
+    suspend fun printCheck(part: Part, quality: Int): PrintCheck? = onKernel(part, null) { h -> Native.printCheck(h, quality).let { PrintCheck(it[0].toInt(), it[1].toInt(), it[2], it.drop(3)) } }
 
     private fun remember(uri: Uri, name: String) {
         recent.removeAll { it.uri == uri }

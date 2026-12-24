@@ -27,6 +27,9 @@ object Native {
     const val TABCAD = 0
     const val STL = 1
     const val BACKUP = 2
+    const val THREE_MF = 3
+    const val OBJ = 4
+    const val DXF = 5
 
     // history()
     const val GO_TO = 0
@@ -55,7 +58,10 @@ object Native {
     external fun newTestPart(): Long
     external fun open(fd: Int, error: Array<String?>): Long
     external fun free(doc: Long)
-    external fun write(doc: Long, fd: Int, kind: Int): Long
+    external fun write(doc: Long, fd: Int, kind: Int, quality: Int): Long
+    external fun printCheck(doc: Long, quality: Int): DoubleArray
+    external fun draw(doc: Long, command: String): String?
+    external fun plot(doc: Long, chosen: Boolean, words: Array<String?>): FloatArray
     external fun checksum(fd: Int): Long
     external fun apply(doc: Long, step: Int, spec: String, revision: Int, preview: Boolean): String?
     external fun works(doc: Long, step: Int, spec: String, revision: Int): Boolean
