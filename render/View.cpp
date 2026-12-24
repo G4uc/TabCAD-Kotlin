@@ -214,10 +214,12 @@ unsigned View::longPress() {
 // ---- drawing --------------------------------------------------------------------
 
 void View::contextCreated() {
+    Lock gl(m_gl);
     m_renderer.init();
     m_uploaded = -1;
 }
 void View::resize(int width, int height, float density) {
+    Lock gl(m_gl);
     m_px = {float(std::max(1, width)), float(std::max(1, height))};
     m_density = density;
     Lock l(m_mutex);
@@ -234,6 +236,7 @@ void View::upload() {
 }
 
 unsigned View::pick() {
+    Lock gl(m_gl);
     if (!m_renderer.ready()) return 0;
     upload();
     Request r;
@@ -256,6 +259,7 @@ unsigned View::pick() {
 }
 
 void View::draw() {
+    Lock gl(m_gl);
     if (!m_renderer.ready()) return;
     upload();
     Camera camera;

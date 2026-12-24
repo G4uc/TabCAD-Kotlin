@@ -82,7 +82,8 @@ private:
     std::int64_t m_penAt = -1000000;
     bool m_dragging = false, m_longPressed = false, m_ignoreTouch = false, m_penContact = false, m_penButtonDown = false;
 
-    // OpenGL thread only
+    // OpenGL thread only; two of them can overlap for a moment when Android replaces the window
+    std::mutex m_gl;
     SceneRenderer m_renderer;
     Vec2 m_px{1, 1};
     float m_density = 1;

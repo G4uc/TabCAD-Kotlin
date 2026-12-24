@@ -29,7 +29,7 @@ else()
   set(TABCAD_GL GLESv2 EGL)
 endif()
 target_link_libraries(tabcad_core PUBLIC
-  "$<LINK_GROUP:RESCAN,TKFillet,TKBool,TKBO,TKPrim,TKMesh,TKShHealing,TKTopAlgo,TKGeomAlgo,TKBRep,TKGeomBase,TKG3d,TKG2d,TKMath,TKernel>"
+  -Wl,--start-group TKFillet TKBool TKBO TKPrim TKMesh TKShHealing TKTopAlgo TKGeomAlgo TKBRep TKGeomBase TKG3d TKG2d TKMath TKernel -Wl,--end-group
   ${TABCAD_GL} z)
 
 if(ANDROID)

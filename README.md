@@ -9,8 +9,29 @@ Compose on top of a small C++ core.
 - Geometry: [OpenCASCADE](https://github.com/Open-Cascade-SAS/OCCT) 7.9 (LGPL-2.1 with exception)
 - UI: Kotlin, Jetpack Compose
 - 3D view: OpenGL ES 3.0
-- Android 9 or newer, arm64
+- Android 14 or newer, arm64; other versions come later
 - No permissions, no account, no telemetry, no Google Play Services
+
+## Features so far
+
+- Fusion-style layout with light and dark themes
+- Several parts open at once in tabs, automatic backup, recent files
+- Opens `.tabcad`, `.brep` and `.stl` (view only), saves `.tabcad`, exports STL
+- Edge and face selection by pen, finger or mouse, robust fillet, timeline
+- Pen hover, pen button and palm rejection through standard Android events
+
+Sketching, extrude and the other modelling tools come next.
+
+## Source
+
+- `core/`: geometry, files and history in C++17, no Android code
+- `render/`: 3D view, picking and pointer input in C++17
+- `app/`: the Android app in Kotlin
+
+The core and the 3D view also build on a Linux PC with `cmake`, OpenCASCADE and
+Mesa. The APK is built as described in `.github/workflows/android.yml`:
+`scripts/build-occt-android.sh` once per ABI, then `gradle :app:assembleRelease`
+with `TABCAD_OCCT_ROOT` set.
 
 ## License
 
