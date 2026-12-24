@@ -86,8 +86,8 @@ public:
     // "hide b1 1", "name s4 Outline", "new folder", "new component", "in b1 g1" ("in b1 -": out of it), "delete g1"
     std::string arrange(const std::string& command);
     std::string title(int step) const; // its label, or the name it was given
-    // Where the arrow of the last preview starts and points to; false when there is none
-    bool pull(gp_Pnt& at, gp_Dir& way) const { if (m_last.step.pulls) { at = m_last.step.pullAt; way = m_last.step.pullWay; } return m_last.step.pulls; }
+    // Where the arrows of the last preview start and point to
+    const std::vector<gp_Ax1>& pulls() const { return m_last.step.pulls; }
 
     const Parameters& parameters() const { return model().parameters; }
     std::string setParameter(int index, const std::string& name, const std::string& text); // behind the last one: new

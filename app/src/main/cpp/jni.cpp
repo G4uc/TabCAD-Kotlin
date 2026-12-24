@@ -215,14 +215,13 @@ FN(jstring, arrange)(JNIEnv* env, jobject, jlong h, jstring command) {
     const std::string c = str(env, command);
     return message(env, guarded([&] { return doc(h).arrange(c); }));
 }
-// The arrow of an extrusion: x, y, z and its direction, or nothing
+// The arrows of the command: x, y, z and the direction of each one, or nothing
 FN(jdoubleArray, pull)(JNIEnv* env, jobject, jlong h) {
-    gp_Pnt at;
-    gp_Dir way;
-    if (doc(h).meshOnly() || !doc(h).pull(at, way)) return nullptr;
-    const double v[6] = {at.X(), at.Y(), at.Z(), way.X(), way.Y(), way.Z()};
-    jdoubleArray a = env->NewDoubleArray(6);
-    if (a) env->SetDoubleArrayRegion(a, 0, 6, v);
+    if (doc(h).meshOnly() || doc(h).pulls().empty()) return nullptr;
+    std::vector<double> v;
+    for (const auto& p : doc(h).pulls()) { const gp_Pnt at = p.Location(); const gp_Dir way = p.Direction(); v.insert(v.end(), {at.X(), at.Y(), at.Z(), way.X(), way.Y(), way.Z()}); }
+    jdoubleArray a = env->NewDoubleArray(jsize(v.size()));
+    if (a) env->SetDoubleArrayRegion(a, 0, jsize(v.size()), v.data());
     return a;
 }
 // step, mesh only, has a body, undo, redo, sketch areas in the view

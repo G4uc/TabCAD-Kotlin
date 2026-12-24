@@ -85,6 +85,8 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
             when {
                 preview.failed -> Label(preview.error.orEmpty(), note, 12, c.warning, lines = 4)
                 form.kind == Kind.Sketch && form.step < 0 -> Label("Set the offset first when the sketch should lie above the plane.", note, 11, c.dim, lines = 3)
+                form.kind == Kind.Move -> Label("Pull an arrow or enter the distances. A face stands for its whole body.", note, 11, c.dim, lines = 3)
+                form.kind == Kind.Thread -> Label("Printed threads turn easily with a clearance of 0.1 to 0.2 mm on each part.", note, 11, c.dim, lines = 3)
                 form.active?.adds == true -> Label("Tap the sections one after the other.", note, 11, c.dim, lines = 2)
                 form.kind.roles.isNotEmpty() -> Label("Hold a finger on the screen to select more.", note, 11, c.dim, lines = 2)
             }
@@ -187,7 +189,7 @@ fun ValueRow(field: Size, text: String, parameters: List<String>, result: Double
     var choosing by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val number = Form.number(text)
-    val low = if (field.flips) -Double.MAX_VALUE else field.step.coerceAtMost(number ?: field.step)
+    val low = if (field.flips) -Double.MAX_VALUE else if (field.zero) 0.0 else field.step.coerceAtMost(number ?: field.step)
     fun change(d: Double) { if (number != null) onText(Format.number((number + d).coerceAtLeast(low))) }
     Row(Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (field.flips) Pressable({ onText(if (text.startsWith("-")) text.drop(1).removeSurrounding("(", ")") else if (number != null) "-$text" else "-($text)") }, Modifier.width(LABEL - 4.dp).height(34.dp), hint = "Flip ${field.label.lowercase()}") {

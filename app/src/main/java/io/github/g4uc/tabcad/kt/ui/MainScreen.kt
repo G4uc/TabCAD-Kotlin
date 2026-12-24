@@ -173,8 +173,8 @@ private fun Tab(part: Part, active: Boolean, onSelect: () -> Unit, onClose: () -
 }
 private val IntrinsicTab = 170.dp
 
-private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Box)
-private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Parameters)
+private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Box, Command.Thread)
+private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Move, Command.Parameters)
 private val OUTPUT = listOf(Command.Drawing, Command.Print)
 
 @Composable

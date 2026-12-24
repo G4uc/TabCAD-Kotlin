@@ -34,4 +34,17 @@ Outcome shell(const Body& in, const std::vector<TopoDS_Face>& open, double thick
 Outcome fillet(const Body& in, const std::vector<TopoDS_Edge>& edges, double radius, const std::string& step);
 Outcome chamfer(const Body& in, const std::vector<TopoDS_Edge>& edges, double distance, const std::string& step);
 
+// Moves the bodies that these faces belong to: first turned around the middle of them (degrees around X, Y and Z),
+// then shifted. With `copy` they also stay where they were.
+Outcome move(const Body& in, const std::vector<TopoDS_Face>& of, const gp_Vec& by, const gp_Vec& turn, bool copy, const std::string& step);
+gp_Pnt middleOf(const Body& in, const std::vector<TopoDS_Face>& of); // of the box around those bodies
+struct ThreadSpec {
+    double nominal = 0, pitch = 0;       // 0 = the one that fits the face, and its coarse pitch
+    bool left = false, otherEnd = false; // a part of the length starts at one end or at the other one
+    double length = 0, offset = 0;       // 0 = everything
+    double gap = 0;                      // taken from the material, so that printed parts turn easily
+};
+// Cuts a real thread into a round shaft or hole. `name` tells its size.
+Outcome thread(const Body& in, const TopoDS_Face& face, ThreadSpec spec, const std::string& step, std::string& name);
+
 } // namespace tabcad

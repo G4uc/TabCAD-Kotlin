@@ -18,7 +18,7 @@ struct Projection { int id = 0; Item edge; }; // the curve or point of the sketc
 // What the user asked for in one step
 struct Feature {
     int id = 0;
-    std::string kind; // new body box sketch extrude revolve sweep loft shell fillet chamfer
+    std::string kind; // new body box sketch extrude revolve sweep loft shell fillet chamfer move thread
     std::map<std::string, std::string> values; // expressions and choices
     std::vector<Item> items;
     bool suppressed = false;
@@ -39,9 +39,7 @@ struct Step {
     gp_Ax3 plane;                                   // sketches: where it lies,
     std::shared_ptr<const Sketch> sketch;           // the drawing with the current sizes,
     std::shared_ptr<const std::vector<Region>> regions; // and its areas
-    bool pulls = false;                             // extrusions: the arrow to pull starts here
-    gp_Pnt pullAt;
-    gp_Dir pullWay;
+    std::vector<gp_Ax1> pulls;                      // where the arrows to pull start, and their directions
     bool isSketch() const { return feature->kind == "sketch"; }
 };
 using StepPtr = std::shared_ptr<const Step>;

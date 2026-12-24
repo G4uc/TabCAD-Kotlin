@@ -16,6 +16,7 @@
 #include <iterator>
 #include <sstream>
 #include <gp_Circ.hxx>
+#include <cstdlib>
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
 
@@ -23,7 +24,7 @@ namespace tabcad {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMaxSize = 100000; // mm
-const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper"};
+const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper", "x", "y", "z", "turnx", "turny", "turnz", "gap"};
 bool replaceWord(std::string& t, const std::string& from, const std::string& to) { // true when it was there
     const auto part = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
     bool any = false;
@@ -208,6 +209,8 @@ std::string Model::label(const Feature& f, size_t count, const std::map<std::str
     if (f.kind == "extrude") return f.value("extent") == "all" ? "Extrude through all" : format("Extrude %g mm", number("distance"));
     if (f.kind == "revolve") return format("Revolve %g deg", number("angle"));
     if (f.kind == "sweep") return "Sweep";
+    if (f.kind == "move") return f.value("copy") == "1" ? "Copy" : "Move";
+    if (f.kind == "thread") return "Thread";
     if (f.kind == "loft") return "Loft";
     if (f.kind == "shell") return format("Shell %g mm", number("thickness"));
     if (f.kind == "fillet") return format("Fillet %g mm", number("radius"));
@@ -236,10 +239,15 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         n[key] = v.number;
         if (!problem.empty()) return v.number;
         if (!v.ok()) problem = v.error;
-        else if (v.number < low || v.number > high) problem = format("The %s can be from %g to %g.", key, low, high);
+        else if (v.number < low || v.number > high) {
+            static const std::map<std::string, std::string> names = {{"x", "X distance"}, {"y", "Y distance"}, {"z", "Z distance"}, {"turnx", "X angle"}, {"turny", "Y angle"}, {"turnz", "Z angle"}, {"gap", "clearance"}, {"taper", "taper angle"}};
+            const auto name = names.find(key);
+            problem = format("The %s can be from %g to %g.", name == names.end() ? key : name->second.c_str(), low, high);
+        }
         return v.number;
     };
     const std::string step = std::to_string(f.id);
+    std::string called; // the size of a thread
     const auto run = [&]() -> Outcome {
         const auto stop = [](const std::string& why) { return Outcome{{}, why}; };
         const auto edgesOf = [&](const char* role, std::vector<TopoDS_Edge>& edges) -> std::string {
@@ -297,9 +305,7 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         if (f.kind == "extrude") {
             GProp_GProps middleOf;
             BRepGProp::SurfaceProperties(faces[0].face, middleOf);
-            out.pulls = f.value("extent") != "all";
-            out.pullAt = middleOf.CentreOfMass();
-            out.pullWay = faces[0].up;
+            if (f.value("extent") != "all") out.pulls = {gp_Ax1(middleOf.CentreOfMass(), faces[0].up)};
             if (f.value("extent") == "all") {
                 const double far = reach(before, faces);
                 if (direction != "one") return extrude(before, faces, -far, far, how, step);
@@ -358,6 +364,31 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             }
             return shell(before, open, t, step);
         }
+        if (f.kind == "move" || f.kind == "thread") {
+            std::vector<TopoDS_Face> of;
+            for (const Item* i : f.with(f.kind == "move" ? "body" : "face")) {
+                of.push_back(i->name[0] == 'f' ? findFace(before, i->name.substr(2), i->near) : TopoDS_Face());
+                if (of.back().IsNull()) return stop(i->name[0] == 'f' ? "A face that this step used does not exist any more." : "Select a face of the body.");
+            }
+            if (of.empty()) return stop("Select a face of the body.");
+            if (f.kind == "move") {
+                const gp_Vec by(number("x", -kMaxSize, kMaxSize), number("y", -kMaxSize, kMaxSize), number("z", -kMaxSize, kMaxSize));
+                const gp_Vec turn(number("turnx", -360, 360), number("turny", -360, 360), number("turnz", -360, 360));
+                if (!problem.empty()) return stop(problem);
+                const gp_Pnt at = middleOf(before, of); // the view adds the distances, so that the arrows follow at once
+                out.pulls = {gp_Ax1(at, gp::DX()), gp_Ax1(at, gp::DY()), gp_Ax1(at, gp::DZ())};
+                return move(before, of, by, turn, f.value("copy") == "1", step);
+            }
+            ThreadSpec t;
+            t.nominal = std::atof(f.value("size", "0").c_str());
+            t.pitch = std::atof(f.value("pitch", "0").c_str());
+            t.left = f.value("hand") == "left";
+            t.otherEnd = f.value("start") == "1";
+            t.gap = number("gap", 0, 2);
+            if (f.value("extent") == "part") { t.length = number("length", 0.01, kMaxSize); t.offset = number("offset", 0, kMaxSize); }
+            if (!problem.empty()) return stop(problem);
+            return thread(before, of[0], t, step, called);
+        }
         if (f.kind == "fillet" || f.kind == "chamfer") {
             const char* key = f.kind == "fillet" ? "radius" : "distance";
             const double r = number(key, 0, kMaxSize);
@@ -376,6 +407,7 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         else { out.error = r.error; out.sketch = nullptr; out.regions = nullptr; }
     } else for (const auto& [k, v] : f.values) n[k] = parameters.value(v).number;
     out.label = label(f, count, n);
+    if (!called.empty()) out.label += " " + called;
     out.bodies = count && out.body.shape.IsSame(steps[count - 1]->body.shape) ? steps[count - 1]->bodies : solidsOf(out.body);
     return out;
 }

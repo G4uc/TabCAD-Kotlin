@@ -361,6 +361,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         kind.roles.firstOrNull()?.let { role ->
             var fitting = picked.filter { role.kinds and kindOf(it) != 0 }
             if (fitting.isEmpty() && role.kinds and Native.AREAS != 0 && part.areas == 1) fitting = listOf(Native.AREA_BIT or 1) // there is no other
+            if (fitting.isEmpty() && kind == Kind.Move && part.browser.count { it.kind == "body" } == 1) fitting = listOf(1) // any face stands for the only body
             next.picks[role.key] = fitting.map(Int::toString)
         }
         open(next)
@@ -388,7 +389,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         form = next
         preview = Preview()
         pull = null
-        scene.watched = next.kind == Kind.Extrude
+        scene.watched = next.kind.pulls
         trace("form ${next.kind.id} ${next.step}")
         use(next.active)
     }
@@ -475,7 +476,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
                     f.ready && !sketch -> Native.apply(doc, f.step, spec, revision, true)
                     else -> { Native.endPreview(doc); null }
                 }
-                Triple(error, expressions.mapValues { Native.evaluate(doc, it.value) }, if (f.ready && f.kind == Kind.Extrude) Native.pull(doc) else null)
+                Triple(error, expressions.mapValues { Native.evaluate(doc, it.value) }, if (f.ready && f.kind.pulls) Native.pull(doc) else null)
             } ?: return@launch
             val (error, results, arrow) = result
             f.results = results

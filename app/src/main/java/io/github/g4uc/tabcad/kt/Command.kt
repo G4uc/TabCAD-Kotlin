@@ -20,6 +20,8 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     Fillet("Fillet", "fillet", kind = Kind.Fillet),
     Chamfer("Chamfer", "chamfer", kind = Kind.Chamfer),
     Shell("Shell", "shell", kind = Kind.Shell),
+    Move("Move", "move", kind = Kind.Move),
+    Thread("Thread", "thread", kind = Kind.Thread),
     Parameters("Parameters", "fx"),
     Drawing("Drawing", "drawing"),
     Print("3D Print", "print"),
@@ -77,7 +79,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
         return when (this) {
             None -> false
             Box -> part.canEdit && !part.hasBody
-            Fillet, Chamfer, Shell -> part.canEdit && part.hasBody
+            Fillet, Chamfer, Shell, Move, Thread -> part.canEdit && part.hasBody
             Extrude, Revolve, Sweep, Loft -> part.canEdit && (part.hasBody || part.areas > 0)
             Sketch, Parameters, Save -> part.canEdit
             Drawing -> part.canEdit && part.hasBody

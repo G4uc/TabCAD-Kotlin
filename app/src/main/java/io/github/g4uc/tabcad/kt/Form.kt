@@ -10,13 +10,15 @@ class Role(val key: String, val label: String, val prompt: String, val kinds: In
 
 /** A field with a value. [shown] looks at the other values. */
 sealed class Field(val key: String, val label: String, val first: String, val shown: (Map<String, String>) -> Boolean)
-class Size(key: String, label: String, first: String, val step: Double, val unit: String = "mm", val flips: Boolean = false, shown: (Map<String, String>) -> Boolean = { true }) : Field(key, label, first, shown)
+class Size(key: String, label: String, first: String, val step: Double, val unit: String = "mm", val flips: Boolean = false, val zero: Boolean = false, shown: (Map<String, String>) -> Boolean = { true }) : Field(key, label, first, shown)
 class Choice(key: String, label: String, val options: List<Pair<String, String>>, shown: (Map<String, String>) -> Boolean = { true }) : Field(key, label, options[0].first, shown)
 
 private val PLANES = listOf("p:XY" to "XY", "p:XZ" to "XZ", "p:YZ" to "YZ")
 private val AXES = listOf("a:X" to "X", "a:Y" to "Y", "a:Z" to "Z")
 private val PROFILE = Role("profile", "Profile", "Select an area or flat face", Native.AREAS or Native.FACES)
 private val JOINING = listOf("join" to "Join", "cut" to "Cut", "intersect" to "Intersect", "new" to "New Body")
+private val THREADS = listOf("0" to "Automatic") + listOf("2", "2.5", "3", "4", "5", "6", "8", "10", "12", "14", "16", "18", "20", "24", "30", "36").map { it to "M$it" }
+private val PITCHES = listOf("0" to "Coarse") + listOf("0.4", "0.5", "0.7", "0.75", "0.8", "1", "1.25", "1.5", "1.75", "2", "2.5", "3", "3.5", "4").map { it to "$it mm" }
 private val OPERATION = Choice("operation", "Operation", JOINING)
 
 /** The steps of the timeline that have a window. Keys and values are those of Document::apply() in C++. */
@@ -47,7 +49,27 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
     Box("box", "Box", "block", emptyList(), listOf(Size("length", "Length", "60", 5.0), Size("width", "Width", "40", 5.0), Size("height", "Height", "20", 5.0))),
     Fillet("fillet", "Fillet", "fillet", listOf(Role("edge", "Edges", "Select edges or faces", Native.EDGES or Native.FACES)), listOf(Size("radius", "Radius", "2", 0.5)), "radius"),
     Chamfer("chamfer", "Chamfer", "chamfer", listOf(Role("edge", "Edges", "Select edges or faces", Native.EDGES or Native.FACES)), listOf(Size("distance", "Distance", "2", 0.5)), "distance"),
-    Shell("shell", "Shell", "shell", listOf(Role("face", "Open Faces", "Select faces to open", Native.FACES)), listOf(Size("thickness", "Thickness", "2", 0.5)), "thickness");
+    Shell("shell", "Shell", "shell", listOf(Role("face", "Open Faces", "Select faces to open", Native.FACES)), listOf(Size("thickness", "Thickness", "2", 0.5)), "thickness"),
+    Move("move", "Move/Copy", "move", listOf(Role("body", "Bodies", "Tap a body", Native.FACES)), listOf(
+        Size("x", "X Distance", "0", 1.0, flips = true),
+        Size("y", "Y Distance", "0", 1.0, flips = true),
+        Size("z", "Z Distance", "0", 1.0, flips = true),
+        Size("turnx", "X Angle", "0", 15.0, "°", flips = true),
+        Size("turny", "Y Angle", "0", 15.0, "°", flips = true),
+        Size("turnz", "Z Angle", "0", 15.0, "°", flips = true),
+        Choice("copy", "Result", listOf("0" to "Move", "1" to "Create Copy")))),
+    Thread("thread", "Thread", "thread", listOf(Role("face", "Face", "Select a round face", Native.FACES)), listOf(
+        Choice("size", "Size", THREADS),
+        Choice("pitch", "Pitch", PITCHES),
+        Choice("hand", "Direction", listOf("right" to "Right Hand", "left" to "Left Hand")),
+        Choice("extent", "Extent", listOf("all" to "Full Length", "part" to "Length")),
+        Size("length", "Length", "10", 1.0) { it["extent"] == "part" },
+        Size("offset", "Offset", "0", 1.0, zero = true) { it["extent"] == "part" },
+        Choice("start", "Start", listOf("0" to "First End", "1" to "Other End")) { it["extent"] == "part" },
+        Size("gap", "Clearance", "0", 0.05, zero = true)));
+
+    /** Has arrows in the view that change its sizes */
+    val pulls get() = this == Extrude || this == Move
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } }
 }

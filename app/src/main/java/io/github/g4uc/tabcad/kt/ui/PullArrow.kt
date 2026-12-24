@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -36,37 +37,46 @@ import kotlin.math.hypot
 import kotlin.math.roundToLong
 
 /** A size that an arrow changes. [side] is -1 when it points the other way; the end moves by [part] of the size. */
-private class Handle(val key: String, val side: Int, val part: Float)
+private class Handle(val key: String, val side: Int, val part: Float, val line: DoubleArray, val color: Color? = null) {
+    val moves get() = color != null // the line itself moves along with the body
+}
 
 /** Arrows at the ends of an extrusion. Pulling one changes the distance, like in Fusion. */
 @Composable
 fun PullArrows(work: Workspace) {
     val form = work.form ?: return
     val line = work.pull ?: return
-    if (form.kind != Kind.Extrude || form.values["extent"] == "all" || work.scene.frame < 0) return
-    val see = FloatArray(5).also { Native.viewSee(work.scene.handle, line, it) }
-    val handles = when (form.values["direction"]) {
-        "two" -> listOf(Handle("distance", 1, 1f), Handle("distance2", -1, 1f))
-        "symmetric" -> listOf(Handle("distance", 1, 0.5f))
-        else -> listOf(Handle("distance", 1, 1f))
+    if (!form.kind.pulls || form.values["extent"] == "all" || work.scene.frame < 0) return
+    val handles = when {
+        form.kind == Kind.Move -> {
+            val by = MOVES.map { valueOf(form, it.first) ?: 0.0 }
+            MOVES.mapIndexedNotNull { i, (key, color) ->
+                if (line.size < 18) null else Handle(key, 1, 1f, DoubleArray(6) { k -> line[6 * i + k] + if (k < 3) by[k] else 0.0 }, color)
+            }
+        }
+        form.values["direction"] == "two" -> listOf(Handle("distance", 1, 1f, line), Handle("distance2", -1, 1f, line))
+        form.values["direction"] == "symmetric" -> listOf(Handle("distance", 1, 0.5f, line))
+        else -> listOf(Handle("distance", 1, 1f, line))
     }
-    Box(Modifier.fillMaxSize().clipToBounds()) { for (h in handles) key(form, h.key) { PullArrow(form, h, see) } }
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        for (h in handles) key(form, h.key) { PullArrow(form, h, FloatArray(5).also { Native.viewSee(work.scene.handle, h.line, it) }) }
+    }
 }
 
 @Composable
 private fun PullArrow(form: Form, handle: Handle, see: FloatArray) {
     val c = LocalPalette.current
-    val text = form.values[handle.key].orEmpty()
-    val value = Form.number(text) ?: form.results[handle.key]?.takeIf { it.isFinite() } ?: return
+    val value = valueOf(form, handle.key) ?: return
     val long = hypot(see[2], see[3])
     val seen = long > 0.2f * see[4] // else the view looks along the arrow, and up means more
+    if (!seen && handle.moves) return // the other two arrows can be used
     val way = (if (seen) Offset(see[2] / long, see[3] / long) else Offset(0f, -1f)) * handle.side.toFloat()
     val dp = if (seen) long else see[4] // for one millimetre
-    val end = Offset(see[0], see[1]) + (if (seen) way * (value * handle.part * dp).toFloat() else Offset.Zero)
+    val end = Offset(see[0], see[1]) + (if (seen && !handle.moves) way * (value * handle.part * dp).toFloat() else Offset.Zero)
     val middle = end + way * 34f
     var held by remember { mutableStateOf<Offset?>(null) } // the place to touch stays under the finger while it pulls
     val state by rememberUpdatedState(Triple(value, way, dp))
-    val color = if (held != null) c.warning else c.accent
+    val color = if (held != null) c.warning else handle.color ?: c.accent
     Canvas(Modifier.fillMaxSize()) {
         fun at(p: Offset) = Offset(p.x.dp.toPx(), p.y.dp.toPx())
         val across = Offset(-way.y, way.x)
@@ -89,10 +99,12 @@ private fun PullArrow(form: Form, handle: Handle, see: FloatArray) {
             val raw = from + (sum.x * along.x + sum.y * along.y) / scale / handle.part
             val step = STEPS.firstOrNull { it * scale * handle.part >= 3 } ?: STEPS.last()
             val next = (raw / step).roundToLong() * step
-            if (abs(next) > 1e-6) form.values[handle.key] = Format.number(next)
+            if (handle.moves || abs(next) > 1e-6) form.values[handle.key] = Format.number(next)
         }
     })
     if (held != null) Box(Modifier.at((middle.x + 34).dp, (middle.y - 14).dp).background(c.panel, Rounded).border(1.dp, c.line, Rounded)) { Label("${Format.number(value)} mm", Modifier.padding(8.dp, 5.dp), 13) }
     LaunchedEffect(middle.x.toInt(), middle.y.toInt()) { trace("arrow ${handle.key} ${middle.x} ${middle.y} ${way.x} ${way.y} $value") }
 }
+private fun valueOf(form: Form, key: String) = Form.number(form.values[key].orEmpty()) ?: form.results[key]?.takeIf { it.isFinite() }
+private val MOVES = listOf("x" to Color(0xFFE0483E), "y" to Color(0xFF4CAF50), "z" to Color(0xFF3F7FE8))
 private val STEPS = listOf(0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0)
