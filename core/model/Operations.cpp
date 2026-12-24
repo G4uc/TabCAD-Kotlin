@@ -8,7 +8,9 @@
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
@@ -17,6 +19,7 @@
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
+#include <BRepGProp.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
@@ -30,6 +33,7 @@
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <GProp_GProps.hxx>
 #include <Geom_Circle.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <Standard_Failure.hxx>
@@ -61,6 +65,11 @@ struct Solid { TopoDS_Shape shape; FaceNames names; };
 // Runs an operation; whatever the kernel throws becomes `sorry`.
 template <class F> Outcome guarded(const char* sorry, F f) {
     try { return f(); } catch (const Standard_Failure&) { return failed(sorry); }
+}
+gp_Pnt centreOf(const TopoDS_Shape& s) {
+    GProp_GProps p;
+    BRepGProp::VolumeProperties(s, p);
+    return p.CentreOfMass();
 }
 bool sound(const TopoDS_Shape& s) { return !s.IsNull() && BRepCheck_Analyzer(s).IsValid() && volumeOf(s) > 1e-9; }
 
@@ -548,6 +557,26 @@ std::vector<std::string> owners(const Body& in, const std::vector<TopoDS_Face>& 
     }
     return keys;
 }
+// The bodies with these keys make room for `made`; the others keep their order, and so the keys of all stay the same.
+Body replaced(const Body& in, const std::vector<std::string>& gone, const Body& made) {
+    const auto keys = bodyKeys(in);
+    TopTools_IndexedMapOfShape solids, faces;
+    TopExp::MapShapes(in.shape, TopAbs_SOLID, solids);
+    TopoDS_Compound all;
+    BRep_Builder builder;
+    builder.MakeCompound(all);
+    bool placed = false;
+    const auto put = [&] { if (!placed) for (TopExp_Explorer s(made.shape, TopAbs_SOLID); s.More(); s.Next()) builder.Add(all, s.Current()); placed = true; };
+    for (size_t i = 0; i < keys.size(); ++i) if (std::find(gone.begin(), gone.end(), keys[i]) == gone.end()) builder.Add(all, solids(int(i) + 1)); else put();
+    put();
+    FaceNames known;
+    known.add(in);
+    known.add(made);
+    Body out{onlySolids(all), {}};
+    TopExp::MapShapes(out.shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) { const auto* n = known.find(faces(i)); out.names.push_back(n ? *n : "0:?"); }
+    return out;
+}
 Body only(const Body& in, const std::vector<std::string>& keys) {
     std::vector<std::string> others;
     for (const auto& k : bodyKeys(in)) if (std::find(keys.begin(), keys.end(), k) == keys.end()) others.push_back(k);
@@ -664,7 +693,123 @@ Outcome move(const Body& in, const std::vector<TopoDS_Face>& of, const gp_Vec& b
         for (int i = 1; i <= faces.Extent(); ++i) names.set(moved.ModifiedShape(faces(i)), copy ? step + ":" + shortened(moving.names[size_t(i - 1)]) : moving.names[size_t(i - 1)]);
         if (!sound(moved.Shape())) return failed("This body cannot be moved.");
         const Body there = nameBody(onlySolids(moved.Shape()), names, {}, step);
-        return {together(copy ? in : without(in, keys), there), {}};
+        return {copy ? together(in, there) : replaced(in, keys, there), {}};
+    });
+}
+Outcome repeat(const Body& in, const std::vector<TopoDS_Face>& of, const std::vector<gp_Trsf>& places, bool join, const std::string& step) {
+    const char* sorry = "The copies cannot be made.";
+    if (in.empty() || of.empty()) return failed("Select a body first.");
+    return guarded(sorry, [&]() -> Outcome {
+        const auto keys = owners(in, of);
+        const Body one = only(in, keys);
+        if (one.empty()) return failed("Select a body first.");
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(one.shape, TopAbs_FACE, faces);
+        std::vector<Solid> copies;
+        TopoDS_Compound all;
+        BRep_Builder builder;
+        builder.MakeCompound(all);
+        FaceNames names;
+        for (size_t k = 0; k < places.size(); ++k) {
+            BRepBuilderAPI_Transform moved(one.shape, places[k], Standard_True);
+            const auto called = [&](int i) { return step + ":" + std::to_string(k + 2) + "." + shortened(one.names[size_t(i - 1)]); };
+            for (TopExp_Explorer s(moved.Shape(), TopAbs_SOLID); s.More(); s.Next()) {
+                Solid copy{s.Current(), {}};
+                if (volumeOf(copy.shape) < 0) copy.shape.Reverse(); // a mirrored one
+                if (!sound(copy.shape)) return failed(sorry);
+                if (join) for (int i = 1; i <= faces.Extent(); ++i) copy.names.set(moved.ModifiedShape(faces(i)), called(i));
+                builder.Add(all, copy.shape);
+                copies.push_back(std::move(copy));
+            }
+            if (!join) for (int i = 1; i <= faces.Extent(); ++i) names.set(moved.ModifiedShape(faces(i)), called(i));
+        }
+        if (copies.empty()) return failed(sorry);
+        if (!join) return {together(in, nameBody(onlySolids(all), names, {}, step)), {}};
+        const Outcome joined = combine(one, copies, Combine::Join, step, one.shape);
+        return joined.ok() ? Outcome{replaced(in, keys, joined.body), {}} : joined;
+    });
+}
+Outcome combineBodies(const Body& in, const TopoDS_Face& target, const std::vector<TopoDS_Face>& tools, Combine how, bool keep, const std::string& step) {
+    if (in.empty() || target.IsNull()) return failed("Select the target body.");
+    return guarded("The bodies cannot be combined.", [&]() -> Outcome {
+        const auto aim = owners(in, {target});
+        auto others = owners(in, tools);
+        others.erase(std::remove_if(others.begin(), others.end(), [&](const std::string& k) { return k == aim.at(0); }), others.end());
+        if (others.empty()) return failed("Select another body as the tool.");
+        const Body with = only(in, others);
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(with.shape, TopAbs_FACE, faces);
+        std::vector<Solid> made;
+        for (TopExp_Explorer s(with.shape, TopAbs_SOLID); s.More(); s.Next()) {
+            Solid tool{s.Current(), {}};
+            for (TopExp_Explorer f(s.Current(), TopAbs_FACE); f.More(); f.Next()) {
+                const std::string& name = with.names[size_t(faces.FindIndex(f.Current()) - 1)];
+                tool.names.set(f.Current(), keep ? step + ":" + shortened(name) : name);
+            }
+            made.push_back(std::move(tool));
+        }
+        const Body body = only(in, aim);
+        const Outcome done = combine(body, made, how, step, body.shape);
+        if (!done.ok()) return done;
+        if (how == Combine::Join && bodyKeys(done.body).size() > others.size()) return failed("The bodies do not touch each other.");
+        const Body rest = keep ? in : without(in, others);
+        return {replaced(rest, owners(rest, {target}), done.body), {}};
+    });
+}
+Outcome split(const Body& in, const std::vector<TopoDS_Face>& of, const gp_Ax3& plane, const std::string& step) {
+    const char* sorry = "This body cannot be split here.";
+    if (in.empty() || of.empty()) return failed("Select a body first.");
+    return guarded(sorry, [&]() -> Outcome {
+        const auto keys = owners(in, of), every = bodyKeys(in);
+        Bnd_Box box;
+        BRepBndLib::Add(in.shape, box);
+        const gp_Pnt low = box.CornerMin(), high = box.CornerMax(), centre((low.XYZ() + high.XYZ()) / 2);
+        const double reach = low.Distance(high) + 1;
+        // A piece of the plane that is larger than everything, beside the bodies also when its origin is far away
+        const gp_Pln cut(gp_Ax3(centre.Translated(gp_Vec(plane.Direction()) * -gp_Vec(plane.Location(), centre).Dot(gp_Vec(plane.Direction()))), plane.Direction(), plane.XDirection()));
+        const TopoDS_Face knife = BRepBuilderAPI_MakeFace(cut, -reach, reach, -reach, reach).Face();
+        TopTools_IndexedMapOfShape solids;
+        TopExp::MapShapes(in.shape, TopAbs_SOLID, solids);
+        TopoDS_Compound all;
+        BRep_Builder builder;
+        builder.MakeCompound(all);
+        FaceNames names;
+        bool any = false;
+        for (int i = 1; i <= solids.Extent(); ++i) {
+            const auto stays = [&] { builder.Add(all, solids(i)); };
+            if (std::find(keys.begin(), keys.end(), every[size_t(i - 1)]) == keys.end()) { stays(); continue; }
+            BRepAlgoAPI_Splitter op;
+            TopTools_ListOfShape on, with;
+            on.Append(solids(i));
+            with.Append(knife);
+            op.SetArguments(on);
+            op.SetTools(with);
+            op.Build();
+            if (!op.IsDone() || op.HasErrors()) return failed(sorry);
+            std::vector<TopoDS_Shape> pieces;
+            for (TopExp_Explorer s(op.Shape(), TopAbs_SOLID); s.More(); s.Next()) pieces.push_back(s.Current());
+            if (pieces.size() < 2) { stays(); continue; }
+            FaceNames old;
+            follow(op, in, old);
+            double sum = 0;
+            for (const auto& p : pieces) { // the pieces share the wall between them until each one gets a copy
+                BRepBuilderAPI_Copy copy(p);
+                const TopoDS_Shape own = copy.Shape();
+                if (!sound(own)) return failed(sorry);
+                sum += volumeOf(own);
+                const bool over = gp_Vec(cut.Location(), centreOf(own)).Dot(gp_Vec(plane.Direction())) > 0;
+                for (TopExp_Explorer f(p, TopAbs_FACE); f.More(); f.Next()) {
+                    const std::string* name = old.find(f.Current());
+                    names.set(copy.ModifiedShape(f.Current()), name ? *name : step + (over ? ":over" : ":under"));
+                }
+                builder.Add(all, own);
+            }
+            if (std::abs(sum - volumeOf(solids(i))) > 1e-6 * sum) return failed(sorry);
+            any = true;
+        }
+        if (!any) return failed("The plane does not go through the body.");
+        names.add(in);
+        return {nameBody(all, names, {}, step), {}};
     });
 }
 Outcome thread(const Body& in, const TopoDS_Face& face, ThreadSpec spec, const std::string& step, std::string& name) {

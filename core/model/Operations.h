@@ -3,6 +3,7 @@
 #include "core/sketch/Regions.h"
 #include <gp_Ax1.hxx>
 #include <gp_Ax3.hxx>
+#include <gp_Trsf.hxx>
 
 namespace tabcad {
 
@@ -38,6 +39,12 @@ Outcome chamfer(const Body& in, const std::vector<TopoDS_Edge>& edges, double di
 // then shifted. With `copy` they also stay where they were.
 Outcome move(const Body& in, const std::vector<TopoDS_Face>& of, const gp_Vec& by, const gp_Vec& turn, bool copy, const std::string& step);
 gp_Pnt middleOf(const Body& in, const std::vector<TopoDS_Face>& of); // of the box around those bodies
+// Copies of the bodies that these faces belong to, one at each of `places`: bodies of their own, or joined with them.
+Outcome repeat(const Body& in, const std::vector<TopoDS_Face>& of, const std::vector<gp_Trsf>& places, bool join, const std::string& step);
+// Joins, cuts or intersects whole bodies. With `keep` the tools also stay as they were.
+Outcome combineBodies(const Body& in, const TopoDS_Face& target, const std::vector<TopoDS_Face>& tools, Combine how, bool keep, const std::string& step);
+// Cuts the bodies in two along a plane; both sides stay.
+Outcome split(const Body& in, const std::vector<TopoDS_Face>& of, const gp_Ax3& plane, const std::string& step);
 struct ThreadSpec {
     double nominal = 0, pitch = 0;       // 0 = the one that fits the face, and its coarse pitch
     bool left = false, otherEnd = false; // a part of the length starts at one end or at the other one

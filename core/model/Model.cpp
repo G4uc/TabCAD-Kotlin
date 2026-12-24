@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <iterator>
 #include <sstream>
+#include <gp_Ax2.hxx>
 #include <gp_Circ.hxx>
 #include <cstdlib>
 #include <gp_Cylinder.hxx>
@@ -24,7 +25,8 @@ namespace tabcad {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMaxSize = 100000; // mm
-const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper", "x", "y", "z", "turnx", "turny", "turnz", "gap"};
+constexpr int kMostCopies = 200; // bodies in one pattern, so that a tablet can still hold them
+const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper", "x", "y", "z", "turnx", "turny", "turnz", "gap", "count", "count2"};
 bool replaceWord(std::string& t, const std::string& from, const std::string& to) { // true when it was there
     const auto part = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
     bool any = false;
@@ -46,6 +48,7 @@ bool split(const std::string& name, int& step, std::string& rest) {
     rest = name.substr(colon + 1);
     return true;
 }
+const char* const kNoFace = "A face that this step used does not exist any more.";
 Combine combineOf(const std::string& o) { return o == "cut" ? Combine::Cut : o == "intersect" ? Combine::Intersect : o == "new" ? Combine::NewBody : Combine::Join; }
 double reach(const Body& body, const std::vector<ProfileFace>& profiles) { // farther than anything there is
     Bnd_Box box;
@@ -147,22 +150,40 @@ bool project(Sketch& s, const gp_Ax3& plane, const TopoDS_Edge& edge, int& id) {
 std::string Model::locate(const Feature& f, const Body& body, Step& out) const {
     const auto on = f.with("plane");
     if (on.empty()) return "Select a plane or a flat face.";
-    const std::string& name = on[0]->name;
     gp_Ax3 plane;
-    if (name == "p:XY") plane = gp_Ax3(gp_Pnt(), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
-    else if (name == "p:XZ") plane = gp_Ax3(gp_Pnt(), gp_Dir(0, -1, 0), gp_Dir(1, 0, 0));
-    else if (name == "p:YZ") plane = gp_Ax3(gp_Pnt(), gp_Dir(1, 0, 0), gp_Dir(0, 1, 0));
-    else {
-        const TopoDS_Face face = findFace(body, name.substr(2), on[0]->near);
-        ProfileFace p;
-        if (face.IsNull()) return "The face of this sketch does not exist any more.";
-        if (!profileFace(body, face, p)) return "A sketch needs a flat face.";
-        plane = facePlane(middle(face), p.up);
-    }
+    if (const auto e = planeOf(*on[0], body, steps.size(), plane); !e.empty()) return e == kNoFace ? "The face of this sketch does not exist any more." : e;
     const Value offset = parameters.value(f.value("offset", "0"));
     if (!offset.ok()) return offset.error;
     plane.SetLocation(plane.Location().Translated(gp_Vec(plane.Direction()) * offset.number));
     out.plane = plane;
+    return {};
+}
+
+std::string Model::planeOf(const Item& item, const Body& body, size_t count, gp_Ax3& plane) const {
+    const std::string& name = item.name;
+    if (name == "p:XY") plane = gp_Ax3(gp_Pnt(), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
+    else if (name == "p:XZ") plane = gp_Ax3(gp_Pnt(), gp_Dir(0, -1, 0), gp_Dir(1, 0, 0));
+    else if (name == "p:YZ") plane = gp_Ax3(gp_Pnt(), gp_Dir(1, 0, 0), gp_Dir(0, 1, 0));
+    else {
+        if (name[0] == 'c') { // upright on the sketch, through a line of it
+            int id = 0;
+            std::string rest;
+            const int at = split(name, id, rest) ? find(id) : -1;
+            const SketchCurve* c = at < 0 || size_t(at) >= count || !steps[size_t(at)]->sketch ? nullptr : steps[size_t(at)]->sketch->curve(std::atoi(rest.c_str()));
+            if (!c) return "The line that this step used does not exist any more.";
+            if (c->kind != CurveKind::Line) return "Select a straight line, a plane or a flat face.";
+            const Step& s = *steps[size_t(at)];
+            const gp_Pnt a = place(s.plane, s.sketch->at(c->a)), b = place(s.plane, s.sketch->at(c->b));
+            if (a.Distance(b) < 1e-7) return "This line is too short.";
+            plane = gp_Ax3(a, gp_Dir(gp_Vec(s.plane.Direction()).Crossed(gp_Vec(a, b))), gp_Dir(gp_Vec(a, b)));
+            return {};
+        }
+        const TopoDS_Face face = name[0] == 'f' ? findFace(body, name.substr(2), item.near) : TopoDS_Face();
+        ProfileFace p;
+        if (face.IsNull()) return kNoFace;
+        if (!profileFace(body, face, p)) return "A flat face is needed here.";
+        plane = facePlane(middle(face), p.up);
+    }
     return {};
 }
 
@@ -211,6 +232,11 @@ std::string Model::label(const Feature& f, size_t count, const std::map<std::str
     if (f.kind == "sweep") return "Sweep";
     if (f.kind == "move") return f.value("copy") == "1" ? "Copy" : "Move";
     if (f.kind == "thread") return "Thread";
+    if (f.kind == "mirror") return "Mirror";
+    if (f.kind == "combine") return "Combine";
+    if (f.kind == "split") return "Split Body";
+    if (f.kind == "rectangular") return "Rectangular Pattern";
+    if (f.kind == "circular") return "Circular Pattern";
     if (f.kind == "loft") return "Loft";
     if (f.kind == "shell") return format("Shell %g mm", number("thickness"));
     if (f.kind == "fillet") return format("Fillet %g mm", number("radius"));
@@ -240,7 +266,7 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         if (!problem.empty()) return v.number;
         if (!v.ok()) problem = v.error;
         else if (v.number < low || v.number > high) {
-            static const std::map<std::string, std::string> names = {{"x", "X distance"}, {"y", "Y distance"}, {"z", "Z distance"}, {"turnx", "X angle"}, {"turny", "Y angle"}, {"turnz", "Z angle"}, {"gap", "clearance"}, {"taper", "taper angle"}};
+            static const std::map<std::string, std::string> names = {{"x", "X distance"}, {"y", "Y distance"}, {"z", "Z distance"}, {"turnx", "X angle"}, {"turny", "Y angle"}, {"turnz", "Z angle"}, {"gap", "clearance"}, {"count", "quantity"}, {"count2", "second quantity"}, {"taper", "taper angle"}};
             const auto name = names.find(key);
             problem = format("The %s can be from %g to %g.", name == names.end() ? key : name->second.c_str(), low, high);
         }
@@ -271,6 +297,27 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
                     if (e.IsNull()) return "An edge that this step used does not exist any more.";
                     add(e);
                 }
+            }
+            return {};
+        };
+        const auto axisOf = [&](const char* role, gp_Ax1& axis) -> std::string {
+            const auto picked = f.with(role);
+            if (picked.empty()) return "Select an axis.";
+            const std::string& name = picked[0]->name;
+            if (name[0] == 'a') axis = gp_Ax1(gp_Pnt(), name == "a:X" ? gp_Dir(1, 0, 0) : name == "a:Y" ? gp_Dir(0, 1, 0) : gp_Dir(0, 0, 1));
+            else if (name[0] == 'f') {
+                const TopoDS_Face face = findFace(before, name.substr(2), picked[0]->near);
+                if (face.IsNull()) return "The axis of this step does not exist any more.";
+                const BRepAdaptor_Surface s(face);
+                if (s.GetType() != GeomAbs_Cylinder) return "Select a straight line or a round face as the axis.";
+                axis = s.Cylinder().Axis();
+            } else {
+                std::vector<TopoDS_Edge> e;
+                if (const auto why = edgesOf(role, e); !why.empty()) return why;
+                const BRepAdaptor_Curve c(e[0]);
+                if (c.GetType() == GeomAbs_Line) axis = gp_Ax1(c.Value(c.FirstParameter()), c.Line().Direction());
+                else if (c.GetType() == GeomAbs_Circle) axis = c.Circle().Axis();
+                else return "Select a straight line as the axis.";
             }
             return {};
         };
@@ -320,25 +367,8 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         if (f.kind == "revolve") {
             const double a = number("angle", -360, 360);
             if (!problem.empty()) return stop(problem);
-            const auto picked = f.with("axis");
-            if (picked.empty()) return stop("Select an axis.");
             gp_Ax1 axis;
-            const std::string& name = picked[0]->name;
-            if (name[0] == 'a') axis = gp_Ax1(gp_Pnt(), name == "a:X" ? gp_Dir(1, 0, 0) : name == "a:Y" ? gp_Dir(0, 1, 0) : gp_Dir(0, 0, 1));
-            else if (name[0] == 'f') {
-                const TopoDS_Face face = findFace(before, name.substr(2), picked[0]->near);
-                if (face.IsNull()) return stop("The axis of this step does not exist any more.");
-                const BRepAdaptor_Surface s(face);
-                if (s.GetType() != GeomAbs_Cylinder) return stop("Select a straight line or a round face as the axis.");
-                axis = s.Cylinder().Axis();
-            } else {
-                std::vector<TopoDS_Edge> e;
-                if (const auto why = edgesOf("axis", e); !why.empty()) return stop(why);
-                const BRepAdaptor_Curve c(e[0]);
-                if (c.GetType() == GeomAbs_Line) axis = gp_Ax1(c.Value(c.FirstParameter()), c.Line().Direction());
-                else if (c.GetType() == GeomAbs_Circle) axis = c.Circle().Axis();
-                else return stop("Select a straight line as the axis.");
-            }
+            if (const auto why = axisOf("axis", axis); !why.empty()) return stop(why);
             return revolve(before, faces, axis, direction == "symmetric" ? -a / 2 : 0, direction == "symmetric" ? a / 2 : a, how, step);
         }
         if (f.kind == "sweep") {
@@ -364,13 +394,76 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             }
             return shell(before, open, t, step);
         }
+        const auto facesOf = [&](const char* role, std::vector<TopoDS_Face>& of) -> std::string {
+            for (const Item* i : f.with(role)) {
+                of.push_back(i->name[0] == 'f' ? findFace(before, i->name.substr(2), i->near) : TopoDS_Face());
+                if (of.back().IsNull()) return i->name[0] == 'f' ? kNoFace : "Select a face of the body.";
+            }
+            return of.empty() ? "Select a face of the body." : "";
+        };
+        if (f.kind == "combine") {
+            std::vector<TopoDS_Face> target, tools;
+            if (const auto why = facesOf("target", target); !why.empty()) return stop(f.with("target").empty() ? "Select the target body." : why);
+            if (const auto why = facesOf("tool", tools); !why.empty()) return stop(f.with("tool").empty() ? "Select another body as the tool." : why);
+            return combineBodies(before, target[0], tools, how == Combine::NewBody ? Combine::Join : how, f.value("keep") == "1", step);
+        }
+        if (f.kind == "split" || f.kind == "mirror") {
+            std::vector<TopoDS_Face> of;
+            if (const auto why = facesOf("body", of); !why.empty()) return stop(why);
+            const auto on = f.with("plane");
+            gp_Ax3 plane;
+            if (on.empty()) return stop("Select a plane, a flat face or a line of a sketch.");
+            if (const auto why = planeOf(*on[0], before, count, plane); !why.empty()) return stop(why);
+            const double offset = f.value("offset").empty() ? 0 : number("offset", -kMaxSize, kMaxSize);
+            if (!problem.empty()) return stop(problem);
+            plane.SetLocation(plane.Location().Translated(gp_Vec(plane.Direction()) * offset));
+            if (f.kind == "split") return split(before, of, plane, step);
+            gp_Trsf t;
+            t.SetMirror(gp_Ax2(plane.Location(), plane.Direction()));
+            return repeat(before, of, {t}, how == Combine::Join, step);
+        }
+        if (f.kind == "rectangular" || f.kind == "circular") {
+            std::vector<TopoDS_Face> of;
+            if (const auto why = facesOf("body", of); !why.empty()) return stop(why);
+            const auto quantity = [&](const char* key) {
+                if (f.value(key).empty()) return 1;
+                const double v = number(key, 1, kMostCopies);
+                if (problem.empty() && std::abs(v - std::round(v)) > 1e-6) problem = "The quantity must be a whole number.";
+                return problem.empty() ? int(std::lround(v)) : 1;
+            };
+            gp_Ax1 axis;
+            if (const auto why = axisOf("axis", axis); !why.empty()) return stop(f.kind == "circular" || !f.with("axis").empty() ? why : "Select a direction.");
+            const int n1 = quantity("count");
+            std::vector<gp_Trsf> places;
+            if (f.kind == "circular") {
+                const double angle = number("angle", -360, 360);
+                if (!problem.empty()) return stop(problem);
+                if (n1 < 2) return stop("The quantity must be at least 2.");
+                if (std::abs(angle) < 1e-6) return stop("The copies would be at the same place.");
+                const double by = std::abs(angle) > 360 - 1e-6 ? angle / n1 : angle / (n1 - 1); // a full turn ends where it began
+                for (int i = 1; i < n1; ++i) { gp_Trsf t; t.SetRotation(axis, by * i * kPi / 180); places.push_back(t); }
+            } else {
+                const int n2 = quantity("count2");
+                double d1 = n1 > 1 ? number("distance", -kMaxSize, kMaxSize) : 0, d2 = n2 > 1 ? number("distance2", -kMaxSize, kMaxSize) : 0;
+                if (!problem.empty()) return stop(problem);
+                if (n1 * n2 < 2) return stop("The quantity must be at least 2.");
+                if (n1 * n2 > kMostCopies) return stop(format("There can be up to %d bodies.", kMostCopies));
+                if ((n1 > 1 && std::abs(d1) < 1e-6) || (n2 > 1 && std::abs(d2) < 1e-6)) return stop("The copies would be at the same place.");
+                if (f.value("spacing") == "extent") { d1 /= std::max(1, n1 - 1); d2 /= std::max(1, n2 - 1); }
+                gp_Dir way = axis.Direction(), other = way.IsParallel(gp::DZ(), 1e-6) ? gp::DX() : gp_Dir(gp_Vec(gp::DZ()).Crossed(gp_Vec(way))); // beside the first one
+                if (!f.with("axis2").empty()) {
+                    gp_Ax1 second;
+                    if (const auto why = axisOf("axis2", second); !why.empty()) return stop(why);
+                    other = second.Direction();
+                    if (n1 > 1 && n2 > 1 && way.IsParallel(other, 1e-6)) return stop("The two directions must be different.");
+                }
+                for (int j = 0; j < n2; ++j) for (int i = 0; i < n1; ++i) if (i || j) { gp_Trsf t; t.SetTranslation(gp_Vec(way) * (d1 * i) + gp_Vec(other) * (d2 * j)); places.push_back(t); }
+            }
+            return repeat(before, of, places, how == Combine::Join, step);
+        }
         if (f.kind == "move" || f.kind == "thread") {
             std::vector<TopoDS_Face> of;
-            for (const Item* i : f.with(f.kind == "move" ? "body" : "face")) {
-                of.push_back(i->name[0] == 'f' ? findFace(before, i->name.substr(2), i->near) : TopoDS_Face());
-                if (of.back().IsNull()) return stop(i->name[0] == 'f' ? "A face that this step used does not exist any more." : "Select a face of the body.");
-            }
-            if (of.empty()) return stop("Select a face of the body.");
+            if (const auto why = facesOf(f.kind == "move" ? "body" : "face", of); !why.empty()) return stop(why);
             if (f.kind == "move") {
                 const gp_Vec by(number("x", -kMaxSize, kMaxSize), number("y", -kMaxSize, kMaxSize), number("z", -kMaxSize, kMaxSize));
                 const gp_Vec turn(number("turnx", -360, 360), number("turny", -360, 360), number("turnz", -360, 360));

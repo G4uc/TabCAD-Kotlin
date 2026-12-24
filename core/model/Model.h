@@ -18,7 +18,7 @@ struct Projection { int id = 0; Item edge; }; // the curve or point of the sketc
 // What the user asked for in one step
 struct Feature {
     int id = 0;
-    std::string kind; // new body box sketch extrude revolve sweep loft shell fillet chamfer move thread
+    std::string kind; // new body box sketch extrude revolve sweep loft shell fillet chamfer move thread mirror rectangular circular combine split
     std::map<std::string, std::string> values; // expressions and choices
     std::vector<Item> items;
     bool suppressed = false;
@@ -62,6 +62,7 @@ struct Model {
 private:
     std::vector<double> numbers(const Feature& f) const;
     std::string label(const Feature& f, size_t count, const std::map<std::string, double>& numbers) const;
+    std::string planeOf(const Item& item, const Body& body, size_t count, gp_Ax3& plane) const; // of a plane, a flat face or a line of a sketch
     std::string locate(const Feature& f, const Body& body, Step& out) const;
     std::string profiles(const Feature& f, const Body& body, size_t count, bool separate, std::vector<ProfileFace>& out) const;
 };
