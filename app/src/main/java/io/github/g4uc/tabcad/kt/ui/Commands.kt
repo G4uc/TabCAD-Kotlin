@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,10 +16,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,8 +52,8 @@ import io.github.g4uc.tabcad.kt.Choice
 import io.github.g4uc.tabcad.kt.Command
 import io.github.g4uc.tabcad.kt.Form
 import io.github.g4uc.tabcad.kt.Format
-import io.github.g4uc.tabcad.kt.Limit
 import io.github.g4uc.tabcad.kt.Kind
+import io.github.g4uc.tabcad.kt.Limit
 import io.github.g4uc.tabcad.kt.Role
 import io.github.g4uc.tabcad.kt.Scene3D
 import io.github.g4uc.tabcad.kt.Size
@@ -73,25 +76,27 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
         BackHandler(onBack = cancel)
         Panel(modifier.width(286.dp)) {
             Heading((if (form.step >= 0) "EDIT " else "") + if (form.kind == Kind.Sketch && form.step < 0) "CREATE SKETCH" else form.kind.title.uppercase())
-            for (role in form.kind.roles) PickRow(work, form, role)
-            for (field in form.kind.fields) {
-                if (!field.shown(form.values)) continue
-                val text = form.values[field.key] ?: field.first
-                if (field is Size) ValueRow(field, text, work.current?.parameters.orEmpty().map { it.name }, form.results[field.key], preview.failed && field.key == form.kind.limit, ok) { form.values[field.key] = it }
-                else if (field is Choice) ChoiceRow(field, text) { form.values[field.key] = it }
+            Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) {
+                for (role in form.kind.roles) PickRow(work, form, role)
+                for (field in form.kind.fields) {
+                    if (!field.shown(form.values)) continue
+                    val text = form.values[field.key] ?: field.first
+                    if (field is Size) ValueRow(field, text, work.current?.parameters.orEmpty().map { it.name }, form.results[field.key], preview.failed && field.key == form.kind.limit, ok) { form.values[field.key] = it }
+                    else if (field is Choice) ChoiceRow(field, text) { form.values[field.key] = it }
+                }
+                val note = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)
+                val largest = preview.largest
+                when {
+                    preview.failed -> Label(preview.error.orEmpty(), note, 12, c.warning, lines = 4)
+                    form.kind == Kind.Sketch && form.step < 0 -> Label("Set the offset first when the sketch should lie above the plane.", note, 11, c.dim, lines = 3)
+                    form.kind == Kind.Move -> Label("Pull an arrow or enter the distances. A face stands for its whole body.", note, 11, c.dim, lines = 3)
+                    form.kind == Kind.Thread -> Label("Printed threads turn easily with a clearance of 0.1 to 0.2 mm on each part.", note, 11, c.dim, lines = 3)
+                    form.active?.adds == true -> Label("Tap the sections one after the other.", note, 11, c.dim, lines = 2)
+                    form.kind.roles.isNotEmpty() -> Label("Hold a finger on the screen to select more.", note, 11, c.dim, lines = 2)
+                }
+                if (preview.failed && preview.searching) Label("Looking for the largest value…", note, 11, c.dim)
+                if (preview.failed && largest != null) DialogButton("Use the largest: ${Limit.shown(largest)} mm", { form.kind.limit?.let { form.values[it] = Limit.text(largest) } }, note.fillMaxWidth())
             }
-            val note = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)
-            val largest = preview.largest
-            when {
-                preview.failed -> Label(preview.error.orEmpty(), note, 12, c.warning, lines = 4)
-                form.kind == Kind.Sketch && form.step < 0 -> Label("Set the offset first when the sketch should lie above the plane.", note, 11, c.dim, lines = 3)
-                form.kind == Kind.Move -> Label("Pull an arrow or enter the distances. A face stands for its whole body.", note, 11, c.dim, lines = 3)
-                form.kind == Kind.Thread -> Label("Printed threads turn easily with a clearance of 0.1 to 0.2 mm on each part.", note, 11, c.dim, lines = 3)
-                form.active?.adds == true -> Label("Tap the sections one after the other.", note, 11, c.dim, lines = 2)
-                form.kind.roles.isNotEmpty() -> Label("Hold a finger on the screen to select more.", note, 11, c.dim, lines = 2)
-            }
-            if (preview.failed && preview.searching) Label("Looking for the largest value…", note, 11, c.dim)
-            if (preview.failed && largest != null) DialogButton("Use the largest: ${Limit.shown(largest)} mm", { form.kind.limit?.let { form.values[it] = Limit.text(largest) } }, note.fillMaxWidth())
             Row(Modifier.align(Alignment.End).padding(12.dp), Arrangement.spacedBy(8.dp)) {
                 DialogButton(if (work.current?.busy == true) "Working…" else "OK", ok, primary = true, enabled = form.ready && !preview.failed && work.current?.canEdit == true)
                 DialogButton("Cancel", cancel)

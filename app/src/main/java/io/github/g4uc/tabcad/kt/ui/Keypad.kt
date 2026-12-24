@@ -38,6 +38,8 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -51,6 +53,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import io.github.g4uc.tabcad.kt.Form
+import io.github.g4uc.tabcad.kt.trace
 
 /**
  * A field for a number or an expression. It has its own small keypad beside it, so the keyboard of Android stays
@@ -116,14 +119,14 @@ internal fun NumberField(text: String, onText: (String) -> Unit, name: String, m
         if (unit.isNotEmpty() && (text.isEmpty() || Form.number(text) != null)) Label(unit, Modifier.align(Alignment.CenterEnd).padding(end = 6.dp), 11, c.dim)
         if (has) {
             BackHandler { focus.clearFocus() }
-            Keypad(if (Form.number(text) == null) shown(text) else "", parameters, ::put, ::insert, ::back, ::flip, onLetters, onDone)
+            Keypad(shown(text), parameters, ::put, ::insert, ::back, ::flip, onLetters, onDone)
         }
     }
 }
 private fun shown(text: String) = text.replace('*', '×').replace('/', '÷')
 
 @Composable
-private fun Keypad(long: String, parameters: List<String>, put: (Char) -> Unit, insert: (String) -> Unit, back: () -> Unit, flip: () -> Unit, letters: () -> Unit, done: () -> Unit) {
+private fun Keypad(text: String, parameters: List<String>, put: (Char) -> Unit, insert: (String) -> Unit, back: () -> Unit, flip: () -> Unit, letters: () -> Unit, done: () -> Unit) {
     val c = LocalPalette.current
     val gap = with(LocalDensity.current) { 14.dp.roundToPx() }
     val place = remember(gap) {
@@ -155,8 +158,9 @@ private fun Keypad(long: String, parameters: List<String>, put: (Char) -> Unit, 
         }
     }
     Popup(place, properties = PopupProperties(focusable = false)) {
-        Column(Modifier.shadow(6.dp, Rounded).background(c.panel, Rounded).border(1.dp, c.line, Rounded).pointerInput(Unit) {}.padding(6.dp), Arrangement.spacedBy(5.dp)) {
-            if (long.isNotEmpty()) Label(long, Modifier.width(325.dp).padding(horizontal = 6.dp, vertical = 3.dp), 14, lines = 2)
+        Column(Modifier.onGloballyPositioned { val p = it.positionOnScreen(); trace("keypad at ${p.x.toInt()} ${p.y.toInt()}") }.shadow(6.dp, Rounded).background(c.panel, Rounded).border(1.dp, c.line, Rounded).pointerInput(Unit) {}.padding(6.dp), Arrangement.spacedBy(5.dp)) {
+            // The whole expression, which is too long for the field. The line is always there, so that the keys stay where they are.
+            Box(Modifier.width(325.dp).height(24.dp).padding(horizontal = 6.dp), Alignment.CenterEnd) { Row(Modifier.horizontalScroll(rememberScrollState(), enabled = false, reverseScrolling = true)) { Label(text, size = 15) } }
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 for (column in COLUMNS) Column(verticalArrangement = Arrangement.spacedBy(5.dp)) { for (k in column) Key(k, if (k == '!') 97 else 46) }
             }

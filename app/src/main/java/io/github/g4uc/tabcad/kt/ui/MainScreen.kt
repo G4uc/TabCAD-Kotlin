@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.g4uc.tabcad.kt.Command
+import io.github.g4uc.tabcad.kt.Kind
 import io.github.g4uc.tabcad.kt.Output
 import io.github.g4uc.tabcad.kt.Part
 import io.github.g4uc.tabcad.kt.Settings
@@ -230,11 +231,12 @@ fun Group(title: String, tools: @Composable () -> Unit) {
 @Composable
 private fun BoxScope.CubeAndCommand(work: Workspace) {
     val scene = work.scene
-    Column(Modifier.align(Alignment.TopEnd).padding(8.dp), horizontalAlignment = Alignment.End) {
-        Box(Modifier.size(124.dp).pointerInput(Unit) {}) {
-            ViewCube(scene, Modifier.align(Alignment.Center))
-            IconButton("home", "Home view", scene::fit, size = 32.dp)
-        }
+    val tall = scene.sketch == null && !work.measuring && work.form?.kind == Kind.Move // it needs the whole height, so the cube goes beside it
+    Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = if (tall) 302.dp else 8.dp).size(124.dp).pointerInput(Unit) {}) {
+        ViewCube(scene, Modifier.align(Alignment.Center))
+        IconButton("home", "Home view", scene::fit, size = 32.dp)
+    }
+    Box(Modifier.align(Alignment.TopEnd).padding(top = if (tall) 0.dp else 132.dp, end = 8.dp, bottom = 8.dp)) {
         if (scene.sketch != null) SketchPalette(work, Modifier.padding(top = 8.dp).aboveKeyboard()) else if (work.measuring) MeasureWindow(work, Modifier.padding(top = 8.dp)) else CommandWindow(work, Modifier.padding(top = 8.dp).aboveKeyboard())
     }
 }
