@@ -34,7 +34,7 @@ Kotlin and Jetpack Compose on top of a small C++ core.
 - Pen hover, pen button with a customisable menu, palm rejection through standard Android events;
   everything also works without a pen
 - Hold one finger on the screen to select several items, for right- and left-handed people
-- A small number keypad instead of the keyboard
+- A small keypad with signs, brackets and parameters instead of the keyboard
 - View cube with sides, edges and corners, infinite grid, light, dark and high contrast themes
 - Several parts open at once in tabs, automatic backup, autosave, recent files
 - Opens `.tabcad`, `.brep` and `.stl` (view only)
