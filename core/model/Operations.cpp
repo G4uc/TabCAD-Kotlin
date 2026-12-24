@@ -54,6 +54,7 @@
 #include <gp_Circ.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
+#include <map>
 
 namespace tabcad {
 namespace {
@@ -110,6 +111,22 @@ TopoDS_Shape merged(const TopoDS_Shape& shape, const Body& before, FaceNames& na
     }
 }
 
+// Solids that keep clear of each other need no boolean operation, which takes most of the time while an arrow is pulled.
+bool apart(const std::vector<Solid>& solids) {
+    constexpr double kClear = 1e-4; // far more than the tolerance of any corner
+    std::map<std::string, size_t> walls; // areas side by side have a curve of the sketch in common, which is quickly seen
+    for (size_t i = 0; i < solids.size(); ++i) for (TopExp_Explorer f(solids[i].shape, TopAbs_FACE); f.More(); f.Next())
+        if (const auto* n = solids[i].names.find(f.Current()); n && n->find(":start") == std::string::npos && n->find(":end") == std::string::npos && walls.emplace(*n, i).first->second != i) return false;
+    std::vector<Bnd_Box> boxes(solids.size());
+    for (size_t i = 0; i < solids.size(); ++i) { BRepBndLib::Add(solids[i].shape, boxes[i], Standard_False); boxes[i].Enlarge(kClear); }
+    for (size_t i = 0; i < solids.size(); ++i) for (size_t k = i + 1; k < solids.size(); ++k) {
+        if (boxes[i].IsOut(boxes[k])) continue;
+        const BRepExtrema_DistShapeShape gap(solids[i].shape, solids[k].shape);
+        if (!gap.IsDone() || gap.InnerSolution() || gap.Value() < kClear) return false;
+    }
+    return true;
+}
+
 Outcome combine(const Body& in, std::vector<Solid> made, Combine how, const std::string& step, const TopoDS_Shape& loose = {}) {
     FaceNames names;
     TopTools_ListOfShape tools;
@@ -123,7 +140,17 @@ Outcome combine(const Body& in, std::vector<Solid> made, Combine how, const std:
     }
     if (in.empty() && (how == Combine::Cut || how == Combine::Intersect)) return failed("There is no body yet. Use Join or New Body.");
     // Several tools become one, which also drops the walls between them.
-    if (tools.Extent() > 1) {
+    if (tools.Extent() > 1 && apart(made)) {
+        FaceNames all;
+        TopoDS_Compound each;
+        BRep_Builder builder;
+        builder.MakeCompound(each);
+        for (const auto& m : made) {
+            all.add(nameBody(m.shape, m.names, {}, step));
+            for (TopExp_Explorer s(m.shape, TopAbs_SOLID); s.More(); s.Next()) builder.Add(each, s.Current());
+        }
+        tool = nameBody(onlySolids(merged(each, {}, all)), all, {}, step);
+    } else if (tools.Extent() > 1) {
         BRepAlgoAPI_Fuse fuse;
         TopTools_ListOfShape first, rest;
         for (const auto& t : tools) (first.IsEmpty() ? first : rest).Append(t);

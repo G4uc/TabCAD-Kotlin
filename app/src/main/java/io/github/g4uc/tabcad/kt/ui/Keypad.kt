@@ -131,11 +131,16 @@ private fun Keypad(text: String, parameters: List<String>, put: (Char) -> Unit, 
     val gap = with(LocalDensity.current) { 14.dp.roundToPx() }
     val place = remember(gap) {
         object : PopupPositionProvider { // at the side, so that the window with the field stays free
+            private var opened: Pair<List<Int>, IntOffset>? = null // the keys stay under the fingers when the field moves up or down
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val room = listOf(anchorBounds.left, windowSize.width, windowSize.height, popupContentSize.width, popupContentSize.height)
+                opened?.let { (before, there) -> if (before == room) return there }
                 val far = gap * 9 // the label and the button in front of the field
                 val left = anchorBounds.left - far - popupContentSize.width
                 val x = if (left >= gap) left else (anchorBounds.right + far).coerceAtMost(windowSize.width - popupContentSize.width)
-                return IntOffset(x.coerceAtLeast(0), (anchorBounds.top - popupContentSize.height / 3).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
+                val there = IntOffset(x.coerceAtLeast(0), (anchorBounds.top - popupContentSize.height / 3).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
+                opened = room to there
+                return there
             }
         }
     }

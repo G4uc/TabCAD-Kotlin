@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -73,10 +74,13 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
         val cancel: () -> Unit = { focus.clearFocus(); work.closeForm() }
         val ok: () -> Unit = { focus.clearFocus(); work.confirm() }
         LaunchedEffect(spec) { work.showPreview() }
+        val scroll = rememberScrollState()
+        // What is wrong, and the button that helps, stand below the values and must be seen
+        LaunchedEffect(preview.failed) { if (preview.failed) snapshotFlow { scroll.maxValue }.collect { if (it != Int.MAX_VALUE) scroll.animateScrollTo(it) } }
         BackHandler(onBack = cancel)
         Panel(modifier.width(286.dp)) {
             Heading((if (form.step >= 0) "EDIT " else "") + if (form.kind == Kind.Sketch && form.step < 0) "CREATE SKETCH" else form.kind.title.uppercase())
-            Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) {
+            Column(Modifier.weight(1f, false).verticalScroll(scroll)) {
                 for (role in form.kind.roles) PickRow(work, form, role)
                 for (field in form.kind.fields) {
                     if (!field.shown(form.values)) continue
