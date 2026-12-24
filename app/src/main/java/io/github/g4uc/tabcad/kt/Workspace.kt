@@ -38,6 +38,8 @@ import java.util.concurrent.Executors
 class StepInfo(val kind: String, val suppressed: Boolean, val visible: Boolean, val error: String, val label: String) {
     val isSketch get() = kind == Kind.Sketch.id
 }
+/** A line of the browser. [step] is where a sketch is in the timeline. */
+class BrowserItem(val kind: String, val id: String, val depth: Int, val visible: Boolean, val step: Int, val name: String)
 class ParameterInfo(val name: String, val text: String, val value: String) { val wrong get() = value.startsWith("!") }
 
 /** One open part as the UI sees it. The model itself is in C++. */
@@ -49,6 +51,7 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     var isMesh by mutableStateOf(false)
     var hasBody by mutableStateOf(true)
     var steps by mutableStateOf(emptyList<StepInfo>())
+    var browser by mutableStateOf(emptyList<BrowserItem>())
     var step by mutableIntStateOf(0)
     var areas by mutableIntStateOf(0) // of sketches, visible at the moment
     var undo by mutableStateOf(false)
@@ -107,6 +110,9 @@ class Workspace(private val context: Context, private val settings: Settings) {
     var exportOpen by mutableStateOf(false)
     var preview by mutableStateOf(Preview())
         private set
+    /** Where the arrow of the open command starts, and its direction */
+    var pull by mutableStateOf<DoubleArray?>(null)
+        private set
     /** Set while the start waits for an answer: open the last parts again (true) or start without them? */
     var reopen by mutableStateOf<CompletableDeferred<Boolean>?>(null)
         private set
@@ -151,10 +157,12 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private class Snapshot(handle: Long) {
         val steps = Native.steps(handle).map { line -> line.split('\t', limit = 5).let { StepInfo(it[0], it[1] == "1", it[2] == "1", it[3], it[4]) } }
         val state: IntArray = Native.state(handle)
+        val browser = Native.browser(handle).map { line -> line.split('\t', limit = 6).let { BrowserItem(it[0], it[1], it[2].toInt(), it[3] == "1", it[4].toInt(), it[5]) } }
         val parameters = Native.parameters(handle).toList().chunked(3) { ParameterInfo(it[0], it[1], it[2]) }
     }
     private fun refresh(part: Part, s: Snapshot) {
         part.steps = s.steps
+        part.browser = s.browser
         part.step = s.state[0]
         part.isMesh = s.state[1] != 0
         part.hasBody = s.state[2] != 0
@@ -261,6 +269,18 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun suppress(step: Int, on: Boolean) = history(if (on) Native.SUPPRESS else Native.BRING_BACK, step, if (on) "Step suppressed" else "Step is back")
     fun showSketch(step: Int, on: Boolean) = history(if (on) Native.SHOW else Native.HIDE, step, if (on) "Sketch shown" else "Sketch hidden")
 
+    /** Folders, names and hidden bodies; see Document::arrange() in C++. */
+    fun arrange(command: String, done: String) {
+        val part = current ?: return
+        if (form != null) closeForm()
+        change(part, done) { Native.arrange(it, command) }
+        trace("arrange $command")
+    }
+    fun showItem(item: BrowserItem) {
+        if (item.kind == "sketch") showSketch(item.step, !item.visible)
+        else arrange("hide ${item.id} ${if (item.visible) 1 else 0}", if (item.visible) "${item.name} hidden" else "${item.name} shown")
+    }
+
     /** Changes or, behind the last one, adds a parameter. The answer is null, or what is wrong. */
     suspend fun setParameter(index: Int, name: String, text: String): String? = parameter { Native.setParameter(it, index, name.trim(), text.trim()) }
     suspend fun removeParameter(index: Int): String? = parameter { Native.removeParameter(it, index) }
@@ -365,6 +385,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private fun open(next: Form) {
         form = next
         preview = Preview()
+        pull = null
+        scene.watched = next.kind == Kind.Extrude
         trace("form ${next.kind.id} ${next.step}")
         use(next.active)
     }
@@ -420,6 +442,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun closeForm(undone: Boolean = true): Job? {
         val f = form ?: return null
         form = null
+        pull = null
+        scene.watched = false
         previewJob?.cancel()
         preview = Preview()
         resetPicking()
@@ -449,10 +473,11 @@ class Workspace(private val context: Context, private val settings: Settings) {
                     f.ready && !sketch -> Native.apply(doc, f.step, spec, revision, true)
                     else -> { Native.endPreview(doc); null }
                 }
-                error to expressions.mapValues { Native.evaluate(doc, it.value) }
+                Triple(error, expressions.mapValues { Native.evaluate(doc, it.value) }, if (f.ready && f.kind == Kind.Extrude) Native.pull(doc) else null)
             } ?: return@launch
-            val (error, results) = result
+            val (error, results, arrow) = result
             f.results = results
+            pull = arrow
             trace("preview ${error ?: "shown"}")
             if (error == null) { preview = Preview(); scene.previewChanged(emptyList()); return@launch }
             preview = Preview(error, searching = f.kind.limit != null)

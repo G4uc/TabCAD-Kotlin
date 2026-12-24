@@ -49,6 +49,9 @@ class Scene3D {
     var covered = false
     var menuAt by mutableStateOf<Offset?>(null) // dp in the view, null = closed
     var penInfo by mutableStateOf("")
+    /** Changes with every new picture while [watched], for what is drawn over the part. */
+    var frame by mutableIntStateOf(0); private set
+    var watched = false
     var bodyVisible by mutableStateOf(true); private set
     var gridVisible by mutableStateOf(true); private set
 
@@ -99,7 +102,7 @@ class Scene3D {
         yaw = state[0]
         pitch = state[1]
         if (change and Native.MENU != 0) menuAt = Offset(state[6], state[7])
-        if (change and Native.REDRAW != 0) surface?.requestRender()
+        if (change and Native.REDRAW != 0) { surface?.requestRender(); if (watched) ++frame }
         if (debug) surface?.let { v ->
             val at = IntArray(2).also(v::getLocationOnScreen)
             trace("camera ${at[0]} ${at[1]} ${v.width} ${v.height} ${state.take(6).joinToString(" ")}")

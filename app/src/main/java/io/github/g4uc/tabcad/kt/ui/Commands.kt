@@ -141,9 +141,17 @@ internal fun ChoiceRow(field: Choice, now: String, onChange: (String) -> Unit) {
     }
 }
 
-/** Number or expression. The numeric keyboard is used until letters are wanted. */
+/** Number or expression. Numbers have a small keypad; the keyboard opens only when letters are wanted. [onKeypad] is its last key. */
 @Composable
-fun ValueField(text: String, onText: (String) -> Unit, name: String, modifier: Modifier, unit: String = "", wrong: Boolean = false, letters: Boolean = false, focused: Boolean = false, onDone: () -> Unit) {
+fun ValueField(text: String, onText: (String) -> Unit, name: String, modifier: Modifier, unit: String = "", wrong: Boolean = false, letters: Boolean = false, focused: Boolean = false, onKeypad: (() -> Unit)? = null, onDone: () -> Unit) {
+    var typing by remember { mutableStateOf(false) }
+    val simple = Form.number(text) != null || text.isEmpty() || text == "-"
+    LaunchedEffect(letters) { if (!letters) typing = false }
+    if (simple && !letters && !typing) NumberField(text, onText, name, modifier, unit, wrong, focused, { typing = true }, onDone, onKeypad ?: onDone)
+    else TextValueField(text, onText, name, modifier, unit, wrong, focused || letters || typing, { typing = it }, onDone)
+}
+@Composable
+private fun TextValueField(text: String, onText: (String) -> Unit, name: String, modifier: Modifier, unit: String, wrong: Boolean, focused: Boolean, onFocus: (Boolean) -> Unit, onDone: () -> Unit) {
     val c = LocalPalette.current
     var field by remember { mutableStateOf(TextFieldValue(text, TextRange(0, text.length))) }
     if (field.text != text) field = TextFieldValue(text, TextRange(text.length)) // changed from outside
@@ -151,18 +159,18 @@ fun ValueField(text: String, onText: (String) -> Unit, name: String, modifier: M
     var has by remember { mutableStateOf(false) }
     var entered by remember { mutableLongStateOf(0) }
     if (focused) LaunchedEffect(Unit) { request.requestFocus() }
-    LaunchedEffect(letters) { if (letters && has) { request.freeFocus(); request.requestFocus() } }
     val plain = Form.number(text) != null
+    var goesOn by remember { mutableStateOf(focused && !plain) } // the first letter came from a real keyboard
     BasicTextField(
         field, {
             // The tap that enters the field also places the cursor. The whole value stays selected, so typing replaces it.
             if (it.text != field.text || SystemClock.uptimeMillis() - entered > 400) { field = it; if (it.text != text) onText(it.text) }
         },
         modifier.height(34.dp).background(c.raised, Rounded).border(1.dp, if (wrong) c.warning else if (has) c.accent else c.line, Rounded).focusRequester(request)
-            .onFocusChanged { if (it.isFocused && !has) { entered = SystemClock.uptimeMillis(); field = field.copy(selection = TextRange(0, field.text.length)) }; has = it.isFocused }
+            .onFocusChanged { if (it.isFocused && !has) { entered = SystemClock.uptimeMillis(); field = field.copy(selection = TextRange(if (goesOn) field.text.length else 0, field.text.length)); goesOn = false }; if (has != it.isFocused) onFocus(it.isFocused); has = it.isFocused }
             .semantics { contentDescription = name },
         textStyle = TextStyle(color = if (wrong) c.warning else c.text, fontSize = 14.sp, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(c.accent),
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = if (letters || !plain && text.isNotEmpty() && text != "-") KeyboardType.Ascii else KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions { onDone() },
         decorationBox = { inner ->
             Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp), Alignment.Center) {
@@ -177,16 +185,17 @@ fun ValueRow(field: Size, text: String, parameters: List<String>, result: Double
     val c = LocalPalette.current
     var letters by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
     val number = Form.number(text)
     val low = if (field.flips) -Double.MAX_VALUE else field.step.coerceAtMost(number ?: field.step)
     fun change(d: Double) { if (number != null) onText(Format.number((number + d).coerceAtLeast(low))) }
     Row(Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (field.flips) Pressable({ onText(if (text.startsWith("-")) text.drop(1).removeSurrounding("(", ")") else if (number != null) "-$text" else "-($text)") }, Modifier.width(LABEL - 4.dp).height(34.dp), hint = "Flip ${field.label.lowercase()}") {
-            Label(field.label, Modifier.align(Alignment.CenterStart).padding(end = 20.dp))
-            Glyph("flip", c.dim, c.accent, 18.dp, Modifier.align(Alignment.CenterEnd))
+            Label(field.label, Modifier.align(Alignment.CenterStart).padding(end = if (field.label.length < 10) 20.dp else 0.dp))
+            if (field.label.length < 10) Glyph("flip", c.dim, c.accent, 18.dp, Modifier.align(Alignment.CenterEnd))
         } else Label(field.label, Modifier.width(LABEL - 4.dp))
         IconButton("minus", "Smaller ${field.label.lowercase()}", { change(-field.step) }, enabled = number != null, size = 34.dp)
-        ValueField(text, onText, "${field.label} value", Modifier.weight(1f), field.unit, wrong || result?.isNaN() == true, letters, onDone = onDone)
+        ValueField(text, onText, "${field.label} value", Modifier.weight(1f), field.unit, wrong || result?.isNaN() == true, letters, onKeypad = { focus.clearFocus() }, onDone = onDone)
         IconButton("plus", "Larger ${field.label.lowercase()}", { change(field.step) }, enabled = number != null, size = 34.dp)
         Box {
             IconButton("fx", "Expression for ${field.label.lowercase()}", { if (parameters.isEmpty()) letters = !letters else choosing = true }, lit = letters, size = 32.dp)

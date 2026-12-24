@@ -29,6 +29,7 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
         Choice("direction", "Direction", listOf("one" to "One Side", "two" to "Two Sides", "symmetric" to "Symmetric")),
         Size("distance", "Distance", "10", 1.0, flips = true) { it["extent"] != "all" },
         Size("distance2", "Side 2", "10", 1.0, flips = true) { it["extent"] != "all" && it["direction"] == "two" },
+        Size("taper", "Taper Angle", "0", 1.0, "°", flips = true) { it["extent"] != "all" },
         Choice("operation", "Operation", listOf("auto" to "Automatic") + JOINING))),
     Revolve("revolve", "Revolve", "revolve",
         listOf(PROFILE, Role("axis", "Axis", "Select a line or round face", Native.ALL and Native.AREAS.inv(), AXES)), listOf(

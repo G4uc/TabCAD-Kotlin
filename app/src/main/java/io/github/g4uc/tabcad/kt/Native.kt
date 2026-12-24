@@ -73,6 +73,9 @@ object Native {
     external fun history(doc: Long, what: Int, step: Int): String?
     external fun steps(doc: Long): Array<String>
     external fun state(doc: Long): IntArray
+    external fun browser(doc: Long): Array<String>
+    external fun arrange(doc: Long, command: String): String?
+    external fun pull(doc: Long): DoubleArray?
     external fun parameters(doc: Long): Array<String>
     external fun setParameter(doc: Long, index: Int, name: String, expression: String): String?
     external fun removeParameter(doc: Long, index: Int): String?
@@ -110,6 +113,7 @@ object Native {
     external fun viewHolding(view: Long): Boolean
     external fun viewSelection(view: Long): IntArray
     external fun viewRevision(view: Long): Int
+    external fun viewSee(view: Long, line: DoubleArray, out: FloatArray)
     external fun viewState(view: Long, out: FloatArray)
 
     // The open sketch, UI thread

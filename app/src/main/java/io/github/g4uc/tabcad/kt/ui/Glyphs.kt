@@ -72,7 +72,11 @@ private class Icon {
                 solid.points(floatArrayOf(19f, 5f, 22f, 8f, 12.5f, 17.5f, 8.5f, 18.5f, 9.5f, 14.5f), true); shape(19f, 5f, 22f, 8f, 12.5f, 17.5f, 8.5f, 18.5f, 9.5f, 14.5f); line(17f, 7f, 20f, 10f)
             }
             "extrude" -> { shape(4f, 15f, 12f, 12f, 20f, 15f, 12f, 19f, filled = true); line(12f, 12f, 12f, 3f); line(9f, 6f, 12f, 3f, 15f, 6f) }
-            "revolve" -> { line(12f, 2f, 12f, 22f); val o = Rect(4f, 8f, 20f, 16f); ink.addOval(o); fill.addOval(o); line(17f, 14f, 20f, 12f, 21f, 16f) }
+            "revolve" -> { // a profile beside its axis, and the way round
+                for (y in listOf(2f, 8f, 14f, 20f)) line(6f, y, 6f, y + 2.5f)
+                shape(10f, 5f, 19f, 5f, 19f, 9f, 14f, 9f, 14f, 13f, 10f, 13f, filled = true)
+                accent.addArc(Rect(2f, 13f, 20f, 21f), 200f, -190f); accent.points(floatArrayOf(16.6f, 15.6f, 19.8f, 16.4f, 21.6f, 19.6f), false)
+            }
             "fillet" -> { ink.moveTo(4f, 20f); ink.lineTo(4f, 12f); ink.arc(12f, 12f, 8f, 180f, 90f, false); ink.lineTo(20f, 4f); accent.arc(12f, 12f, 8f, 180f, 90f, true) }
             "shell" -> { shape(4f, 6f, 20f, 6f, 20f, 20f, 4f, 20f, filled = true); shape(8f, 6f, 16f, 6f, 16f, 16f, 8f, 16f) }
             "drawing" -> { shape(3f, 5f, 21f, 5f, 21f, 19f, 3f, 19f, filled = true); line(12f, 19f, 12f, 15f, 21f, 15f); line(6f, 8f, 13f, 8f, 13f, 12f, 6f, 12f, 6f, 8f); circle(17f, 10f, 2f) }
@@ -134,6 +138,9 @@ private class Icon {
             "grid" -> for (i in listOf(4f, 12f, 20f)) { line(i, 4f, i, 20f); line(4f, i, 20f, i) }
             "eye" -> { eye(); circle(12f, 12f, 3f, solid) }
             "eyeoff" -> { eye(); line(4f, 20f, 20f, 4f) }
+            "erase" -> { shape(9f, 5f, 21f, 5f, 21f, 19f, 9f, 19f, 3f, 12f); line(12f, 9f, 17f, 15f); line(17f, 9f, 12f, 15f) }
+            "component" -> { shape(8f, 3f, 14f, 6f, 8f, 9f, 2f, 6f, filled = true); line(2f, 6f, 2f, 12f, 8f, 15f, 14f, 12f, 14f, 6f); line(8f, 9f, 8f, 15f); shape(16f, 13f, 21f, 15.5f, 16f, 18f, 11f, 15.5f, filled = true); line(11f, 15.5f, 11f, 19f, 16f, 21.5f, 21f, 19f, 21f, 15.5f); line(16f, 18f, 16f, 21.5f) }
+            "newfolder" -> { shape(2f, 5f, 8f, 5f, 10f, 7f, 20f, 7f, 20f, 18f, 2f, 18f, filled = true); accent.points(floatArrayOf(17f, 12f, 17f, 22f), false); accent.points(floatArrayOf(12f, 17f, 22f, 17f), false) }
             "folder" -> shape(3f, 6f, 9f, 6f, 11f, 8f, 21f, 8f, 21f, 19f, 3f, 19f, filled = true)
             "sun" -> {
                 circle(12f, 12f, 4f)

@@ -87,6 +87,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                     val sheet = work.sheet
                     if (sheet != null) { DrawingView(work, sheet, actions.settings.penMode); return@BoxWithConstraints }
                     SketchOverlay(work.scene)
+                    PullArrows(work)
                     Browser(work, Modifier.padding(8.dp))
                     CubeAndCommand(work)
                     NavigationBar(work, actions.settings.penMode, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
@@ -194,13 +195,17 @@ private fun Ribbon(work: Workspace, actions: Actions) {
             SketchRibbon(work, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
             FinishButton("Finish Sketch", work::finishSketch, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
         } else {
-            Box(Modifier.at(8.dp, 30.dp).size(104.dp, 60.dp).background(c.raised, Rounded).border(1.dp, c.line, Rounded), Alignment.Center) { Label("DESIGN", size = 14, bold = true) }
+            Box(Modifier.at(8.dp, 30.dp)) {
+                var open by remember { mutableStateOf(false) }
+                Pressable({ open = true }, Modifier.size(104.dp, 60.dp), idle = c.raised, border = c.line) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { Label("DESIGN", size = 14, bold = true); Glyph("down", c.dim, c.dim, 18.dp) }
+                }
+                MenuPopup(open, { open = false }) { for (t in OUTPUT) MenuItem(t.title, t.enabled(work)) { open = false; t.run(work, actions) } }
+            }
             Row(Modifier.padding(start = 122.dp, top = 30.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Group("CREATE") { for (t in CREATE) Tool(t, work, actions) }
                 Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
                 Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions) }
-                Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-                Group("OUTPUT") { for (t in OUTPUT) Tool(t, work, actions) }
             }
         }
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.line))
@@ -216,41 +221,6 @@ fun Group(title: String, tools: @Composable () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) { tools() }
         Label(title, Modifier.padding(top = 2.dp), 11, LocalPalette.current.dim)
-    }
-}
-
-@Composable
-private fun Browser(work: Workspace, modifier: Modifier) {
-    val c = LocalPalette.current
-    val scene = work.scene
-    val part = work.current
-    var expanded by rememberSaveable { mutableStateOf(true) }
-    Panel(modifier.width(218.dp)) {
-        Pressable({ expanded = !expanded }, Modifier.fillMaxWidth().height(34.dp), hint = null) {
-            Label("BROWSER", Modifier.align(Alignment.CenterStart).padding(start = 10.dp), 11, c.dim, bold = true)
-            Glyph(if (expanded) "down" else "right", c.dim, c.dim, 18.dp, Modifier.align(Alignment.CenterEnd).padding(end = 0.dp).then(Modifier.at((-8).dp, 0.dp)))
-        }
-        if (!expanded) return@Panel
-        Spacer(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-        Entry(0, "folder", part?.name ?: "")
-        Entry(1, "grid", "Grid", scene.gridVisible, scene::toggleGrid)
-        if (part?.hasBody == true) Entry(1, "block", if (part.isMesh) "Mesh1" else "Body1", scene.bodyVisible, scene::toggleBody)
-        Column(Modifier.heightIn(max = 238.dp).verticalScroll(rememberScrollState())) {
-            part?.steps?.forEachIndexed { i, s ->
-                if (s.isSketch && i <= part.step && !s.suppressed) Entry(1, "sketch", s.label, s.visible) { if (part.canEdit && work.sketch == null) work.showSketch(i, !s.visible) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Entry(depth: Int, glyph: String, name: String, visible: Boolean = true, onToggle: (() -> Unit)? = null) {
-    val c = LocalPalette.current
-    Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onToggle != null) IconButton(if (visible) "eye" else "eyeoff", "Show or hide $name", onToggle, Modifier.padding(start = 2.dp), size = 32.dp)
-        Spacer(Modifier.width((depth * 14 + if (onToggle != null) 2 else 36).dp))
-        Glyph(glyph, c.dim, c.accent, 17.dp)
-        Label(name, Modifier.padding(start = 7.dp, end = 6.dp))
     }
 }
 
