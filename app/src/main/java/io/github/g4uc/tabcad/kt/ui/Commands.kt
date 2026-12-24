@@ -1,5 +1,6 @@
 package io.github.g4uc.tabcad.kt.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -146,13 +148,17 @@ fun ValueField(text: String, onText: (String) -> Unit, name: String, modifier: M
     if (field.text != text) field = TextFieldValue(text, TextRange(text.length)) // changed from outside
     val request = remember { FocusRequester() }
     var has by remember { mutableStateOf(false) }
+    var entered by remember { mutableLongStateOf(0) }
     if (focused) LaunchedEffect(Unit) { request.requestFocus() }
     LaunchedEffect(letters) { if (letters && has) { request.freeFocus(); request.requestFocus() } }
     val plain = Form.number(text) != null
     BasicTextField(
-        field, { field = it; if (it.text != text) onText(it.text) },
+        field, {
+            // The tap that enters the field also places the cursor. The whole value stays selected, so typing replaces it.
+            if (it.text != field.text || SystemClock.uptimeMillis() - entered > 400) { field = it; if (it.text != text) onText(it.text) }
+        },
         modifier.height(34.dp).background(c.raised, Rounded).border(1.dp, if (wrong) c.warning else if (has) c.accent else c.line, Rounded).focusRequester(request)
-            .onFocusChanged { if (it.isFocused && !has) field = field.copy(selection = TextRange(0, field.text.length)); has = it.isFocused }
+            .onFocusChanged { if (it.isFocused && !has) { entered = SystemClock.uptimeMillis(); field = field.copy(selection = TextRange(0, field.text.length)) }; has = it.isFocused }
             .semantics { contentDescription = name },
         textStyle = TextStyle(color = if (wrong) c.warning else c.text, fontSize = 14.sp, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(c.accent),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = if (letters || !plain && text.isNotEmpty() && text != "-") KeyboardType.Ascii else KeyboardType.Decimal, imeAction = ImeAction.Done),
