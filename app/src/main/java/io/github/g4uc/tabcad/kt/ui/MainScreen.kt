@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsEndWidth
 import androidx.compose.foundation.layout.windowInsetsStartWidth
@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +41,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -82,12 +82,15 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                 TopBar(work, actions)
                 Ribbon(work, actions)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    SketchOverlay(work.scene)
                     Browser(work, Modifier.padding(8.dp))
                     CubeAndCommand(work)
                     NavigationBar(work, actions.settings.penMode, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
-                    if (work.scene.holding) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
-                        Label("Selecting several: ${work.scene.selection.lowercase()}", Modifier.padding(12.dp, 8.dp), color = palette.accent, bold = true)
+                    val notice = if (work.scene.holding) "Selecting several: ${work.scene.selection.lowercase()}" else work.scene.hint
+                    if (notice.isNotEmpty()) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
+                        Label(notice, Modifier.padding(12.dp, 8.dp), color = if (work.scene.holding) palette.accent else palette.text, bold = work.scene.holding)
                     }
+                    AskSize(work)
                     MarkingMenu(work, actions, maxWidth.value, maxHeight.value)
                 }
                 Timeline(work)
@@ -95,6 +98,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
             }
             Spacer(Modifier.windowInsetsEndWidth(insets).fillMaxHeight().background(palette.panel))
         }
+        ParametersWindow(work)
         Questions(work, actions)
     }
 }
@@ -120,12 +124,13 @@ private fun TopBar(work: Workspace, actions: Actions) {
                 MenuItem("Export STL…", part?.busy == false && part.hasBody, item { part?.let(actions::exportStl) })
                 MenuItem("Close", part != null, item { part?.let(actions::close) })
                 MenuLine()
+                MenuItem("Parameters…", part?.canEdit == true && work.sketch == null, item { work.parametersOpen = true })
                 MenuItem("Settings…", onClick = item { settingsOpen = true })
             }
         }
         IconButton("save", "Save", { part?.let(actions::save) }, enabled = part?.canEdit == true)
-        IconButton("undo", "Undo", work::undo, enabled = part?.canUndo == true)
-        IconButton("redo", "Redo", work::redo, enabled = part?.canRedo == true)
+        IconButton("undo", "Undo", work::undo, enabled = Command.Undo.enabled(work))
+        IconButton("redo", "Redo", work::redo, enabled = Command.Redo.enabled(work))
         Spacer(Modifier.width(8.dp))
         val tabs = rememberLazyListState()
         LaunchedEffect(part, work.parts.size) { work.parts.indexOf(part).takeIf { it >= 0 }?.let { tabs.animateScrollToItem(it) } }
@@ -161,28 +166,27 @@ private fun Tab(part: Part, active: Boolean, onSelect: () -> Unit, onClose: () -
 }
 private val IntrinsicTab = 170.dp
 
+private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Box)
+private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Parameters)
+
 @Composable
 private fun Ribbon(work: Workspace, actions: Actions) {
     val c = LocalPalette.current
-    val part = work.current
+    val sketching = work.scene.sketch != null
     Box(Modifier.fillMaxWidth().height(112.dp).background(c.panel)) {
-        Box(Modifier.at(126.dp, 0.dp).height(28.dp)) {
-            Label("SOLID", Modifier.align(Alignment.Center).padding(horizontal = 4.dp), 12, c.accent, bold = true)
+        Box(Modifier.at((if (sketching) 12 else 126).dp, 0.dp).height(28.dp)) {
+            Label(if (sketching) "SKETCH" else "SOLID", Modifier.align(Alignment.Center).padding(horizontal = 4.dp), 12, c.accent, bold = true)
             Spacer(Modifier.align(Alignment.BottomCenter).size(48.dp, 2.dp).background(c.accent))
         }
-        Box(Modifier.at(8.dp, 30.dp).size(104.dp, 60.dp).background(c.raised, Rounded).border(1.dp, c.line, Rounded), Alignment.Center) { Label("DESIGN", size = 14, bold = true) }
-        Row(Modifier.padding(start = 122.dp, top = 30.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-            // Greyed-out tools are the next ones to come.
-            Group("CREATE") {
-                RibbonTool("sketch", "Create Sketch", enabled = false)
-                RibbonTool("extrude", "Extrude", enabled = false)
-                RibbonTool("revolve", "Revolve", enabled = false)
-                Tool(Command.Box, work, actions)
-            }
-            Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-            Group("MODIFY") {
-                Tool(Command.Fillet, work, actions)
-                RibbonTool("shell", "Shell", enabled = false)
+        if (sketching) {
+            SketchRibbon(work, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
+            FinishSketch(work, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
+        } else {
+            Box(Modifier.at(8.dp, 30.dp).size(104.dp, 60.dp).background(c.raised, Rounded).border(1.dp, c.line, Rounded), Alignment.Center) { Label("DESIGN", size = 14, bold = true) }
+            Row(Modifier.padding(start = 122.dp, top = 30.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                Group("CREATE") { for (t in CREATE) Tool(t, work, actions) }
+                Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
+                Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions) }
             }
         }
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.line))
@@ -190,11 +194,11 @@ private fun Ribbon(work: Workspace, actions: Actions) {
 }
 
 @Composable
-private fun Tool(command: Command, work: Workspace, actions: Actions) =
-    RibbonTool(command.glyph, command.title, { command.run(work, actions) }, command.enabled(work), work.command == command)
+fun Tool(command: Command, work: Workspace, actions: Actions, width: Int = 62) =
+    RibbonTool(command.glyph, command.title, { command.run(work, actions) }, command.enabled(work), command.lit(work), width.dp)
 
 @Composable
-private fun Group(title: String, tools: @Composable () -> Unit) {
+fun Group(title: String, tools: @Composable () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) { tools() }
         Label(title, Modifier.padding(top = 2.dp), 11, LocalPalette.current.dim)
@@ -205,6 +209,7 @@ private fun Group(title: String, tools: @Composable () -> Unit) {
 private fun Browser(work: Workspace, modifier: Modifier) {
     val c = LocalPalette.current
     val scene = work.scene
+    val part = work.current
     var expanded by rememberSaveable { mutableStateOf(true) }
     Panel(modifier.width(218.dp)) {
         Pressable({ expanded = !expanded }, Modifier.fillMaxWidth().height(34.dp), hint = null) {
@@ -213,9 +218,14 @@ private fun Browser(work: Workspace, modifier: Modifier) {
         }
         if (!expanded) return@Panel
         Spacer(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-        Entry(0, "folder", work.current?.name ?: "")
+        Entry(0, "folder", part?.name ?: "")
         Entry(1, "grid", "Grid", scene.gridVisible, scene::toggleGrid)
-        if (work.current?.hasBody == true) Entry(1, "block", if (work.current?.isMesh == true) "Mesh1" else "Body1", scene.bodyVisible, scene::toggleBody)
+        if (part?.hasBody == true) Entry(1, "block", if (part.isMesh) "Mesh1" else "Body1", scene.bodyVisible, scene::toggleBody)
+        Column(Modifier.heightIn(max = 238.dp).verticalScroll(rememberScrollState())) {
+            part?.steps?.forEachIndexed { i, s ->
+                if (s.isSketch && i <= part.step && !s.suppressed) Entry(1, "sketch", s.label, s.visible) { if (part.canEdit && work.sketch == null) work.showSketch(i, !s.visible) }
+            }
+        }
     }
 }
 
@@ -238,7 +248,7 @@ private fun BoxScope.CubeAndCommand(work: Workspace) {
             ViewCube(scene, Modifier.align(Alignment.Center))
             IconButton("home", "Home view", scene::fit, size = 32.dp)
         }
-        CommandWindow(work, Modifier.padding(top = 8.dp))
+        if (scene.sketch != null) SketchPalette(work, Modifier.padding(top = 8.dp)) else CommandWindow(work, Modifier.padding(top = 8.dp))
     }
 }
 
@@ -252,31 +262,6 @@ private fun NavigationBar(work: Workspace, penMode: Boolean, modifier: Modifier)
             IconButton("minus", "Zoom out", { scene.zoom(1 / 1.3f) })
             IconButton("grid", "Grid", scene::toggleGrid, lit = scene.gridVisible)
             if (!penMode) IconButton("wheel", "Commands", scene::openMenu)
-        }
-    }
-}
-
-@Composable
-private fun Timeline(work: Workspace) {
-    val c = LocalPalette.current
-    val part = work.current
-    Column(Modifier.fillMaxWidth().height(BOTTOM_HEIGHT.dp).background(c.panel)) {
-        Spacer(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-        Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            val steps = rememberLazyListState()
-            LaunchedEffect(part?.step) { part?.step?.let { steps.animateScrollToItem(it) } }
-            LazyRow(Modifier.weight(1f), steps, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                itemsIndexed(part?.labels ?: emptyList()) { i, label ->
-                    val active = i == part?.step
-                    Pressable({ work.goTo(i) }, Modifier.size(40.dp, 38.dp).alpha(if (i > (part?.step ?: 0)) 0.45f else 1f), lit = active, hint = label, idle = c.raised, border = if (active) c.accent else c.line) {
-                        Glyph(if (label.startsWith("Fillet")) "fillet" else if (label == "New file") "file" else "block", c.text, c.accent, 22.dp)
-                    }
-                }
-            }
-            Label(part?.message ?: "", Modifier.widthIn(max = 330.dp), 12, c.dim)
-            Spacer(Modifier.size(1.dp, 24.dp).background(c.line))
-            Label(work.scene.selection, size = 12)
-            if (work.scene.penInfo.isNotEmpty()) Label(work.scene.penInfo, size = 12, color = c.dim)
         }
     }
 }

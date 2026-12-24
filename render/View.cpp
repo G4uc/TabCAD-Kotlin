@@ -94,6 +94,13 @@ unsigned View::clearSelection() {
     m_marks.failed.clear();
     return Selection | Redraw;
 }
+unsigned View::select(std::vector<std::uint32_t> ids, std::vector<std::uint32_t> others) {
+    Lock l(m_mutex);
+    m_marks.selected = std::move(ids);
+    m_marks.others = std::move(others);
+    m_marks.failed.clear();
+    return Selection | Redraw;
+}
 Camera View::camera() const { Lock l(m_mutex); return m_camera; }
 std::uint32_t View::selected() const { Lock l(m_mutex); return m_marks.selected.empty() ? 0 : m_marks.selected.back(); }
 std::vector<std::uint32_t> View::selection() const { Lock l(m_mutex); return m_marks.selected; }
@@ -112,9 +119,7 @@ unsigned View::openSketch(std::shared_ptr<SketchEditor> editor, const gp_Ax3& pl
         m_y = v(plane.YDirection().XYZ());
         m_fingerDraws = fingerDraws;
         m_picking = m_stroke = false;
-        m_marks.selected.clear();
-        m_marks.failed.clear();
-        m_marks.hover = 0;
+        m_marks = {};
     }
     return lookAtSketch() | Selection | Drawing;
 }
@@ -192,7 +197,7 @@ unsigned View::sketchPen(Action action, const std::vector<Vec2>& points, bool ad
 unsigned View::request(Vec2 at, float radius, PickKind kind, bool add) {
     if (m_editor && !m_picking) return kind == PickKind::Select ? sketchTap(at, add, radius) : 0;
     if (m_pick.pending && m_pick.kind == PickKind::Select && kind == PickKind::Hover) return Pick;
-    m_pick = {true, at, radius, kind, add};
+    m_pick = {true, at, radius, kind, add || m_adding};
     return Pick;
 }
 unsigned View::setHover(std::uint32_t id) {

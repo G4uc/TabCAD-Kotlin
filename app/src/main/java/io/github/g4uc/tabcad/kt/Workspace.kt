@@ -33,6 +33,12 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
 
+/** One step of the timeline. */
+class StepInfo(val kind: String, val suppressed: Boolean, val visible: Boolean, val error: String, val label: String) {
+    val isSketch get() = kind == Kind.Sketch.id
+}
+class ParameterInfo(val name: String, val text: String, val value: String) { val wrong get() = value.startsWith("!") }
+
 /** One open part as the UI sees it. The model itself is in C++. */
 class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().toString()) {
     var name by mutableStateOf(name)
@@ -41,22 +47,29 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     var busy by mutableStateOf(false)
     var isMesh by mutableStateOf(false)
     var hasBody by mutableStateOf(true)
-    var labels by mutableStateOf(emptyList<String>())
+    var steps by mutableStateOf(emptyList<StepInfo>())
     var step by mutableIntStateOf(0)
+    var areas by mutableIntStateOf(0) // of sketches, visible at the moment
+    var undo by mutableStateOf(false)
+    var redo by mutableStateOf(false)
+    var parameters by mutableStateOf(emptyList<ParameterInfo>())
     var message by mutableStateOf("")
         private set
     var changes = 0
     var backedUp = -1
     var autosave: Job? = null
     var closed = false // kernel thread only
-    val canUndo get() = !busy && step > 0
-    val canRedo get() = !busy && step < labels.size - 1
+    val canUndo get() = !busy && undo
+    val canRedo get() = !busy && redo
     val canEdit get() = !busy && !isMesh
     fun say(text: String) { message = text; trace("message $text") }
 }
 
-/** How the open command would end; [failed] means that it cannot be done with this value. */
-class Preview(val failed: Boolean = false, val searching: Boolean = false, val largest: Double? = null)
+/** How the open command would end; with an [error] it cannot be done like this. */
+class Preview(val error: String? = null, val searching: Boolean = false, val largest: Double? = null) { val failed get() = error != null }
+
+/** The part whose sketch is open. [step] is the edited one, or -1; [version] is the drawing it began with. */
+class SketchSession(val part: Part, val step: Int) { var version = -1; var finishing = false }
 
 class Recent(val uri: Uri, val name: String)
 
@@ -71,8 +84,11 @@ class Workspace(private val context: Context, private val settings: Settings) {
         private set
     var problem by mutableStateOf<String?>(null)
     /** The command whose window is open. */
-    var command by mutableStateOf<Command?>(null)
+    var form by mutableStateOf<Form?>(null)
         private set
+    var sketch by mutableStateOf<SketchSession?>(null)
+        private set
+    var parametersOpen by mutableStateOf(false)
     var preview by mutableStateOf(Preview())
         private set
     /** Set while the start waits for an answer: open the last parts again (true) or start without them? */
@@ -93,6 +109,11 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private var shown: Part? = null
     private val restored = scope.launch { restore() }
 
+    init {
+        scene.onSelect = ::picked
+        scene.onSketch = ::sketched
+    }
+
     private fun launch(block: suspend () -> Unit) = scope.launch { restored.join(); block() }
 
     /** Runs [block] on the kernel thread, unless the part was closed before its turn came. */
@@ -112,24 +133,36 @@ class Workspace(private val context: Context, private val settings: Settings) {
     }
 
     private class Snapshot(handle: Long) {
-        val labels = Native.labels(handle).toList()
-        val step = Native.step(handle)
-        val isMesh = Native.isMesh(handle)
-        val hasBody = Native.hasBody(handle)
+        val steps = Native.steps(handle).map { line -> line.split('\t', limit = 5).let { StepInfo(it[0], it[1] == "1", it[2] == "1", it[3], it[4]) } }
+        val state: IntArray = Native.state(handle)
+        val parameters = Native.parameters(handle).toList().chunked(3) { ParameterInfo(it[0], it[1], it[2]) }
     }
-    private fun refresh(part: Part, s: Snapshot) { part.labels = s.labels; part.step = s.step; part.isMesh = s.isMesh; part.hasBody = s.hasBody }
+    private fun refresh(part: Part, s: Snapshot) {
+        part.steps = s.steps
+        part.step = s.state[0]
+        part.isMesh = s.state[1] != 0
+        part.hasBody = s.state[2] != 0
+        part.undo = s.state[3] != 0
+        part.redo = s.state[4] != 0
+        part.areas = s.state[5]
+        part.parameters = s.parameters
+        trace("step ${part.step} of ${s.steps.size - 1}: ${s.steps.drop(1).joinToString { it.label + if (it.error.isEmpty()) "" else " (${it.error})" }}")
+    }
 
     fun select(part: Part) {
         if (part === current) return
-        closeCommand()
+        if (sketch != null) { scope.launch { if (leaveSketch()) select(part) }; return }
+        closeForm()
+        parametersOpen = false
         current = part
         trace("tabs ${parts.size} current ${part.name}")
         scope.launch {
-            val error = onKernel(part, null) { Native.setActive(it, true) }
+            val (error, now) = onKernel(part, null) { Native.setActive(it, true) to Snapshot(it) } ?: return@launch
             if (part !in parts) return@launch
             if (current !== part) { rest(part); return@launch } // another tab was tapped meanwhile
             error?.let(part::say)
             scene.show(Native.scene(part.handle))
+            refresh(part, now)
             val old = shown
             shown = part
             if (old != null && old !== part && old in parts) rest(old)
@@ -150,6 +183,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun close(part: Part) {
         val index = parts.indexOf(part)
         if (index < 0) return
+        if (sketch?.part === part) { sketch = null; scene.closeSketch() }
+        if (current === part) { form = null; previewJob?.cancel(); resetPicking() }
         parts.removeAt(index)
         scope.launch(kernel) { part.closed = true; Native.free(part.handle); File(sessionDir, part.id).delete() }
         if (shown === part) shown = null
@@ -161,90 +196,302 @@ class Workspace(private val context: Context, private val settings: Settings) {
 
     // ---- modelling ---------------------------------------------------------------
 
-    private fun edit(part: Part, done: String, change: (Long) -> String?) {
-        if (!part.canEdit) return
+    /** Changes the part. [done] is the message, or null for the name of the current step. */
+    private fun change(part: Part, done: String?, action: (Long) -> String?) {
+        if (!part.canEdit || sketch != null) return
         part.busy = true
         launch {
-            val result = onKernel(part, null) { change(it) to Snapshot(it) }
+            val result = onKernel(part, null) { action(it) to Snapshot(it) }
             part.busy = false
             val (error, after) = result ?: return@launch
             if (error != null) { part.say(error); return@launch }
-            refresh(part, after)
-            part.dirty = true
-            part.changes++
-            part.say(done)
-            if (shown === part) scene.contentChanged()
-            closeCommand()
-            scheduleBackup()
-            scheduleAutosave(part)
+            changed(part, after, done)
+            closeForm(false)
         }
     }
-    fun fillet(radius: Double) {
-        val ids = scene.selected.toIntArray()
-        val revision = Native.viewRevision(scene.handle)
-        edit(current ?: return, "Fillet ${Format.number(radius)} mm applied") { Native.fillet(it, ids, revision, radius, false) }
+    private fun changed(part: Part, after: Snapshot, done: String?) {
+        val wrong = after.steps.count { it.error.isNotEmpty() }
+        val more = wrong > part.steps.count { it.error.isNotEmpty() }
+        refresh(part, after)
+        touch(part)
+        part.say(if (more) "$wrong step${if (wrong == 1) "" else "s"} in the timeline cannot be done any more" else done ?: part.steps[part.step].label)
+        if (shown === part) scene.contentChanged()
     }
-    fun box(length: Double, width: Double, height: Double) =
-        current?.let { edit(it, "Box created") { doc -> Native.box(doc, length, width, height, false) } }
-    fun goTo(step: Int, message: String? = null) {
+    private fun touch(part: Part) {
+        part.dirty = true
+        part.changes++
+        scheduleBackup()
+        scheduleAutosave(part)
+    }
+
+    private fun history(what: Int, step: Int, message: String?) {
         val part = current ?: return
-        if (step == part.step || step !in part.labels.indices) return
-        edit(part, message ?: "Showing ${part.labels[step]}") { Native.goTo(it, step) }
+        if (form != null) { closeForm(); if (what == Native.UNDO || what == Native.REDO) return } // the first undo is for the open command
+        change(part, message) { Native.history(it, what, step) }
     }
-    fun undo() { current?.let { goTo(it.step - 1, "Undone") } }
-    fun redo() { current?.let { goTo(it.step + 1, "Redone") } }
-
-    // ---- commands with a preview ---------------------------------------------------
-
-    fun start(command: Command) { if (command.enabled(this)) this.command = command }
-    fun closeCommand() {
-        if (command == null) return
-        command = null
-        endPreview()
+    fun undo() { if (sketch != null) scene.sketchDo(Native.SKETCH_UNDO) else history(Native.UNDO, 0, "Undone") }
+    fun redo() { if (sketch != null) scene.sketchDo(Native.SKETCH_REDO) else history(Native.REDO, 0, "Redone") }
+    fun goTo(step: Int) {
+        val part = current ?: return
+        if (step == part.step || step !in part.steps.indices) return
+        history(Native.GO_TO, step, "Showing ${part.steps[step].label}")
     }
-    fun endPreview() {
+    fun delete(step: Int) = history(Native.DELETE, step, "Step deleted")
+    fun suppress(step: Int, on: Boolean) = history(if (on) Native.SUPPRESS else Native.BRING_BACK, step, if (on) "Step suppressed" else "Step is back")
+    fun showSketch(step: Int, on: Boolean) = history(if (on) Native.SHOW else Native.HIDE, step, if (on) "Sketch shown" else "Sketch hidden")
+
+    /** Changes or, behind the last one, adds a parameter. The answer is null, or what is wrong. */
+    suspend fun setParameter(index: Int, name: String, text: String): String? = parameter { Native.setParameter(it, index, name.trim(), text.trim()) }
+    suspend fun removeParameter(index: Int): String? = parameter { Native.removeParameter(it, index) }
+    private suspend fun parameter(action: (Long) -> String?): String? {
+        val part = current ?: return null
+        if (!part.canEdit || sketch != null) return null
+        part.busy = true
+        val result = onKernel(part, null) { action(it) to Snapshot(it) }
+        part.busy = false
+        val (error, after) = result ?: return null
+        if (error == null) changed(part, after, "Parameters changed")
+        return error
+    }
+
+    // ---- windows of commands ---------------------------------------------------------
+
+    fun start(kind: Kind) {
+        val part = current ?: return
+        if (!part.canEdit || sketch != null || form?.kind == kind && form?.step == -1) return
+        val editing = (form?.step ?: -1) >= 0
+        val picked = if (editing) emptyList() else scene.selected // ids of the edited step mean something else
+        val closing = closeForm()
+        if (editing) launch { closing?.join(); start(part, kind, picked) } else start(part, kind, picked)
+    }
+    private fun start(part: Part, kind: Kind, picked: List<Int>) {
+        if (part !== current || form != null) return
+        val next = Form(kind)
+        kind.roles.firstOrNull()?.let { role ->
+            var fitting = picked.filter { role.kinds and kindOf(it) != 0 }
+            if (fitting.isEmpty() && role.kinds and Native.AREAS != 0 && part.areas == 1) fitting = listOf(Native.AREA_BIT or 1) // there is no other
+            next.picks[role.key] = fitting.map(Int::toString)
+        }
+        open(next)
+        if (kind == Kind.Sketch) beginIfPicked() else advance()
+    }
+    /** Opens the window of a step; the view shows the part as it was before that step. */
+    fun editStep(step: Int) {
+        val part = current ?: return
+        val kind = Kind.of(part.steps.getOrNull(step)?.kind ?: return) ?: return
+        if (!part.canEdit || sketch != null) return
+        closeForm()
+        part.busy = true
+        launch {
+            val result = onKernel(part, null) { (Native.edit(it, step) to Native.describe(it, step)) to Snapshot(it) }
+            part.busy = false
+            val (answer, after) = result ?: return@launch
+            answer.first?.let { part.say(it); return@launch }
+            refresh(part, after)
+            if (current !== part) { onKernel(part, Unit) { Native.endEdit(it) }; return@launch }
+            scene.contentChanged()
+            open(Form(kind, step).apply { read(answer.second) })
+        }
+    }
+    private fun open(next: Form) {
+        form = next
+        preview = Preview()
+        trace("form ${next.kind.id} ${next.step}")
+        use(next.active)
+    }
+    /** Taps in the view go into this field from now on. */
+    fun use(role: Role?) {
+        val f = form ?: return
+        f.active = role
+        scene.pickable(role?.kinds ?: 0, role?.adds == true)
+        scene.select(Form.ids(f.picks[role?.key]), f.kind.roles.filter { it !== role }.flatMap { Form.ids(f.picks[it.key]) })
+    }
+    fun pickFixed(role: Role, name: String) {
+        val f = form ?: return
+        f.picks[role.key] = listOf(name)
+        use(role)
+        if (f.kind == Kind.Sketch) beginIfPicked() else advance()
+    }
+    private fun kindOf(id: Int) = when {
+        id and Native.EDGE_BIT != 0 -> Native.EDGES
+        id and Native.AREA_BIT != 0 -> Native.AREAS
+        id and Native.CURVE_BIT != 0 -> Native.CURVES
+        else -> Native.FACES
+    }
+    private fun picked(ids: List<Int>) {
+        if (scene.projecting) { if (ids.isNotEmpty()) project(ids); return }
+        val f = form ?: return
+        val role = f.active ?: return
+        val before = f.picks[role.key].orEmpty()
+        if (ids.isEmpty() && Form.ids(before).isEmpty()) return // a plane or axis was chosen by name
+        val now = ids.map(Int::toString)
+        if (now == before) return
+        f.picks[role.key] = now
+        if (ids.isEmpty()) return
+        if (f.kind == Kind.Sketch) beginIfPicked() else if (!scene.holding && !role.adds) advance()
+    }
+    /** After the first field is filled, taps go into the next empty one. */
+    private fun advance() {
+        val f = form ?: return
+        if (f.picks[f.active?.key].isNullOrEmpty()) return
+        f.kind.roles.firstOrNull { f.picks[it.key].isNullOrEmpty() }?.let(::use)
+    }
+
+    fun confirm() {
+        val f = form ?: return
+        val part = current ?: return
+        if (!f.ready || preview.failed) return
+        if (f.kind == Kind.Sketch && f.step < 0) { beginIfPicked(); return }
+        val spec = f.spec()
+        val revision = Native.viewRevision(scene.handle)
+        previewJob?.cancel()
+        change(part, if (f.step < 0) null else "${f.kind.title} changed") { Native.apply(it, f.step, spec, revision, false) }
+    }
+    /** Closes the window; with [undone] the part looks as if nothing had happened. */
+    fun closeForm(undone: Boolean = true): Job? {
+        val f = form ?: return null
+        form = null
         previewJob?.cancel()
         preview = Preview()
-        val part = current ?: return
-        scope.launch {
-            onKernel(part, Unit) { Native.endPreview(it) }
-            if (shown === part) scene.previewChanged(emptyList())
+        resetPicking()
+        val part = current ?: return null
+        if (!undone) return null
+        scene.select(emptyList())
+        return scope.launch {
+            val after = onKernel(part, null) { Native.endPreview(it); if (f.step >= 0) { Native.endEdit(it); Snapshot(it) } else null }
+            if (after != null) refresh(part, after)
+            if (shown === part) { if (f.step >= 0) scene.contentChanged() else scene.previewChanged(emptyList()) }
         }
     }
+    private fun resetPicking() = scene.pickable(Native.ALL)
 
-    /** Only the newest value counts: a waiting one is dropped, a running one is not shown any more. */
-    private fun startPreview(show: (Long) -> String?, whenFailed: suspend (Part) -> Unit) {
+    /** Only the newest values count: a waiting preview is dropped, a running one is not shown any more. */
+    fun showPreview() {
+        val f = form ?: return
         val part = current ?: return
         previewJob?.cancel()
         previewJob = launch {
-            val error = onKernel(part, null) { show(it) }
+            val expressions = f.kind.fields.filter { it is Size && it.shown(f.values) }.associate { it.key to f.values[it.key].orEmpty() }.filter { Form.number(it.value) == null }
+            val spec = f.spec()
+            val revision = Native.viewRevision(scene.handle)
+            val sketch = f.kind == Kind.Sketch
+            val result = onKernel(part, null) { doc ->
+                val error = when {
+                    f.ready && !sketch -> Native.apply(doc, f.step, spec, revision, true)
+                    else -> { Native.endPreview(doc); null }
+                }
+                error to expressions.mapValues { Native.evaluate(doc, it.value) }
+            } ?: return@launch
+            val (error, results) = result
+            f.results = results
             trace("preview ${error ?: "shown"}")
-            if (error == null) { preview = Preview(); scene.previewChanged(emptyList()) } else whenFailed(part)
+            if (error == null) { preview = Preview(); scene.previewChanged(emptyList()); return@launch }
+            preview = Preview(error, searching = f.kind.limit != null)
+            findLimit(f, part, error, revision)
         }
     }
-    fun previewBox(length: Double, width: Double, height: Double) =
-        startPreview({ Native.box(it, length, width, height, true) }) { preview = Preview(failed = true) }
-
-    fun previewFillet(radius: Double) {
-        val ids = scene.selected.toIntArray()
-        val revision = Native.viewRevision(scene.handle)
-        startPreview({ Native.fillet(it, ids, revision, radius, true) }) { part ->
-            suspend fun works(items: IntArray, r: Double) = onKernel(part, false) { Native.filletWorks(it, items, revision, r) }
-            preview = Preview(failed = true, searching = true)
-            scene.previewChanged(ids.toList())
-            if (ids.size in 2..20) { // which of them are in the way?
-                val wrong = ids.filter { !works(intArrayOf(it), radius) }
-                if (wrong.isNotEmpty()) scene.previewChanged(wrong)
-            }
-            var good = 0.0
-            var bad = radius
-            var tries = 0
-            while (bad - good > maxOf(0.02, bad * 0.01) && ++tries <= 18) { val r = (good + bad) / 2; if (works(ids, r)) good = r else bad = r }
-            val unit = if (good >= 1) 10.0 else 100.0
-            val round = kotlin.math.floor(good * unit) / unit
-            preview = Preview(failed = true, largest = if (round > 0 && works(ids, round)) round else good.takeIf { it > 0 })
-            trace("largest ${preview.largest}")
+    /** Which items are in the way, and how large may the value be? */
+    private suspend fun findLimit(f: Form, part: Part, error: String, revision: Int) {
+        val key = f.kind.limit
+        val role = f.kind.roles.firstOrNull()
+        val value = key?.let { Form.number(f.values[it].orEmpty()) ?: f.results[it] }
+        val ids = Form.ids(f.picks[role?.key])
+        if (role == null || value == null || value.isNaN() || value <= 0 || ids.isEmpty()) { preview = Preview(error); scene.previewChanged(emptyList()); return }
+        suspend fun works(items: List<Int>, v: Double): Boolean {
+            val spec = f.spec(key to v.toString(), role.key to items.joinToString(" "))
+            return onKernel(part, false) { Native.works(it, f.step, spec, revision) }
         }
+        scene.previewChanged(ids)
+        if (ids.size in 2..20) { // which of them are in the way?
+            val wrong = ids.filter { !works(listOf(it), value) }
+            if (wrong.isNotEmpty()) scene.previewChanged(wrong)
+        }
+        var good = 0.0
+        var bad = value
+        var tries = 0
+        while (bad - good > maxOf(0.02, bad * 0.01) && ++tries <= 18) { val v = (good + bad) / 2; if (works(ids, v)) good = v else bad = v }
+        val unit = if (good >= 1) 10.0 else 100.0
+        val round = kotlin.math.floor(good * unit) / unit
+        preview = Preview(error, largest = if (round > 0 && works(ids, round)) round else good.takeIf { it > 0 })
+        trace("largest ${preview.largest}")
+    }
+
+    // ---- sketches ----------------------------------------------------------------------
+
+    private fun beginIfPicked() {
+        val f = form ?: return
+        if (f.step >= 0 || !f.ready) return
+        val spec = f.spec()
+        val revision = Native.viewRevision(scene.handle)
+        openSketch(-1) { doc, error -> Native.beginSketch(doc, spec, revision, error) }
+    }
+    fun editSketch(step: Int) = openSketch(step) { doc, error -> Native.editSketch(doc, step, error) }
+    private fun openSketch(step: Int, begin: (Long, Array<String?>) -> Long) {
+        val part = current ?: return
+        if (!part.canEdit || sketch != null) return
+        if (step >= 0) closeForm()
+        part.busy = true
+        launch {
+            val error = arrayOfNulls<String>(1)
+            val result = onKernel(part, null) { begin(it, error) to Snapshot(it) }
+            part.busy = false
+            val (opened, after) = result ?: return@launch
+            if (opened == 0L) {
+                part.say(error[0].orEmpty())
+                form?.let { it.active?.let { role -> it.picks[role.key] = emptyList(); use(role) } }
+                return@launch
+            }
+            closeForm(false)
+            refresh(part, after)
+            sketch = SketchSession(part, step)
+            scene.contentChanged()
+            scene.openSketch(opened, !settings.penMode)
+            sketch?.version = scene.sketch?.version ?: 0
+            part.say(if (step < 0) "Draw with the tools above, then Finish Sketch" else "Editing ${part.steps[step].label}")
+        }
+    }
+    private fun sketched(changed: Boolean, message: String?) {
+        val s = sketch ?: return
+        message?.let(s.part::say)
+        if (changed) touch(s.part)
+    }
+    fun finishSketch() { scope.launch { leaveSketch() } }
+    /** Puts the drawing into the timeline; false when that was not possible and the sketch is still open. */
+    private suspend fun leaveSketch(): Boolean {
+        val s = sketch ?: return true
+        if (s.finishing) return false
+        s.finishing = true
+        val state = scene.sketch
+        val same = state != null && state.version == s.version
+        val drop = if (s.step < 0) state != null && state.items == 0 else same
+        val text = scene.drawingText()
+        val result = onKernel(s.part, null) { (if (drop) { Native.cancelSketch(it); null } else Native.finishSketch(it, text)) to Snapshot(it) }
+        s.finishing = false
+        if (result == null || sketch !== s) return true
+        val (error, after) = result
+        if (error != null) { s.part.say(error); return false }
+        sketch = null
+        scene.closeSketch()
+        if (drop) { refresh(s.part, after); s.part.say(if (s.step < 0) "The empty sketch was left out" else "Sketch unchanged"); scene.contentChanged() }
+        else changed(s.part, after, if (s.step < 0) null else "Sketch changed")
+        return true
+    }
+    private fun project(ids: List<Int>) {
+        val s = sketch ?: return
+        val drawing = arrayOf<String?>(scene.drawingText())
+        val revision = Native.viewRevision(scene.handle)
+        scope.launch {
+            val error = onKernel(s.part, null) { Native.project(it, ids.toIntArray(), revision, drawing) }
+            if (sketch !== s) return@launch
+            if (error == null) drawing[0]?.let(scene::replaceDrawing) else s.part.say(error)
+            if (scene.projecting) scene.select(emptyList())
+        }
+    }
+    /** Backups and files get what is drawn at the moment, too. */
+    private suspend fun keepDrawing(part: Part) {
+        if (sketch?.part !== part) return
+        val text = scene.drawingText()
+        onKernel(part, Unit) { Native.draft(it, text) }
     }
 
     // ---- files -------------------------------------------------------------------
@@ -337,7 +584,9 @@ class Workspace(private val context: Context, private val settings: Settings) {
         part.busy = true
         val changes = part.changes
         backup() // a failed write must never cost the only copy
-        val ok = write(part, uri, Native.TABCAD)
+        val drawing = sketch?.part === part
+        keepDrawing(part)
+        val ok = write(part, uri, if (drawing) Native.BACKUP else Native.TABCAD)
         val whole = onKernel(part, true) { Native.timelineSaved(it) }
         part.busy = false
         if (part !in parts) return
@@ -410,6 +659,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         for (part in parts.toList()) {
             val changes = part.changes
             if (part.backedUp != changes) {
+                keepDrawing(part)
                 val done = onKernel(part, false) {
                     sessionDir.mkdirs()
                     val next = File(sessionDir, part.id + ".new")

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,11 +55,16 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
                 Choice("Autosave after", Settings.AUTOSAVE_MINUTES.map { it to if (it == 0) "Off" else "$it min" }, settings.autosave) { settings.autosave = it; work.autosaveChanged() }
                 Label("Saves changes to the part's file. Parts that have no file yet are kept by the automatic backup.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 3)
                 Title("INPUT")
-                Switch("Pen mode", "On: the pen button opens the menu. Off: for tablets without a pen, the menu has its own button at the bottom.", settings.penMode) { settings.penMode = it }
+                Switch("Pen mode", "On: the pen draws and its button opens the menu, fingers move the view. Off: one finger draws in sketches, two move the view, and the menu has its own button at the bottom.", settings.penMode) { settings.penMode = it }
                 Title("MENU")
+                var sketch by remember { mutableStateOf(false) }
+                Choice("Menu for", listOf(false to "Solid", true to "Sketch"), sketch) { sketch = it }
                 Label("Tap a place to choose its command.", size = 12, color = c.dim)
-                MenuEditor(settings)
-                DialogButton("Reset menu", { settings.menu = Settings.DEFAULT_MENU }, Modifier.align(Alignment.End), enabled = settings.menu != Settings.DEFAULT_MENU)
+                val menu = if (sketch) settings.sketchMenu else settings.menu
+                val first = if (sketch) Settings.DEFAULT_SKETCH_MENU else Settings.DEFAULT_MENU
+                fun change(to: List<Command>) { if (sketch) settings.sketchMenu = to else settings.menu = to }
+                key(sketch) { MenuEditor(menu, Command.entries.filter { it.fits(sketch) }, ::change) }
+                DialogButton("Reset menu", { change(first) }, Modifier.align(Alignment.End), enabled = menu != first)
             }
         }
     }
@@ -101,20 +107,20 @@ private fun <T> Choice(name: String, options: List<Pair<T, String>>, now: T, onC
 
 /** The marking menu as it will look, every place can be tapped. */
 @Composable
-private fun MenuEditor(settings: Settings) {
+private fun MenuEditor(menu: List<Command>, options: List<Command>, onChange: (List<Command>) -> Unit) {
     val c = LocalPalette.current
     var choosing by remember { mutableStateOf(-1) }
     Box(Modifier.fillMaxWidth().height(190.dp), Alignment.Center) {
         Spacer(Modifier.size(28.dp).border(2.dp, c.accent, CircleShape))
-        settings.menu.forEachIndexed { i, command ->
+        menu.forEachIndexed { i, command ->
             val (x, y) = MENU_PLACES[i]
             Box(Modifier.offset(x.dp, y.dp)) {
                 Pressable({ choosing = i }, Modifier.size(96.dp, 40.dp), idle = c.raised, border = if (command == Command.None) c.off else c.line, lit = choosing == i) {
                     Label(command.title, color = if (command == Command.None) c.off else c.text)
                 }
                 MenuPopup(choosing == i, { choosing = -1 }) {
-                    for (option in Command.entries) MenuItem(option.title) {
-                        settings.menu = settings.menu.toMutableList().also { it[i] = option }
+                    for (option in options) MenuItem(option.title) {
+                        onChange(menu.toMutableList().also { it[i] = option })
                         choosing = -1
                     }
                 }

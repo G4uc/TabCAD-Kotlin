@@ -4,15 +4,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.Dp
 import kotlin.math.PI
 import kotlin.math.cos
@@ -21,21 +22,25 @@ import kotlin.math.sin
 /** Original line icons on a 24 x 24 grid. */
 @Composable
 fun Glyph(name: String, ink: Color, tint: Color, size: Dp, modifier: Modifier = Modifier) {
-    Spacer(modifier.size(size).drawWithCache {
-        val icon = Icon().apply { draw(name) }
-        val stroke = Stroke(1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val thick = Stroke(2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val factor = this.size.minDimension / 24
-        onDrawBehind {
-            scale(factor, pivot = Offset.Zero) {
-                drawPath(icon.fill, tint, alpha = 0.45f)
-                drawPath(icon.solid, tint)
-                drawPath(icon.ink, ink, style = stroke)
-                drawPath(icon.accent, tint, style = thick)
-            }
-        }
-    })
+    Spacer(modifier.size(size).drawBehind { drawIcon(name, ink, tint, Offset.Zero, this.size.minDimension) })
 }
+
+private val icons = HashMap<String, Icon>() // UI thread only
+private val stroke = Stroke(1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val thick = Stroke(2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+fun DrawScope.drawIcon(name: String, ink: Color, tint: Color, at: Offset, size: Float) {
+    val icon = icons.getOrPut(name) { Icon().apply { draw(name) } }
+    withTransform({ translate(at.x, at.y); scale(size / 24, size / 24, Offset.Zero) }) {
+        drawPath(icon.fill, tint, alpha = 0.45f)
+        drawPath(icon.solid, tint)
+        drawPath(icon.ink, ink, style = stroke)
+        drawPath(icon.accent, tint, style = thick)
+    }
+}
+/** Constraints stand in a sketch as small icons. */
+fun iconExists(name: String) = name in CONSTRAINT_ICONS
+private val CONSTRAINT_ICONS = setOf("coincident", "horizontal", "vertical", "parallel", "perpendicular", "equal", "tangent", "midpoint", "symmetric", "collinear", "concentric", "fix")
 
 private class Icon {
     val ink = Path()
@@ -52,6 +57,7 @@ private class Icon {
     private fun shape(vararg p: Float, filled: Boolean = false) { ink.points(p, true); if (filled) fill.points(p, true) }
     private fun circle(x: Float, y: Float, r: Float, to: Path = ink) = to.addOval(Rect(Offset(x, y), r))
     private fun Path.arc(x: Float, y: Float, r: Float, start: Float, sweep: Float, move: Boolean) = arcTo(Rect(Offset(x, y), r), start, sweep, move)
+    private fun ends(vararg p: Float) { for (i in p.indices step 2) circle(p[i], p[i + 1], 1.9f, solid) }
     private fun eye() { ink.moveTo(2f, 12f); ink.quadraticTo(12f, 3f, 22f, 12f); ink.quadraticTo(12f, 21f, 2f, 12f) }
 
     fun draw(name: String) {
@@ -65,6 +71,49 @@ private class Icon {
             "revolve" -> { line(12f, 2f, 12f, 22f); val o = Rect(4f, 8f, 20f, 16f); ink.addOval(o); fill.addOval(o); line(17f, 14f, 20f, 12f, 21f, 16f) }
             "fillet" -> { ink.moveTo(4f, 20f); ink.lineTo(4f, 12f); ink.arc(12f, 12f, 8f, 180f, 90f, false); ink.lineTo(20f, 4f); accent.arc(12f, 12f, 8f, 180f, 90f, true) }
             "shell" -> { shape(4f, 6f, 20f, 6f, 20f, 20f, 4f, 20f, filled = true); shape(8f, 6f, 16f, 6f, 16f, 16f, 8f, 16f) }
+            "chamfer" -> { line(4f, 20f, 4f, 12f); line(12f, 4f, 20f, 4f); accent.points(floatArrayOf(4f, 12f, 12f, 4f), false) }
+            "sweep" -> { ink.moveTo(6f, 19f); ink.cubicTo(6f, 9f, 18f, 15f, 18f, 5f); circle(6f, 18.5f, 3.2f, fill); circle(6f, 18.5f, 3.2f); circle(18f, 5.5f, 3.2f, fill); circle(18f, 5.5f, 3.2f) }
+            "loft" -> { shape(3f, 20f, 21f, 20f, 18f, 16f, 6f, 16f, filled = true); circle(12f, 6f, 3f, fill); circle(12f, 6f, 3f); line(3f, 20f, 9f, 6f); line(21f, 20f, 15f, 6f) }
+            "fx" -> { ink.moveTo(11f, 5f); ink.quadraticTo(8f, 4f, 7.5f, 8f); ink.lineTo(6f, 17f); ink.quadraticTo(5.4f, 20f, 3f, 19f); line(4f, 10f, 10f, 10f); accent.points(floatArrayOf(13f, 11f, 20f, 19f), false); accent.points(floatArrayOf(20f, 11f, 13f, 19f), false) }
+            "flip" -> { line(8f, 20f, 8f, 5f); line(5f, 8f, 8f, 5f, 11f, 8f); line(16f, 4f, 16f, 19f); line(13f, 16f, 16f, 19f, 19f, 16f) }
+            "check" -> accent.points(floatArrayOf(5f, 13f, 10f, 18f, 19f, 6f), false)
+            "checked" -> { shape(4f, 4f, 20f, 4f, 20f, 20f, 4f, 20f, filled = true); accent.points(floatArrayOf(8f, 12f, 11f, 15.5f, 16.5f, 8f), false) }
+            "unchecked" -> shape(4f, 4f, 20f, 4f, 20f, 20f, 4f, 20f)
+            "delete" -> { line(4f, 7f, 20f, 7f); line(9f, 7f, 9f, 4f, 15f, 4f, 15f, 7f); shape(6f, 7f, 18f, 7f, 17f, 21f, 7f, 21f, filled = true); line(10f, 11f, 10f, 17f); line(14f, 11f, 14f, 17f) }
+            "edit" -> { shape(5f, 19f, 6f, 15f, 16f, 5f, 19f, 8f, 9f, 18f, filled = true); line(14f, 7f, 17f, 10f) }
+            "warning" -> { shape(12f, 4f, 21f, 20f, 3f, 20f, filled = true); line(12f, 10f, 12f, 15f); circle(12f, 17.6f, 0.5f) }
+            "first" -> { shape(19f, 5f, 19f, 19f, 9f, 12f, filled = true); line(6f, 5f, 6f, 19f) }
+            "last" -> { shape(5f, 5f, 5f, 19f, 15f, 12f, filled = true); line(18f, 5f, 18f, 19f) }
+            "back" -> shape(16f, 5f, 16f, 19f, 7f, 12f, filled = true)
+            "next" -> shape(8f, 5f, 8f, 19f, 17f, 12f, filled = true)
+            // sketch tools
+            "select" -> shape(6f, 3f, 6f, 19f, 10f, 15.5f, 13f, 21f, 15.5f, 19.8f, 12.7f, 14.5f, 18f, 14f, filled = true)
+            "line" -> { line(5f, 19f, 19f, 5f); ends(5f, 19f, 19f, 5f) }
+            "rectangle" -> { shape(4f, 6f, 20f, 6f, 20f, 18f, 4f, 18f, filled = true); ends(4f, 18f, 20f, 6f) }
+            "circle" -> { circle(12f, 12f, 8.5f, fill); circle(12f, 12f, 8.5f); ends(12f, 12f) }
+            "arc" -> { ink.arc(12f, 17f, 9f, 180f, 180f, true); ends(3f, 17f, 21f, 17f, 12f, 8f) }
+            "polygon" -> { shape(7.5f, 4f, 16.5f, 4f, 21f, 12f, 16.5f, 20f, 7.5f, 20f, 3f, 12f, filled = true); ends(12f, 12f) }
+            "slot" -> { for (p in listOf(ink, fill)) { p.moveTo(8f, 7f); p.lineTo(16f, 7f); p.arc(16f, 12f, 5f, -90f, 180f, false); p.lineTo(8f, 17f); p.arc(8f, 12f, 5f, 90f, 180f, false); p.close() }; ends(8f, 12f, 16f, 12f) }
+            "point" -> { line(12f, 5f, 12f, 19f); line(5f, 12f, 19f, 12f); circle(12f, 12f, 3f, solid) }
+            "project" -> { shape(3f, 17f, 14f, 14f, 21f, 18f, 10f, 21f, filled = true); line(5f, 6f, 19f, 5f); accent.points(floatArrayOf(6f, 17f, 17f, 16.5f), false); line(6f, 9f, 6f, 13f); line(18f, 8f, 18f, 13f) }
+            "trim" -> { circle(7f, 18f, 2.6f); circle(17f, 18f, 2.6f); line(8.6f, 16f, 16f, 4f); line(15.4f, 16f, 8f, 4f) }
+            "mirror" -> { line(12f, 3f, 12f, 6f); line(12f, 9f, 12f, 12f); line(12f, 15f, 12f, 18f); line(12f, 20.5f, 12f, 21.5f); shape(9f, 6f, 9f, 18f, 3f, 18f); shape(15f, 6f, 15f, 18f, 21f, 18f, filled = true) }
+            "dimension" -> { line(4f, 5f, 4f, 19f); line(20f, 5f, 20f, 19f); line(4f, 12f, 20f, 12f); solid.points(floatArrayOf(4f, 12f, 8f, 9.8f, 8f, 14.2f), true); solid.points(floatArrayOf(20f, 12f, 16f, 9.8f, 16f, 14.2f), true) }
+            "construction" -> { line(4f, 20f, 7f, 17f); line(10f, 14f, 13f, 11f); line(16f, 8f, 20f, 4f) }
+            "lookat" -> { shape(3f, 15f, 12f, 12f, 21f, 15f, 12f, 19f, filled = true); line(12f, 2f, 12f, 11f); line(9f, 8f, 12f, 11f, 15f, 8f) }
+            // constraints
+            "coincident" -> { line(4f, 20f, 11f, 13f); line(13f, 11f, 20f, 4f); circle(12f, 12f, 3f, solid) }
+            "horizontal" -> { line(3f, 12f, 21f, 12f); ends(3f, 12f, 21f, 12f) }
+            "vertical" -> { line(12f, 3f, 12f, 21f); ends(12f, 3f, 12f, 21f) }
+            "parallel" -> { line(4f, 18f, 13f, 5f); line(11f, 19f, 20f, 6f) }
+            "perpendicular" -> { line(4f, 19f, 20f, 19f); line(12f, 19f, 12f, 4f); accent.points(floatArrayOf(12f, 14f, 16f, 14f, 16f, 18f), false) }
+            "equal" -> { line(5f, 9f, 19f, 9f); line(5f, 15f, 19f, 15f) }
+            "tangent" -> { circle(12f, 14f, 6.5f); line(3f, 7.5f, 21f, 7.5f) }
+            "midpoint" -> { line(3f, 18f, 21f, 18f); solid.points(floatArrayOf(12f, 17f, 8f, 10f, 16f, 10f), true) }
+            "symmetric" -> { line(12f, 3f, 12f, 21f); line(9f, 8f, 4f, 12f, 9f, 16f); line(15f, 8f, 20f, 12f, 15f, 16f) }
+            "collinear" -> { line(3f, 20f, 10f, 13f); line(14f, 9f, 21f, 2f); ends(10f, 13f, 14f, 9f) }
+            "concentric" -> { circle(12f, 12f, 9f); circle(12f, 12f, 4f) }
+            "fix" -> { shape(6f, 11f, 18f, 11f, 18f, 20f, 6f, 20f, filled = true); ink.moveTo(8f, 11f); ink.lineTo(8f, 8f); ink.arc(12f, 8f, 4f, 180f, 180f, false); ink.lineTo(16f, 11f) }
             "undo" -> { line(8f, 4f, 4f, 8f, 8f, 12f); ink.moveTo(4f, 8f); ink.lineTo(14f, 8f); ink.arc(14f, 13.5f, 5.5f, -90f, 180f, false); ink.lineTo(9f, 19f) }
             "redo" -> { line(16f, 4f, 20f, 8f, 16f, 12f); ink.moveTo(20f, 8f); ink.lineTo(10f, 8f); ink.arc(10f, 13.5f, 5.5f, -90f, -180f, false); ink.lineTo(15f, 19f) }
             "save" -> { shape(4f, 4f, 16f, 4f, 20f, 8f, 20f, 20f, 4f, 20f); shape(8f, 13f, 16f, 13f, 16f, 20f, 8f, 20f, filled = true); line(8f, 4f, 8f, 8f, 14f, 8f, 14f, 4f) }

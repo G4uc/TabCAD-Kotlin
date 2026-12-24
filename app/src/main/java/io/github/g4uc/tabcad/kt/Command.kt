@@ -2,35 +2,99 @@ package io.github.g4uc.tabcad.kt
 
 import io.github.g4uc.tabcad.kt.ui.Actions
 
-/** Everything the marking menu can hold. The names are stored in the settings, so they must not change. */
-enum class Command(val title: String, val glyph: String) {
-    None("Empty", ""),
-    Fillet("Fillet", "fillet"),
-    Box("Box", "block"),
-    Undo("Undo", "undo"),
-    Redo("Redo", "redo"),
+/** Where a command makes sense. */
+enum class Place { Model, Sketch, Both }
+
+/**
+ * Everything the marking menus and the toolbars can hold. The names are stored in the settings, so they must not
+ * change. [tool] and [rule] are the numbers of SketchTool and Rule in C++.
+ */
+enum class Command(val title: String, val glyph: String, val place: Place = Place.Model, val kind: Kind? = null, val tool: Int = -1, val rule: Int = -1) {
+    None("Empty", "", Place.Both),
+    Sketch("Create Sketch", "sketch", kind = Kind.Sketch),
+    Extrude("Extrude", "extrude", kind = Kind.Extrude),
+    Revolve("Revolve", "revolve", kind = Kind.Revolve),
+    Sweep("Sweep", "sweep", kind = Kind.Sweep),
+    Loft("Loft", "loft", kind = Kind.Loft),
+    Box("Box", "block", kind = Kind.Box),
+    Fillet("Fillet", "fillet", kind = Kind.Fillet),
+    Chamfer("Chamfer", "chamfer", kind = Kind.Chamfer),
+    Shell("Shell", "shell", kind = Kind.Shell),
+    Parameters("Parameters", "fx"),
+
+    Select("Select", "select", Place.Sketch, tool = 0),
+    Line("Line", "line", Place.Sketch, tool = 1),
+    Rectangle("Rectangle", "rectangle", Place.Sketch, tool = 2),
+    Circle("Circle", "circle", Place.Sketch, tool = 3),
+    Arc("Arc", "arc", Place.Sketch, tool = 4),
+    Polygon("Polygon", "polygon", Place.Sketch, tool = 5),
+    Slot("Slot", "slot", Place.Sketch, tool = 6),
+    Point("Point", "point", Place.Sketch, tool = 7),
+    Trim("Trim", "trim", Place.Sketch, tool = 8),
+    Corner("Fillet", "fillet", Place.Sketch, tool = 9),
+    Mirror("Mirror", "mirror", Place.Sketch, tool = 10),
+    Dimension("Dimension", "dimension", Place.Sketch, tool = 11),
+    Project("Project", "project", Place.Sketch),
+    Coincident("Coincident", "coincident", Place.Sketch, rule = 0),
+    Horizontal("Horizontal", "horizontal", Place.Sketch, rule = 2),
+    Vertical("Vertical", "vertical", Place.Sketch, rule = 3),
+    Parallel("Parallel", "parallel", Place.Sketch, rule = 4),
+    Perpendicular("Perpendicular", "perpendicular", Place.Sketch, rule = 5),
+    Equal("Equal", "equal", Place.Sketch, rule = 6),
+    Tangent("Tangent", "tangent", Place.Sketch, rule = 7),
+    Midpoint("Midpoint", "midpoint", Place.Sketch, rule = 8),
+    Symmetric("Symmetry", "symmetric", Place.Sketch, rule = 9),
+    Collinear("Collinear", "collinear", Place.Sketch, rule = 10),
+    Concentric("Concentric", "concentric", Place.Sketch, rule = 11),
+    Fix("Fix", "fix", Place.Sketch, rule = 12),
+    Construction("Construction", "construction", Place.Sketch),
+    Delete("Delete", "delete", Place.Sketch),
+    LookAt("Look At", "lookat", Place.Sketch),
+    Finish("Finish Sketch", "check", Place.Sketch),
+
+    Undo("Undo", "undo", Place.Both),
+    Redo("Redo", "redo", Place.Both),
     Clear("Clear", "close"),
-    Fit("Fit", "fit"),
+    Fit("Fit", "fit", Place.Both),
     Top("Top", "cube"),
     Front("Front", "cube"),
     Right("Right", "cube"),
-    Grid("Grid", "grid"),
-    Body("Body", "eye"),
-    Save("Save", "save"),
+    Grid("Grid", "grid", Place.Both),
+    Body("Body", "eye", Place.Both),
+    Save("Save", "save", Place.Both),
     NewFile("New File", "file"),
     Open("Open", "folder");
 
+    fun fits(sketching: Boolean) = place == Place.Both || place == if (sketching) Place.Sketch else Place.Model
+
     fun enabled(work: Workspace): Boolean {
-        val part = work.current
+        val part = work.current ?: return this == NewFile || this == Open
+        val sketch = work.scene.sketch
+        if (!fits(sketch != null)) return false
         return when (this) {
             None -> false
-            Fillet -> part?.canEdit == true && part.hasBody
-            Box -> part?.canEdit == true && !part.hasBody
-            Undo -> part?.canUndo == true
-            Redo -> part?.canRedo == true
+            Box -> part.canEdit && !part.hasBody
+            Fillet, Chamfer, Shell -> part.canEdit && part.hasBody
+            Extrude, Revolve, Sweep, Loft -> part.canEdit && (part.hasBody || part.areas > 0)
+            Sketch, Parameters, Save -> part.canEdit
+            Undo -> sketch?.canUndo ?: part.canUndo
+            Redo -> sketch?.canRedo ?: part.canRedo
             Clear -> work.scene.selected.isNotEmpty()
-            Save -> part?.canEdit == true
+            Delete -> sketch != null && sketch.selected > 0
+            Project -> part.hasBody
+            Finish -> !part.busy
             else -> true
+        }
+    }
+
+    /** Highlighted in the toolbar */
+    fun lit(work: Workspace): Boolean {
+        val s = work.scene.sketch ?: return kind != null && work.form?.kind == kind
+        return when {
+            work.scene.projecting -> this == Project
+            tool >= 0 -> s.tool == tool
+            rule >= 0 -> s.tool == CONSTRAIN && s.rule == rule
+            else -> this == Construction && s.construction
         }
     }
 
@@ -39,7 +103,7 @@ enum class Command(val title: String, val glyph: String) {
         val scene = work.scene
         when (this) {
             None -> Unit
-            Fillet, Box -> work.start(this)
+            Parameters -> work.parametersOpen = true
             Undo -> work.undo()
             Redo -> work.redo()
             Clear -> scene.clearSelection()
@@ -52,6 +116,18 @@ enum class Command(val title: String, val glyph: String) {
             Save -> work.current?.let(actions::save)
             NewFile -> work.newFile()
             Open -> actions.open()
+            Project -> scene.project(true)
+            Construction -> scene.sketchDo(Native.SKETCH_CONSTRUCTION)
+            Delete -> scene.sketchDo(Native.SKETCH_DELETE)
+            LookAt -> scene.lookAtSketch()
+            Finish -> work.finishSketch()
+            else -> when {
+                kind != null -> work.start(kind)
+                rule >= 0 -> scene.constrain(rule)?.let { work.current?.say(it) }
+                tool >= 0 -> scene.useTool(tool)
+            }
         }
     }
+
+    companion object { const val CONSTRAIN = 12 }
 }

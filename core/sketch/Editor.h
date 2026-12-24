@@ -53,6 +53,10 @@ public:
     std::vector<Rule> possible() const; // constraints for the selected items
     int freedoms() const { return m_freedoms; }
     int areas() const { return int(m_regions.size()); }
+    int version() const { return m_version; } // different after every change of the drawing
+    Rule rule() const { return m_rule; }
+    int placed() const { return int(m_placed.size()); } // points of the shape that is being drawn
+    bool hasNews() const { return m_editDimension || !m_message.empty(); }
     std::string takeMessage() { std::string m; m.swap(m_message); return m; }
     int takeDimension() { const int d = m_editDimension; m_editDimension = 0; return d; } // whose size should be asked for
     std::string hint() const;
@@ -101,7 +105,7 @@ private:
 
     std::vector<int> m_free;     // not decided yet, sorted
     std::vector<Region> m_regions;
-    int m_freedoms = 0, m_editDimension = 0;
+    int m_freedoms = 0, m_editDimension = 0, m_version = 0;
     std::string m_message;
 };
 

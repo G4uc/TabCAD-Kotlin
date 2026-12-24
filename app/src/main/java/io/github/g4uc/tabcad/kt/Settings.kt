@@ -28,16 +28,20 @@ class Settings(context: Context) {
     /** Off: there is no pen, so its button must not be needed for anything. */
     var penMode by saved(store.getBoolean("penMode", hasPen())) { putBoolean("penMode", it) }
     /** Commands of the marking menu, clockwise from the top. */
-    var menu by saved(readMenu(store.getString("menu", null))) { list -> putString("menu", list.joinToString(",") { it.name }) }
+    var menu by saved(readMenu(store.getString("menu", null), DEFAULT_MENU)) { list -> putString("menu", list.joinToString(",") { it.name }) }
 
-    private fun readMenu(text: String?): List<Command> {
-        val names = text?.split(',') ?: return DEFAULT_MENU
+    /** The same for an open sketch */
+    var sketchMenu by saved(readMenu(store.getString("sketchMenu", null), DEFAULT_SKETCH_MENU)) { list -> putString("sketchMenu", list.joinToString(",") { it.name }) }
+
+    private fun readMenu(text: String?, first: List<Command>): List<Command> {
+        val names = text?.split(',') ?: return first
         return List(DEFAULT_MENU.size) { i -> Command.entries.firstOrNull { it.name == names.getOrNull(i) } ?: Command.None }
     }
     private fun hasPen() = InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.supportsSource(InputDevice.SOURCE_STYLUS) == true }
 
     companion object {
-        val DEFAULT_MENU = listOf(Command.Fillet, Command.None, Command.Fit, Command.None, Command.Undo, Command.None, Command.Clear, Command.None)
+        val DEFAULT_MENU = listOf(Command.Sketch, Command.Extrude, Command.Fit, Command.Fillet, Command.Undo, Command.Redo, Command.Clear, Command.Shell)
+        val DEFAULT_SKETCH_MENU = listOf(Command.Line, Command.Rectangle, Command.Dimension, Command.Circle, Command.Undo, Command.Trim, Command.Select, Command.Finish)
         val AUTOSAVE_MINUTES = listOf(0, 1, 2, 5, 10, 30)
     }
 }

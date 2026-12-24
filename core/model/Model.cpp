@@ -90,6 +90,23 @@ bool lay(Sketch& s, const gp_Ax3& plane, const TopoDS_Edge& edge, int& id) {
     s.curves.back().r = circle.Radius();
     return finish();
 }
+// The curves that continue the line of `first` on both sides, as far as there is only one way to go
+std::vector<int> chainOf(const Sketch& s, int first) {
+    std::vector<int> chain;
+    const auto* start = s.curve(first);
+    if (!start || start->kind == CurveKind::Circle) return chain;
+    for (int from : {start->b, start->a}) {
+        for (int now = first;;) {
+            const SketchCurve* next = nullptr;
+            int ways = 0;
+            for (const auto& c : s.curves) if (c.id != now && !c.construction && c.kind != CurveKind::Circle && (size(s.at(c.a) - s.at(from)) < 1e-6 || size(s.at(c.b) - s.at(from)) < 1e-6)) { next = &c; ++ways; }
+            if (ways != 1 || next->id == first || std::find(chain.begin(), chain.end(), next->id) != chain.end()) break;
+            chain.push_back(now = next->id);
+            from = size(s.at(next->a) - s.at(from)) < 1e-6 ? next->b : next->a;
+        }
+    }
+    return chain;
+}
 } // namespace
 
 std::vector<const Item*> Feature::with(const std::string& role) const {
@@ -269,7 +286,9 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         if (f.kind == "extrude") {
             if (f.value("extent") == "all") {
                 const double far = reach(before, faces);
-                return extrude(before, faces, direction == "one" ? 0 : -far, direction == "back" ? 0 : far, how, step);
+                if (direction != "one") return extrude(before, faces, -far, far, how, step);
+                const Outcome up = extrude(before, faces, 0, far, how, step); // the side where the body is
+                return up.ok() ? up : extrude(before, faces, -far, 0, how, step);
             }
             const double d = number("distance", -kMaxSize, kMaxSize), other = direction == "two" ? number("distance2", -kMaxSize, kMaxSize) : 0;
             if (!problem.empty()) return stop(problem);
@@ -302,6 +321,13 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         if (f.kind == "sweep") {
             std::vector<TopoDS_Edge> path;
             if (const auto why = edgesOf("path", path); !why.empty()) return stop(why);
+            if (const auto on = f.with("path"); f.value("chain", "1") == "1" && on.size() == 1 && on[0]->name[0] == 'c') {
+                int id = 0;
+                std::string rest;
+                split(on[0]->name, id, rest);
+                const Step& s = *steps[size_t(find(id))];
+                for (const int c : chainOf(*s.sketch, std::atoi(rest.c_str()))) path.push_back(curveEdge(*s.sketch, *s.sketch->curve(c), s.plane));
+            }
             return sweepAlong(before, faces, path, how, step);
         }
         if (f.kind == "loft") return loft(before, faces, f.value("ruled") == "1", how, step);

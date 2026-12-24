@@ -137,10 +137,20 @@ class MainActivity : ComponentActivity(), Actions {
             KeyEvent.KEYCODE_W -> close(part)
             KeyEvent.KEYCODE_TAB -> work.select(work.parts[(work.parts.indexOf(part) + 1) % work.parts.size])
             else -> return super.onKeyDown(keyCode, event)
-        } else if (keyCode == KeyEvent.KEYCODE_F) Command.Fillet.run(work, this)
-        else return super.onKeyDown(keyCode, event)
+        } else {
+            val command = (if (work.scene.sketch != null) SKETCH_KEYS else KEYS)[keyCode] ?: return super.onKeyDown(keyCode, event)
+            command.run(work, this)
+        }
         return true
     }
 
-    private companion object { const val FILE_TYPE = "application/octet-stream" }
+    private companion object {
+        const val FILE_TYPE = "application/octet-stream"
+        // The same letters as in Fusion
+        val KEYS = mapOf(KeyEvent.KEYCODE_E to Command.Extrude, KeyEvent.KEYCODE_F to Command.Fillet, KeyEvent.KEYCODE_S to Command.Sketch)
+        val SKETCH_KEYS = mapOf(
+            KeyEvent.KEYCODE_L to Command.Line, KeyEvent.KEYCODE_R to Command.Rectangle, KeyEvent.KEYCODE_C to Command.Circle, KeyEvent.KEYCODE_D to Command.Dimension,
+            KeyEvent.KEYCODE_T to Command.Trim, KeyEvent.KEYCODE_P to Command.Project, KeyEvent.KEYCODE_X to Command.Construction,
+            KeyEvent.KEYCODE_DEL to Command.Delete, KeyEvent.KEYCODE_FORWARD_DEL to Command.Delete)
+    }
 }

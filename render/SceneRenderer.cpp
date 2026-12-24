@@ -349,6 +349,7 @@ void SceneRenderer::drawMarks(const Frame& f, float density, const Marks& marks,
         else if (id && !m_preview) drawFaces(f, face, m_faceBuffer, range(m_faceRanges, id)); // the previewed body has other faces
     };
     const float thick = l.width * 2.4f;
+    for (const auto id : marks.others) mark(id, l.hoverFace, l.hover, l.width * 1.7f, 0.0011f);
     for (const auto id : marks.selected) mark(id, l.selectedFace, l.selected, m_preview ? l.width : thick, 0.0012f);
     for (const auto id : marks.failed) mark(id, l.failed, l.failed, thick, 0.0014f);
     const bool known = std::find(marks.selected.begin(), marks.selected.end(), marks.hover) != marks.selected.end();

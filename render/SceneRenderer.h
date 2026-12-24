@@ -19,6 +19,7 @@ enum Pickable : unsigned { PickFaces = 1, PickEdges = 2, PickAreas = 4, PickCurv
 struct Marks {
     std::uint32_t hover = 0;
     std::vector<std::uint32_t> selected, failed; // `failed` are red: the command cannot use them like this
+    std::vector<std::uint32_t> others;           // picked for another field of the command
 };
 
 // Draws the model, and draws it again as ids into a small offscreen buffer around

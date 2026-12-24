@@ -12,19 +12,17 @@ bool has(const std::vector<int>& v, int id) { return std::find(v.begin(), v.end(
 Dot unit(Dot d) { const double l = size(d); return l > 1e-12 ? d * (1 / l) : Dot{1, 0}; }
 Dot normal(Dot d) { return {-d.y, d.x}; }
 Dot around(Dot c, double r, double a) { return {c.x + r * std::cos(a), c.y + r * std::sin(a)}; }
-const char* glyph(Rule r) {
-    switch (r) {
-    case Rule::Coincident: case Rule::PointOn: return "\u25CF";
-    case Rule::Horizontal: return "\u2014"; case Rule::Vertical: return "|"; case Rule::Parallel: return "//"; case Rule::Perpendicular: return "\u22A5";
-    case Rule::Equal: return "="; case Rule::Tangent: return "T"; case Rule::Midpoint: return "\u25B3"; case Rule::Symmetric: return "\u2194";
-    case Rule::Collinear: return "\u2261"; case Rule::Concentric: return "\u25CE"; case Rule::Fix: return "\u25A0"; default: return "";
-    }
+const char* glyph(Rule r) { // the name of its icon
+    static const char* const names[] = {"coincident", "coincident", "horizontal", "vertical", "parallel", "perpendicular", "equal", "tangent", "midpoint", "symmetric", "collinear", "concentric", "fix"};
+    return isDimension(r) ? "" : names[int(r)];
+}
 }
 }
 
 SketchEditor::SketchEditor(Sketch s, Parameters parameters) : m_sketch(std::move(s)), m_parameters(std::move(parameters)) { changed(); }
 
 void SketchEditor::changed() {
+    ++m_version;
     m_freedoms = m_sketch.freedoms();
     m_free = m_sketch.movable();
     std::sort(m_free.begin(), m_free.end());

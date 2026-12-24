@@ -39,6 +39,9 @@ public:
     unsigned orbitBy(Vec2 d);
     unsigned setAngles(float yaw, float pitch);
     unsigned clearSelection();
+    // For the fields of a command: `others` belong to a different field and are only shown.
+    unsigned select(std::vector<std::uint32_t> ids, std::vector<std::uint32_t> others);
+    void setAdding(bool on) { Lock l(m_mutex); m_adding = on; } // every tap adds, also without a resting finger
     // While a sketch is open the pen draws in it, and so does one finger with `fingerDraws`.
     // Fingers turn and move the view as always. Picks of the body still work with `picking`.
     unsigned openSketch(std::shared_ptr<SketchEditor> editor, const gp_Ax3& plane, bool fingerDraws);
@@ -46,6 +49,7 @@ public:
     unsigned lookAtSketch();
     void setPickable(unsigned kinds) { Lock l(m_mutex); m_pickable = kinds; } // of Pickable
     void setPicking(bool on) { Lock l(m_mutex); m_picking = on; }
+    SketchEditor* editor() const { return m_editor.get(); } // null when no sketch is open
     std::vector<Mark> sketchMarks() const; // points in dp
     double dpSize() const;                 // of one dp in the plane, in millimetres
     struct Extra { bool button = false, add = false; float contact = 0; }; // Ctrl or Shift is down; size of the largest touch
@@ -102,6 +106,7 @@ private:
     int m_marksRevision = -1; // the model that m_marks belong to
     Request m_pick;
     unsigned m_pickable = PickAll;
+    bool m_adding = false;
     Vec2 m_size{1, 1}; // dp
 
     // sketch

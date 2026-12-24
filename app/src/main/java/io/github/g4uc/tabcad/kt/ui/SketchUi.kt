@@ -1,0 +1,280 @@
+package io.github.g4uc.tabcad.kt.ui
+
+import android.graphics.Paint
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as Extent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.g4uc.tabcad.kt.Command
+import io.github.g4uc.tabcad.kt.Form
+import io.github.g4uc.tabcad.kt.Format
+import io.github.g4uc.tabcad.kt.Native
+import io.github.g4uc.tabcad.kt.Scene3D
+import io.github.g4uc.tabcad.kt.Size
+import io.github.g4uc.tabcad.kt.Workspace
+
+private val DRAW = listOf(Command.Line, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Slot, Command.Point, Command.Project)
+private val MODIFY = listOf(Command.Dimension, Command.Trim, Command.Corner, Command.Mirror, Command.Delete)
+private val CONSTRAIN = Command.entries.filter { it.rule >= 0 }
+
+/** The toolbar while a sketch is open */
+@Composable
+fun SketchRibbon(work: Workspace, actions: Actions, modifier: Modifier) {
+    val c = LocalPalette.current
+    val possible = work.scene.possible
+    Row(modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+        Group("SELECT") { Tool(Command.Select, work, actions, 50) }
+        Divider()
+        Group("CREATE") { for (t in DRAW) Tool(t, work, actions, 50) }
+        Divider()
+        Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions, 50) }
+        Divider()
+        Group("CONSTRAINTS") {
+            Column {
+                for (row in CONSTRAIN.chunked((CONSTRAIN.size + 1) / 2)) Row {
+                    for (t in row) { // the ones that fit the selection stand out
+                        val fits = t.rule in possible
+                        Pressable({ t.run(work, actions) }, Modifier.size(38.dp, 30.dp), lit = t.lit(work), hint = t.title, border = if (fits) c.accent else Color.Transparent) {
+                            Glyph(t.glyph, if (possible.isEmpty() || fits) c.text else c.off, if (possible.isEmpty() || fits) c.accent else c.off, 20.dp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+@Composable
+private fun Divider() = Spacer(Modifier.size(1.dp, 68.dp).background(LocalPalette.current.line))
+
+@Composable
+fun FinishSketch(work: Workspace, modifier: Modifier) {
+    val c = LocalPalette.current
+    val green = if (c.contrast) c.accent else Color(0xFF2E9E4F)
+    Pressable(work::finishSketch, modifier.size(104.dp, 76.dp), idle = c.raised, border = green, hint = "Finish Sketch") {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Glyph("check", green, green, 32.dp)
+            Label("FINISH SKETCH", Modifier.padding(top = 4.dp), 11, bold = true)
+        }
+    }
+}
+
+/** Options at the side, like Fusion's sketch palette */
+@Composable
+fun SketchPalette(work: Workspace, modifier: Modifier) {
+    val scene = work.scene
+    val sketch = scene.sketch ?: return
+    var sides by rememberSaveable { mutableStateOf("6") }
+    var radius by rememberSaveable { mutableStateOf("5") }
+    var snaps by rememberSaveable { mutableStateOf(true) }
+    val focus = LocalFocusManager.current
+    BackHandler { if (sketch.tool == 0 && sketch.selected == 0 && !scene.projecting) work.finishSketch() else { scene.project(false); scene.sketchDo(Native.SKETCH_ESCAPE) } }
+    Panel(modifier.width(214.dp)) {
+        Heading("SKETCH PALETTE")
+        Toggle("Construction", sketch.construction) { scene.sketchDo(Native.SKETCH_CONSTRUCTION) }
+        Toggle("Snap to grid", snaps) { snaps = !snaps; scene.sketchDo(Native.SKETCH_GRID, if (snaps) 1.0 else 0.0) }
+        if (sketch.tool == Command.Polygon.tool) Option(SIDES, sides, { focus.clearFocus() }) { t ->
+            sides = t
+            Form.number(t)?.takeIf { it in 3.0..64.0 }?.let { scene.sketchDo(Native.SKETCH_SIDES, it) }
+        }
+        if (sketch.tool == Command.Corner.tool) Option(CORNER, radius, { focus.clearFocus() }) { t ->
+            radius = t
+            Form.number(t)?.takeIf { it > 0 }?.let { scene.sketchDo(Native.SKETCH_RADIUS, it) }
+        }
+        DialogButton("Look At", scene::lookAtSketch, Modifier.padding(10.dp).fillMaxWidth())
+    }
+    key(work.sketch) { // a new editor starts with its own values
+        LaunchedEffect(Unit) {
+            Form.number(sides)?.let { scene.sketchDo(Native.SKETCH_SIDES, it) }
+            Form.number(radius)?.let { scene.sketchDo(Native.SKETCH_RADIUS, it) }
+            scene.sketchDo(Native.SKETCH_GRID, if (snaps) 1.0 else 0.0)
+        }
+    }
+}
+private val SIDES = Size("sides", "Sides", "6", 1.0, "")
+private val CORNER = Size("radius", "Radius", "5", 1.0)
+
+@Composable
+private fun Option(field: Size, text: String, onDone: () -> Unit, onText: (String) -> Unit) {
+    val number = Form.number(text)
+    Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label(field.label, Modifier.width(52.dp).padding(start = 6.dp))
+        IconButton("minus", "Smaller ${field.label.lowercase()}", { number?.let { onText(Format.number((it - field.step).coerceAtLeast(field.step))) } }, size = 34.dp)
+        ValueField(text, onText, "${field.label} value", Modifier.weight(1f), field.unit, number == null, onDone = onDone)
+        IconButton("plus", "Larger ${field.label.lowercase()}", { number?.let { onText(Format.number(it + field.step)) } }, size = 34.dp)
+    }
+}
+@Composable
+private fun Toggle(name: String, on: Boolean, onClick: () -> Unit) {
+    val c = LocalPalette.current
+    Pressable(onClick, Modifier.fillMaxWidth().height(36.dp), hint = "$name ${if (on) "on" else "off"}") {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label(name, Modifier.weight(1f))
+            Glyph(if (on) "checked" else "unchecked", c.dim, c.accent, 20.dp)
+        }
+    }
+}
+
+/** Asks for the size of a dimension, above the place where the keyboard comes up. */
+@Composable
+fun BoxScope.AskSize(work: Workspace) {
+    val asking = work.scene.asking ?: return
+    val c = LocalPalette.current
+    val focus = LocalFocusManager.current
+    key(asking) {
+        var text by remember { mutableStateOf(asking.text) }
+        var error by remember { mutableStateOf<String?>(null) }
+        var letters by remember { mutableStateOf(false) }
+        var choosing by remember { mutableStateOf(false) }
+        val parameters = work.current?.parameters.orEmpty()
+        fun close() { focus.clearFocus(); work.scene.asking = null }
+        fun done() { error = work.scene.setDimension(text); if (error == null) focus.clearFocus() }
+        BackHandler { close() }
+        Panel(Modifier.align(Alignment.TopCenter).padding(top = 48.dp).width(360.dp)) {
+            Heading("DIMENSION")
+            Row(Modifier.padding(10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                ValueField(text, { text = it; error = null }, "Dimension value", Modifier.weight(1f), "", error != null, letters, focused = true, onDone = ::done)
+                Box {
+                    IconButton("fx", "Expression", { if (parameters.isEmpty()) letters = !letters else choosing = true }, lit = letters, size = 34.dp)
+                    MenuPopup(choosing, { choosing = false }) {
+                        MenuItem("Type an expression") { choosing = false; letters = true }
+                        MenuLine()
+                        for (p in parameters) MenuItem("${p.name} = ${p.value}") { choosing = false; letters = true; text = if (Form.number(text) != null) p.name else text + p.name }
+                    }
+                }
+                DialogButton("OK", ::done, primary = true)
+                IconButton("close", "Close", ::close, size = 34.dp)
+            }
+            error?.let { Label(it, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp), 12, c.warning, lines = 3) }
+        }
+    }
+}
+
+// ---- the drawing over the 3D view ---------------------------------------------------
+
+// The order of Ink in core/sketch/Editor.h
+private fun inks(c: Palette): List<Color> = when {
+    c.contrast && c.dark -> listOf(0xFF4FC3FF, 0xFFFFFFFF, 0xFFE08BFF, 0xFFFFB000, 0xFFFFD400, 0xFFFFF0A0, 0xFFFFD400, 0xFFFFFFFF, 0xFFBDBDBD, 0x402AA0FF, 0xFFFF9500, 0xFFFF4040, 0xFFFFFFFF, 0xFFFFFFFF)
+    c.contrast -> listOf(0xFF0033CC, 0xFF000000, 0xFF7A00B8, 0xFFB35900, 0xFFD00070, 0xFFFF5FB0, 0xFFD00070, 0xFF000000, 0xFF555555, 0x400033CC, 0xFFD05000, 0xFFC00000, 0xFF000000, 0xFF000000)
+    c.dark -> listOf(0xFF5EA8FF, 0xFFE8ECEF, 0xFFC98BF0, 0xFFF0A63C, 0xFF00C8FF, 0xFF8FE3FF, 0xFF38ABDF, 0xFFD5DBE1, 0xFF93A0AD, 0x3038ABDF, 0xFFFFB347, 0xFFFF5B5B, 0xFF8A97A5, 0xFFB4C0CC)
+    else -> listOf(0xFF1565D8, 0xFF1B1F24, 0xFF8E3FBF, 0xFFC77700, 0xFF00A2E8, 0xFF7CCBF2, 0xFF0B84BF, 0xFF30363D, 0xFF7A828C, 0x300B84BF, 0xFFE08A00, 0xFFE01B1B, 0xFF5B6570, 0xFF5B6570)
+}.map(::Color)
+
+/** Everything of the open sketch; the shapes and their places come from C++. It takes no touches. */
+@Composable
+fun SketchOverlay(scene: Scene3D) {
+    if (scene.sketch == null) return
+    val c = LocalPalette.current
+    val colors = remember(c) { inks(c) }
+    val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER } }
+    val texts = remember { arrayOfNulls<String>(1) }
+    Canvas(Modifier.fillMaxSize().clipToBounds()) {
+        if (scene.drawing < 0) return@Canvas // reading it draws again after every change
+        val m = Native.sketchMarks(scene.handle, texts)
+        val words = texts[0].orEmpty().split('\n')
+        paint.textSize = 13.sp.toPx()
+        paint.color = c.text.toArgb()
+        val path = Path().apply { fillType = PathFillType.EvenOdd }
+        val wide = if (c.contrast) 1.5f else 1f
+        val dashes = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 4.dp.toPx()))
+        var word = 0
+        var i = 0
+        while (i + 2 < m.size) {
+            val kind = m[i].toInt()
+            val ink = m[i + 1].toInt()
+            val n = m[i + 2].toInt()
+            i += 3
+            val color = colors[ink]
+            fun at(k: Int) = Offset(m[i + k * 2].dp.toPx(), m[i + k * 2 + 1].dp.toPx())
+            when (kind) {
+                LINE, AREA -> {
+                    path.reset()
+                    path.fillType = PathFillType.EvenOdd
+                    for (k in 0 until n) { val p = at(k); if (k == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
+                    if (kind == AREA) drawPath(path, color)
+                    else drawPath(path, color, style = Stroke((WIDTHS[ink] * wide).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = if (ink == CONSTRUCTION) dashes else null))
+                }
+                SPOT -> {
+                    val name = words.getOrElse(word++) { "" }
+                    val p = at(0)
+                    if (ink != SNAP) { drawCircle(color, 3.4f.dp.toPx() * wide, p); drawCircle(c.raised, 1.5f.dp.toPx(), p) }
+                    else snapSign(name, p, color)
+                }
+                TEXT -> {
+                    val text = words.getOrElse(word++) { "" }
+                    val p = at(0)
+                    if (iconExists(text)) {
+                        val size = 15.dp.toPx()
+                        drawIcon(text, color, color, Offset(p.x - size / 2, p.y - size / 2), size)
+                    } else if (text.isNotEmpty()) {
+                        val w = paint.measureText(text) / 2 + 4.dp.toPx()
+                        val h = 10.dp.toPx()
+                        val back = if (c.dark) Color(0xD92A303A) else Color(0xD9F0F3F6)
+                        drawRoundRect(back, Offset(p.x - w, p.y - h), Extent(2 * w, 2 * h), CornerRadius(3.dp.toPx()))
+                        paint.color = color.toArgb()
+                        drawContext.canvas.nativeCanvas.drawText(text, p.x, p.y - (paint.ascent() + paint.descent()) / 2, paint)
+                    }
+                }
+            }
+            i += n * 2
+        }
+    }
+}
+private const val LINE = 0
+private const val AREA = 1
+private const val SPOT = 2
+private const val TEXT = 3
+private const val CONSTRUCTION = 3
+private const val SNAP = 10
+private val WIDTHS = floatArrayOf(2f, 2f, 2f, 1.4f, 3.4f, 3.4f, 2f, 1f, 1f, 1f, 1.5f, 3.4f, 1f, 1f)
+
+/** Shows what the pointer has caught: a point, the middle of a line, or a curve. */
+private fun DrawScope.snapSign(name: String, p: Offset, color: Color) {
+    val r = 7.dp.toPx()
+    val pen = Stroke(1.8f.dp.toPx())
+    when (name) {
+        "point" -> drawRect(color, Offset(p.x - r * 0.8f, p.y - r * 0.8f), Extent(r * 1.6f, r * 1.6f), style = pen)
+        "middle" -> drawPath(Path().apply { moveTo(p.x, p.y - r); lineTo(p.x + r, p.y + r * 0.8f); lineTo(p.x - r, p.y + r * 0.8f); close() }, color, style = pen)
+        "curve" -> { drawLine(color, Offset(p.x - r * 0.7f, p.y - r * 0.7f), Offset(p.x + r * 0.7f, p.y + r * 0.7f), pen.width); drawLine(color, Offset(p.x - r * 0.7f, p.y + r * 0.7f), Offset(p.x + r * 0.7f, p.y - r * 0.7f), pen.width) }
+        else -> { drawLine(color, Offset(p.x - r * 0.6f, p.y), Offset(p.x + r * 0.6f, p.y), pen.width); drawLine(color, Offset(p.x, p.y - r * 0.6f), Offset(p.x, p.y + r * 0.6f), pen.width) }
+    }
+}

@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,115 +21,176 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.g4uc.tabcad.kt.Choice
 import io.github.g4uc.tabcad.kt.Command
+import io.github.g4uc.tabcad.kt.Form
 import io.github.g4uc.tabcad.kt.Format
+import io.github.g4uc.tabcad.kt.Kind
+import io.github.g4uc.tabcad.kt.Role
+import io.github.g4uc.tabcad.kt.Scene3D
+import io.github.g4uc.tabcad.kt.Size
 import io.github.g4uc.tabcad.kt.Workspace
 
+private val LABEL = 76.dp
+
+/** Command window like Fusion's: selections, values, OK and Cancel. The fields come from [Kind]. */
 @Composable
 fun CommandWindow(work: Workspace, modifier: Modifier) {
-    when (work.command) {
-        Command.Fillet -> FilletWindow(work, modifier)
-        Command.Box -> BoxWindow(work, modifier)
-        else -> Unit
-    }
-}
-
-private fun millimetres(text: String, max: Double) = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it <= max }
-
-/** Command window like Fusion's: selection, values, OK and Cancel. */
-@Composable
-private fun Window(work: Workspace, title: String, ready: Boolean, onOk: () -> Unit, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val c = LocalPalette.current
-    val focus = LocalFocusManager.current
-    val cancel = { focus.clearFocus(); work.closeCommand() }
-    BackHandler(onBack = cancel)
-    Panel(modifier.width(262.dp)) {
-        Box(Modifier.fillMaxWidth().height(32.dp).background(c.bar, Rounded), Alignment.CenterStart) { Label(title, Modifier.padding(start = 12.dp), 12, bold = true) }
-        content()
-        Row(Modifier.align(Alignment.End).padding(12.dp), Arrangement.spacedBy(8.dp)) {
-            DialogButton(if (work.current?.busy == true) "Working…" else "OK", { focus.clearFocus(); onOk() }, primary = true, enabled = ready)
-            DialogButton("Cancel", cancel)
-        }
-    }
-}
-
-@Composable
-private fun LengthRow(name: String, text: String, onText: (String) -> Unit, max: Double, step: Double, wrong: Boolean = false, onDone: () -> Unit) {
-    val c = LocalPalette.current
-    val value = millimetres(text, max)
-    fun change(d: Double) = onText(Format.number(((value ?: 0.0) + d).coerceIn(minOf(step, value ?: step), max)))
-    Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label(name, Modifier.width(72.dp))
-        IconButton("minus", "Smaller ${name.lowercase()}", { change(-step) })
-        BasicTextField(
-            text, { t -> onText(t.filter { it.isDigit() || it == '.' || it == ',' }.take(8)) },
-            Modifier.weight(1f).height(34.dp).background(c.raised, Rounded).border(1.dp, if (value != null && !wrong) c.line else c.warning, Rounded).semantics { contentDescription = "$name in millimetres" },
-            textStyle = TextStyle(color = if (wrong) c.warning else c.text, fontSize = 14.sp, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(c.accent),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { onDone() },
-            decorationBox = { field -> Box(contentAlignment = Alignment.Center) { field() } })
-        IconButton("plus", "Larger ${name.lowercase()}", { change(step) })
-    }
-}
-
-@Composable
-private fun FilletWindow(work: Workspace, modifier: Modifier) {
-    val c = LocalPalette.current
-    val picked = work.scene.selected
-    val preview = work.preview
-    var text by rememberSaveable { mutableStateOf("2") }
-    val radius = millimetres(text, 1000.0)
-    val ready = picked.isNotEmpty() && radius != null && !preview.failed && work.current?.canEdit == true
-    val ok: () -> Unit = { if (ready) work.fillet(radius!!) }
-    LaunchedEffect(picked, radius) { if (picked.isNotEmpty() && radius != null) work.previewFillet(radius) else work.endPreview() }
-    Window(work, "FILLET", ready, ok, modifier) {
-        Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label("Edges", Modifier.width(80.dp))
-            val any = picked.isNotEmpty()
-            Box(Modifier.weight(1f).height(32.dp).background(if (any) c.hover else c.raised, Rounded).border(1.dp, if (any) c.line else c.accent, Rounded), Alignment.Center) {
-                Label(if (any) work.scene.selection else "Select edges or faces")
+    val form = work.form ?: return
+    key(form) {
+        val c = LocalPalette.current
+        val focus = LocalFocusManager.current
+        val preview = work.preview
+        val spec = form.spec()
+        val cancel: () -> Unit = { focus.clearFocus(); work.closeForm() }
+        val ok: () -> Unit = { focus.clearFocus(); work.confirm() }
+        LaunchedEffect(spec) { work.showPreview() }
+        BackHandler(onBack = cancel)
+        Panel(modifier.width(286.dp)) {
+            Heading((if (form.step >= 0) "EDIT " else "") + if (form.kind == Kind.Sketch && form.step < 0) "CREATE SKETCH" else form.kind.title.uppercase())
+            for (role in form.kind.roles) PickRow(work, form, role)
+            for (field in form.kind.fields) {
+                if (!field.shown(form.values)) continue
+                val text = form.values[field.key] ?: field.first
+                if (field is Size) ValueRow(field, text, work.current?.parameters.orEmpty().map { it.name }, form.results[field.key], preview.failed && field.key == form.kind.limit, ok) { form.values[field.key] = it }
+                else if (field is Choice) ChoiceRow(field, text) { form.values[field.key] = it }
+            }
+            val note = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)
+            val largest = preview.largest
+            when {
+                preview.failed -> Label(preview.error.orEmpty(), note, 12, c.warning, lines = 4)
+                form.kind == Kind.Sketch && form.step < 0 -> Label("Set the offset first when the sketch should lie above the plane.", note, 11, c.dim, lines = 3)
+                form.active?.adds == true -> Label("Tap the sections one after the other.", note, 11, c.dim, lines = 2)
+                form.kind.roles.isNotEmpty() -> Label("Hold a finger on the screen to select more.", note, 11, c.dim, lines = 2)
+            }
+            if (preview.failed && preview.searching) Label("Looking for the largest value…", note, 11, c.dim)
+            if (preview.failed && largest != null) DialogButton("Use the largest: ${Format.number(largest)} mm", { form.kind.limit?.let { form.values[it] = Format.number(largest) } }, note.fillMaxWidth())
+            Row(Modifier.align(Alignment.End).padding(12.dp), Arrangement.spacedBy(8.dp)) {
+                DialogButton(if (work.current?.busy == true) "Working…" else "OK", ok, primary = true, enabled = form.ready && !preview.failed && work.current?.canEdit == true)
+                DialogButton("Cancel", cancel)
             }
         }
-        LengthRow("Radius", text, { text = it }, 1000.0, 0.5, preview.failed, ok)
-        if (preview.failed) {
-            val largest = preview.largest
-            Label(if (preview.searching || largest != null) "Too large for the red edges." else "The red edges cannot be rounded.",
-                Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), 12, c.warning, lines = 2)
-            if (largest != null) DialogButton("Use the largest: ${Format.number(largest)} mm", { text = Format.number(largest) }, Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp).fillMaxWidth())
-        } else Label("Hold a finger on the screen to select more.", Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), 11, c.dim, lines = 2)
     }
 }
 
 @Composable
-private fun BoxWindow(work: Workspace, modifier: Modifier) {
-    var length by rememberSaveable { mutableStateOf("60") }
-    var width by rememberSaveable { mutableStateOf("40") }
-    var height by rememberSaveable { mutableStateOf("20") }
-    val max = 10000.0
-    val size = listOf(length, width, height).map { millimetres(it, max) }
-    val ready = size.none { it == null } && !work.preview.failed && work.current?.canEdit == true
-    val ok: () -> Unit = { if (ready) work.box(size[0]!!, size[1]!!, size[2]!!) }
-    LaunchedEffect(size) { if (size.none { it == null }) work.previewBox(size[0]!!, size[1]!!, size[2]!!) else work.endPreview() }
-    Window(work, "BOX", ready, { ok() }, modifier) {
-        LengthRow("Length", length, { length = it }, max, 5.0) { ok() }
-        LengthRow("Width", width, { width = it }, max, 5.0) { ok() }
-        LengthRow("Height", height, { height = it }, max, 5.0) { ok() }
+fun Heading(title: String) {
+    Box(Modifier.fillMaxWidth().height(32.dp).background(LocalPalette.current.bar, Rounded), Alignment.CenterStart) { Label(title, Modifier.padding(start = 12.dp), 12, bold = true) }
+}
+
+/** What is picked for one field. A tap on it makes the next picks go there. */
+@Composable
+private fun PickRow(work: Workspace, form: Form, role: Role) {
+    val c = LocalPalette.current
+    val picks = form.picks[role.key].orEmpty()
+    val active = form.active === role
+    val name = role.fixed.firstOrNull { it.first == picks.firstOrNull() }?.second
+    val text = when {
+        picks.isEmpty() -> if (active) role.prompt else "Select"
+        name != null -> if (role.key == "axis") "$name axis" else "$name plane"
+        else -> Form.ids(picks).let { if (it.size == picks.size) Scene3D.describe(it) else "${picks.size} selected, ${picks.size - it.size} missing" }
     }
+    Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label(role.label, Modifier.width(LABEL))
+        Pressable({ work.use(role) }, Modifier.weight(1f).height(34.dp), idle = if (picks.isEmpty()) c.raised else c.hover, border = if (active) c.accent else c.line, hint = "${role.label}: $text") { Label(text, Modifier.padding(horizontal = 6.dp), 12) }
+    }
+    if (role.fixed.isNotEmpty()) Row(Modifier.padding(start = 12.dp + LABEL, end = 12.dp, top = 6.dp), Arrangement.spacedBy(6.dp)) {
+        for ((id, title) in role.fixed) Pressable({ work.pickFixed(role, id) }, Modifier.weight(1f).height(34.dp), idle = c.raised, lit = picks.firstOrNull() == id, border = c.line, hint = if (role.key == "axis") "$title axis" else "$title plane") { Label(title, bold = true) }
+    }
+}
+
+@Composable
+private fun ChoiceRow(field: Choice, now: String, onChange: (String) -> Unit) {
+    val c = LocalPalette.current
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label(field.label, Modifier.width(LABEL))
+        Box(Modifier.weight(1f)) {
+            val title = field.options.firstOrNull { it.first == now }?.second ?: now
+            Pressable({ open = true }, Modifier.fillMaxWidth().height(34.dp), idle = c.raised, border = c.line, hint = "${field.label}: $title") {
+                Label(title, Modifier.align(Alignment.CenterStart).padding(start = 10.dp, end = 30.dp))
+                Glyph("down", c.dim, c.dim, 18.dp, Modifier.align(Alignment.CenterEnd).padding(end = 0.dp).then(Modifier.at((-6).dp, 0.dp)))
+            }
+            MenuPopup(open, { open = false }) { for ((value, name) in field.options) MenuItem(name) { open = false; onChange(value) } }
+        }
+    }
+}
+
+/** Number or expression. The numeric keyboard is used until letters are wanted. */
+@Composable
+fun ValueField(text: String, onText: (String) -> Unit, name: String, modifier: Modifier, unit: String = "", wrong: Boolean = false, letters: Boolean = false, focused: Boolean = false, onDone: () -> Unit) {
+    val c = LocalPalette.current
+    var field by remember { mutableStateOf(TextFieldValue(text, TextRange(0, text.length))) }
+    if (field.text != text) field = TextFieldValue(text, TextRange(text.length)) // changed from outside
+    val request = remember { FocusRequester() }
+    var has by remember { mutableStateOf(false) }
+    if (focused) LaunchedEffect(Unit) { request.requestFocus() }
+    LaunchedEffect(letters) { if (letters && has) { request.freeFocus(); request.requestFocus() } }
+    val plain = Form.number(text) != null
+    BasicTextField(
+        field, { field = it; if (it.text != text) onText(it.text) },
+        modifier.height(34.dp).background(c.raised, Rounded).border(1.dp, if (wrong) c.warning else if (has) c.accent else c.line, Rounded).focusRequester(request)
+            .onFocusChanged { if (it.isFocused && !has) field = field.copy(selection = TextRange(0, field.text.length)); has = it.isFocused }
+            .semantics { contentDescription = name },
+        textStyle = TextStyle(color = if (wrong) c.warning else c.text, fontSize = 14.sp, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(c.accent),
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = if (letters || !plain && text.isNotEmpty() && text != "-") KeyboardType.Ascii else KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions { onDone() },
+        decorationBox = { inner ->
+            Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp), Alignment.Center) {
+                inner()
+                if (plain && unit.isNotEmpty()) Label(unit, Modifier.align(Alignment.CenterEnd), 11, c.dim)
+            }
+        })
+}
+
+@Composable
+fun ValueRow(field: Size, text: String, parameters: List<String>, result: Double?, wrong: Boolean, onDone: () -> Unit, onText: (String) -> Unit) {
+    val c = LocalPalette.current
+    var letters by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    val number = Form.number(text)
+    val low = if (field.flips) -Double.MAX_VALUE else field.step.coerceAtMost(number ?: field.step)
+    fun change(d: Double) { if (number != null) onText(Format.number((number + d).coerceAtLeast(low))) }
+    Row(Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (field.flips) Pressable({ onText(if (text.startsWith("-")) text.drop(1).removeSurrounding("(", ")") else if (number != null) "-$text" else "-($text)") }, Modifier.width(LABEL - 4.dp).height(34.dp), hint = "Flip ${field.label.lowercase()}") {
+            Label(field.label, Modifier.align(Alignment.CenterStart).padding(end = 20.dp))
+            Glyph("flip", c.dim, c.accent, 18.dp, Modifier.align(Alignment.CenterEnd))
+        } else Label(field.label, Modifier.width(LABEL - 4.dp))
+        IconButton("minus", "Smaller ${field.label.lowercase()}", { change(-field.step) }, enabled = number != null, size = 34.dp)
+        ValueField(text, onText, "${field.label} value", Modifier.weight(1f), field.unit, wrong || result?.isNaN() == true, letters, onDone = onDone)
+        IconButton("plus", "Larger ${field.label.lowercase()}", { change(field.step) }, enabled = number != null, size = 34.dp)
+        Box {
+            IconButton("fx", "Expression for ${field.label.lowercase()}", { if (parameters.isEmpty()) letters = !letters else choosing = true }, lit = letters, size = 32.dp)
+            MenuPopup(choosing, { choosing = false }) {
+                MenuItem("Type an expression") { choosing = false; letters = true }
+                MenuLine()
+                for (p in parameters) MenuItem(p) { choosing = false; letters = true; onText(if (number != null || text.isBlank()) p else "$text$p") }
+            }
+        }
+    }
+    if (number == null && result != null && !result.isNaN()) Label("= ${Format.number(result)} ${field.unit}", Modifier.padding(start = 12.dp + LABEL, top = 2.dp), 11, c.dim)
 }
 
 /** Where each command of the marking menu is, clockwise from the top. */
@@ -148,7 +208,7 @@ fun MarkingMenu(work: Workspace, actions: Actions, width: Float, height: Float) 
     BackHandler { close() }
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } }) {
         Spacer(Modifier.at((x - 14).dp, (y - 14).dp).size(28.dp).border(2.dp, c.accent, CircleShape))
-        for ((command, place) in actions.settings.menu.zip(MENU_PLACES)) {
+        for ((command, place) in (if (scene.sketch != null) actions.settings.sketchMenu else actions.settings.menu).zip(MENU_PLACES)) {
             if (command == Command.None) continue
             val enabled = command.enabled(work)
             Pressable({ close(); command.run(work, actions) }, Modifier.at((x + place.first - 48).dp, (y + place.second - 20).dp).size(96.dp, 40.dp), enabled, idle = c.panel, border = c.line) {

@@ -4,6 +4,8 @@
 #include <Standard_Failure.hxx>
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
+#include <cstdio>
 #include <jni.h>
 #include <string>
 #include <unistd.h>
@@ -15,6 +17,12 @@ using namespace tabcad;
 
 namespace {
 constexpr size_t kMaxFile = size_t(200) << 20;
+
+// A sketch on its way from the part to the view
+struct OpenSketch {
+    std::shared_ptr<SketchEditor> editor;
+    gp_Ax3 plane;
+};
 
 Document& doc(jlong h) { return *reinterpret_cast<Document*>(h); }
 View& view(jlong h) { return *reinterpret_cast<View*>(h); }
@@ -36,7 +44,45 @@ std::vector<std::uint32_t> idList(JNIEnv* env, jintArray a) {
     env->GetIntArrayRegion(a, 0, jsize(v.size()), reinterpret_cast<jint*>(v.data()));
     return v;
 }
-jstring message(JNIEnv* env, const std::string& s) { return s.empty() ? nullptr : env->NewStringUTF(s.c_str()); }
+// Text can come from a damaged file, so nothing is assumed about it.
+jstring text(JNIEnv* env, const std::string& s) {
+    std::vector<jchar> out;
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        const int more = c < 0x80 ? 0 : c >= 0xC2 && c < 0xE0 ? 1 : c >= 0xE0 && c < 0xF0 ? 2 : c >= 0xF0 && c < 0xF5 ? 3 : -1;
+        std::uint32_t u = more <= 0 ? c : c & (0x3F >> more);
+        bool ok = more >= 0 && i + size_t(std::max(more, 0)) < s.size();
+        for (int k = 1; ok && k <= more; ++k) { const unsigned char n = static_cast<unsigned char>(s[i + size_t(k)]); ok = (n & 0xC0) == 0x80; u = u << 6 | (n & 0x3F); }
+        if (!ok || u == 0 || (u >= 0xD800 && u < 0xE000) || u > 0x10FFFF) { out.push_back(0xFFFD); ++i; continue; }
+        if (u >= 0x10000) { u -= 0x10000; out.push_back(jchar(0xD800 + (u >> 10))); out.push_back(jchar(0xDC00 + (u & 0x3FF))); } else out.push_back(jchar(u));
+        i += size_t(more) + 1;
+    }
+    const jchar none = 0;
+    return env->NewString(out.empty() ? &none : out.data(), jsize(out.size()));
+}
+jstring message(JNIEnv* env, const std::string& s) { return s.empty() ? nullptr : text(env, s); }
+std::string str(JNIEnv* env, jstring s) {
+    const char* c = env->GetStringUTFChars(s, nullptr);
+    const std::string out = c ? c : "";
+    if (c) env->ReleaseStringUTFChars(s, c);
+    return out;
+}
+jobjectArray strings(JNIEnv* env, const std::vector<std::string>& l) {
+    jobjectArray a = env->NewObjectArray(jsize(l.size()), env->FindClass("java/lang/String"), nullptr);
+    for (size_t i = 0; i < l.size(); ++i) {
+        jstring s = text(env, l[i]);
+        env->SetObjectArrayElement(a, jsize(i), s);
+        env->DeleteLocalRef(s);
+    }
+    return a;
+}
+void put(JNIEnv* env, jobjectArray out, const std::string& s) { env->SetObjectArrayElement(out, 0, text(env, s)); }
+template <class T> jintArray ints(JNIEnv* env, const std::vector<T>& v) {
+    static_assert(sizeof(T) == sizeof(jint));
+    jintArray a = env->NewIntArray(jsize(v.size()));
+    env->SetIntArrayRegion(a, 0, jsize(v.size()), reinterpret_cast<const jint*>(v.data()));
+    return a;
+}
 
 // Works for files and for the pipes that cloud storage uses.
 bool readAll(int fd, std::string& out, std::string& error) {
@@ -68,6 +114,13 @@ jlong create(std::unique_ptr<Document> (*make)()) {
     guarded([&] { d = make(); return std::string(); });
     return jlong(d.release());
 }
+jlong opened(JNIEnv* env, Document& d, const std::string& error, const std::string& drawing, jobjectArray out) {
+    Sketch s;
+    if (error.empty() && Sketch::read(drawing, s)) return jlong(new OpenSketch{std::make_shared<SketchEditor>(std::move(s), d.parameters()), d.sketchPlane()});
+    if (d.sketching()) d.cancelSketch();
+    put(env, out, error.empty() ? "The sketch is damaged." : error);
+    return 0;
+}
 } // namespace
 
 // ---- parts; all of these run on one thread ------------------------------------
@@ -84,7 +137,7 @@ FN(jlong, open)(JNIEnv* env, jobject, jint fd, jobjectArray error) {
         return why;
     });
     if (e.empty() && d) return jlong(d.release());
-    env->SetObjectArrayElement(error, 0, env->NewStringUTF(e.empty() ? "The file cannot be opened." : e.c_str()));
+    put(env, error, e.empty() ? "The file cannot be opened." : e);
     return 0;
 }
 FN(void, free)(JNIEnv*, jobject, jlong h) { delete reinterpret_cast<Document*>(h); }
@@ -104,44 +157,105 @@ FN(jlong, checksum)(JNIEnv*, jobject, jint fd) {
     return readAll(fd, data, error) ? checksum(data) : 0;
 }
 
-FN(jstring, fillet)(JNIEnv* env, jobject, jlong h, jintArray ids, jint revision, jdouble radius, jboolean preview) {
-    const auto items = idList(env, ids);
-    return message(env, guarded([&] { return doc(h).fillet(items, revision, radius, preview); }));
+FN(jstring, apply)(JNIEnv* env, jobject, jlong h, jint step, jstring spec, jint revision, jboolean preview) {
+    const std::string s = str(env, spec);
+    return message(env, guarded([&] { return doc(h).apply(step, s, revision, preview); }));
 }
-FN(jboolean, filletWorks)(JNIEnv* env, jobject, jlong h, jintArray ids, jint revision, jdouble radius) {
-    const auto items = idList(env, ids);
-    bool works = false;
-    guarded([&] { works = doc(h).filletWorks(items, revision, radius); return std::string(); });
-    return works;
-}
-FN(jstring, box)(JNIEnv* env, jobject, jlong h, jdouble length, jdouble width, jdouble height, jboolean preview) {
-    return message(env, guarded([&] { return doc(h).box(length, width, height, preview); }));
+FN(jboolean, works)(JNIEnv* env, jobject, jlong h, jint step, jstring spec, jint revision) {
+    const std::string s = str(env, spec);
+    bool ok = false;
+    guarded([&] { ok = doc(h).works(step, s, revision); return std::string(); });
+    return ok;
 }
 FN(void, endPreview)(JNIEnv*, jobject, jlong h) { doc(h).endPreview(); }
-FN(jstring, goTo)(JNIEnv* env, jobject, jlong h, jint step) {
-    return message(env, guarded([&] { return doc(h).goTo(step); }));
+FN(jstring, edit)(JNIEnv* env, jobject, jlong h, jint step) { return message(env, guarded([&] { return doc(h).edit(step); })); }
+FN(void, endEdit)(JNIEnv*, jobject, jlong h) { guarded([&] { doc(h).endEdit(); return std::string(); }); }
+FN(jstring, describe)(JNIEnv* env, jobject, jlong h, jint step) { return text(env, guarded([&] { return doc(h).describe(step); })); }
+
+// what: 0 go to step, 1 undo, 2 redo, 3 delete, 4 suppress, 5 bring back, 6 show, 7 hide
+FN(jstring, history)(JNIEnv* env, jobject, jlong h, jint what, jint step) {
+    return message(env, guarded([&]() -> std::string {
+        Document& d = doc(h);
+        switch (what) {
+        case 0: return d.goTo(step);
+        case 1: return d.undo();
+        case 2: return d.redo();
+        case 3: return d.remove(step);
+        case 4: case 5: return d.suppress(step, what == 4);
+        default: return d.show(step, what == 6);
+        }
+    }));
 }
+// kind, suppressed, visible, error, label of every step, separated by tabs
+FN(jobjectArray, steps)(JNIEnv* env, jobject, jlong h) {
+    std::vector<std::string> l;
+    if (!doc(h).meshOnly()) for (size_t i = 0; i < doc(h).steps().size(); ++i) {
+        const Step& s = *doc(h).steps()[i];
+        l.push_back(s.feature->kind + (s.feature->suppressed ? "\t1" : "\t0") + (doc(h).visible(int(i)) ? "\t1\t" : "\t0\t") + s.error + "\t" + s.label);
+    }
+    return strings(env, l);
+}
+// step, mesh only, has a body, undo, redo, sketch areas in the view
+FN(jintArray, state)(JNIEnv* env, jobject, jlong h) {
+    const Document& d = doc(h);
+    return ints(env, std::vector<jint>{d.step(), d.meshOnly(), !d.noBody(), !d.meshOnly() && d.canUndo(), !d.meshOnly() && d.canRedo(), d.areas()});
+}
+// name, expression, and the value or "!" and the reason, for every parameter
+FN(jobjectArray, parameters)(JNIEnv* env, jobject, jlong h) {
+    std::vector<std::string> l;
+    if (!doc(h).meshOnly()) for (const auto& p : doc(h).parameters().items) {
+        const Value v = doc(h).parameters().value(p.text);
+        char b[40];
+        std::snprintf(b, sizeof b, "%.6g", v.number);
+        l.insert(l.end(), {p.name, p.text, v.ok() ? b : "!" + v.error});
+    }
+    return strings(env, l);
+}
+FN(jstring, setParameter)(JNIEnv* env, jobject, jlong h, jint index, jstring name, jstring expression) {
+    const std::string n = str(env, name), e = str(env, expression);
+    return message(env, guarded([&] { return doc(h).setParameter(index, n, e); }));
+}
+FN(jstring, removeParameter)(JNIEnv* env, jobject, jlong h, jint index) { return message(env, guarded([&] { return doc(h).removeParameter(index); })); }
+FN(jdouble, evaluate)(JNIEnv* env, jobject, jlong h, jstring expression) { // not a number when it is wrong
+    if (doc(h).meshOnly()) return std::nan("");
+    const Value v = doc(h).parameters().value(str(env, expression));
+    return v.ok() ? v.number : std::nan("");
+}
+
 FN(jstring, setActive)(JNIEnv* env, jobject, jlong h, jboolean active) {
     return message(env, guarded([&] { doc(h).setActive(active); return std::string(); }));
 }
-FN(jobjectArray, labels)(JNIEnv* env, jobject, jlong h) {
-    const auto l = doc(h).labels();
-    jobjectArray a = env->NewObjectArray(jsize(l.size()), env->FindClass("java/lang/String"), nullptr);
-    for (size_t i = 0; i < l.size(); ++i) {
-        jstring s = env->NewStringUTF(l[i].c_str());
-        env->SetObjectArrayElement(a, jsize(i), s);
-        env->DeleteLocalRef(s);
-    }
-    return a;
-}
-FN(jint, step)(JNIEnv*, jobject, jlong h) { return doc(h).step(); }
-FN(jboolean, isMesh)(JNIEnv*, jobject, jlong h) { return doc(h).meshOnly(); }
-FN(jboolean, hasBody)(JNIEnv*, jobject, jlong h) { return !doc(h).noBody(); }
 FN(jboolean, timelineSaved)(JNIEnv*, jobject, jlong h) { return doc(h).timelineSaved(); }
 FN(jboolean, isNative)(JNIEnv*, jobject, jlong h) { return doc(h).native(); }
 
 // The view keeps this for itself, so a part can be closed at any time.
 FN(jlong, scene)(JNIEnv*, jobject, jlong h) { return jlong(new std::shared_ptr<Scene>(doc(h).scene())); }
+
+// Sketches. What the first two return belongs to viewOpenSketch(); 0 means that error[0] says why not.
+FN(jlong, beginSketch)(JNIEnv* env, jobject, jlong h, jstring spec, jint revision, jobjectArray error) {
+    std::string drawing;
+    const std::string s = str(env, spec), e = guarded([&] { return doc(h).beginSketch(s, revision, drawing); });
+    return opened(env, doc(h), e, drawing, error);
+}
+FN(jlong, editSketch)(JNIEnv* env, jobject, jlong h, jint step, jobjectArray error) {
+    std::string drawing;
+    const std::string e = guarded([&] { return doc(h).editSketch(step, drawing); });
+    return opened(env, doc(h), e, drawing, error);
+}
+// Adds edges of the body to the drawing in io[0].
+FN(jstring, project)(JNIEnv* env, jobject, jlong h, jintArray ids, jint revision, jobjectArray io) {
+    const auto items = idList(env, ids);
+    std::string drawing = str(env, jstring(env->GetObjectArrayElement(io, 0)));
+    const std::string e = guarded([&] { return doc(h).project(items, revision, drawing); });
+    if (e.empty()) put(env, io, drawing);
+    return message(env, e);
+}
+FN(jstring, finishSketch)(JNIEnv* env, jobject, jlong h, jstring drawing) {
+    const std::string s = str(env, drawing);
+    return message(env, guarded([&] { return doc(h).finishSketch(s); }));
+}
+FN(void, draft)(JNIEnv* env, jobject, jlong h, jstring drawing) { doc(h).draft(str(env, drawing)); }
+FN(void, cancelSketch)(JNIEnv*, jobject, jlong h) { guarded([&] { doc(h).cancelSketch(); return std::string(); }); }
 
 // ---- the 3D view, UI thread ------------------------------------------------------
 
@@ -160,6 +274,8 @@ FN(jint, viewZoom)(JNIEnv*, jobject, jlong h, jfloat factor) { return jint(view(
 FN(jint, viewOrbit)(JNIEnv*, jobject, jlong h, jfloat dx, jfloat dy) { return jint(view(h).orbitBy({dx, dy})); }
 FN(jint, viewAngles)(JNIEnv*, jobject, jlong h, jfloat yaw, jfloat pitch) { return jint(view(h).setAngles(yaw, pitch)); }
 FN(jint, viewClearSelection)(JNIEnv*, jobject, jlong h) { return jint(view(h).clearSelection()); }
+FN(jint, viewSelect)(JNIEnv* env, jobject, jlong h, jintArray ids, jintArray others) { return jint(view(h).select(idList(env, ids), idList(env, others))); }
+FN(void, viewPickable)(JNIEnv*, jobject, jlong h, jint kinds, jboolean adding) { view(h).setPickable(unsigned(kinds)); view(h).setAdding(adding); }
 FN(jint, viewTouch)(JNIEnv* env, jobject, jlong h, jint action, jint tool, jfloatArray xy, jint count, jboolean button, jboolean add, jfloat contact, jlong ms) {
     float c[20];
     count = std::min(count, 10);
@@ -175,12 +291,7 @@ FN(void, viewPenSeen)(JNIEnv*, jobject, jlong h, jlong ms) { view(h).penSeen(ms)
 FN(jint, viewLater)(JNIEnv*, jobject, jlong h, jlong ms) { return jint(view(h).later(ms)); }
 FN(jint, viewLaterDelay)(JNIEnv*, jobject, jlong h) { return view(h).laterDelay(); }
 FN(jboolean, viewHolding)(JNIEnv*, jobject, jlong h) { return view(h).holding(); }
-FN(jintArray, viewSelection)(JNIEnv* env, jobject, jlong h) {
-    const auto ids = view(h).selection();
-    jintArray a = env->NewIntArray(jsize(ids.size()));
-    env->SetIntArrayRegion(a, 0, jsize(ids.size()), reinterpret_cast<const jint*>(ids.data()));
-    return a;
-}
+FN(jintArray, viewSelection)(JNIEnv* env, jobject, jlong h) { return ints(env, view(h).selection()); }
 FN(jint, viewRevision)(JNIEnv*, jobject, jlong h) { return view(h).selectionRevision(); }
 // yaw, pitch, half height, target x y z, menu x y
 FN(void, viewState)(JNIEnv* env, jobject, jlong h, jfloatArray out) {
@@ -188,6 +299,83 @@ FN(void, viewState)(JNIEnv* env, jobject, jlong h, jfloatArray out) {
     const Vec2 m = view(h).menuAt();
     const float v[8] = {c.yaw, c.pitch, c.halfHeight, c.target.x, c.target.y, c.target.z, m.x, m.y};
     env->SetFloatArrayRegion(out, 0, 8, v);
+}
+
+// ---- the open sketch, UI thread ----------------------------------------------------
+
+FN(jint, viewOpenSketch)(JNIEnv*, jobject, jlong h, jlong sketch, jboolean fingerDraws) {
+    const std::unique_ptr<OpenSketch> s(reinterpret_cast<OpenSketch*>(sketch));
+    return jint(view(h).openSketch(s->editor, s->plane, fingerDraws));
+}
+FN(jint, viewCloseSketch)(JNIEnv*, jobject, jlong h) { return jint(view(h).closeSketch()); }
+FN(jint, viewLookAtSketch)(JNIEnv*, jobject, jlong h) { return jint(view(h).lookAtSketch()); }
+FN(void, viewPicking)(JNIEnv*, jobject, jlong h, jboolean on) { view(h).setPicking(on); }
+// Everything to draw: kind, ink, number of points and the points in dp, one after the other. The texts go into `texts`.
+FN(jfloatArray, sketchMarks)(JNIEnv* env, jobject, jlong h, jobjectArray texts) {
+    std::vector<float> v;
+    std::string all;
+    for (const auto& m : view(h).sketchMarks()) {
+        v.insert(v.end(), {float(m.kind), float(m.ink), float(m.points.size())});
+        for (Dot p : m.points) { v.push_back(float(p.x)); v.push_back(float(p.y)); }
+        if (m.kind == Mark::Text || m.kind == Mark::Spot) all += m.text + "\n";
+    }
+    put(env, texts, all);
+    jfloatArray a = env->NewFloatArray(jsize(v.size()));
+    env->SetFloatArrayRegion(a, 0, jsize(v.size()), v.data());
+    return a;
+}
+// tool, rule, selected items, freedoms, areas, undo, redo, construction, version, curves and points,
+// placed points, news, and a number that is different for every selection
+FN(jintArray, sketchState)(JNIEnv* env, jobject, jlong h) {
+    const SketchEditor* e = view(h).editor();
+    if (!e) return ints(env, std::vector<jint>(13));
+    std::uint32_t key = 0;
+    for (int id : e->selection()) key = key * 31 + std::uint32_t(id);
+    return ints(env, std::vector<jint>{jint(e->tool()), jint(e->rule()), jint(e->selection().size()), e->freedoms(), e->areas(), e->canUndo(), e->canRedo(),
+                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key)});
+}
+FN(jintArray, sketchPossible)(JNIEnv* env, jobject, jlong h) {
+    std::vector<jint> v;
+    if (const auto* e = view(h).editor()) for (Rule r : e->possible()) v.push_back(jint(r));
+    return ints(env, v);
+}
+FN(jstring, sketchHint)(JNIEnv* env, jobject, jlong h) { const auto* e = view(h).editor(); return text(env, e ? e->hint() : ""); }
+FN(jstring, sketchMessage)(JNIEnv* env, jobject, jlong h) { auto* e = view(h).editor(); return message(env, e ? e->takeMessage() : ""); }
+FN(jstring, sketchText)(JNIEnv* env, jobject, jlong h) { const auto* e = view(h).editor(); return text(env, e ? e->sketch().text() : ""); }
+FN(void, sketchReplace)(JNIEnv* env, jobject, jlong h, jstring drawing) {
+    Sketch s;
+    if (auto* e = view(h).editor(); e && Sketch::read(str(env, drawing), s)) e->replace(std::move(s));
+}
+// The dimension whose size should be asked for, or 0; out[0] gets its expression.
+FN(jint, sketchDimension)(JNIEnv* env, jobject, jlong h, jobjectArray out) {
+    auto* e = view(h).editor();
+    const int id = e ? e->takeDimension() : 0;
+    const auto* r = e ? e->sketch().rule(id) : nullptr;
+    if (!r) return 0;
+    put(env, out, r->driven ? std::string() : r->text);
+    return id;
+}
+FN(jstring, sketchSetDimension)(JNIEnv* env, jobject, jlong h, jint id, jstring expression) {
+    auto* e = view(h).editor();
+    return message(env, e ? e->setDimension(id, str(env, expression)) : "No sketch is open.");
+}
+FN(void, sketchTool)(JNIEnv*, jobject, jlong h, jint tool, jint rule) { if (auto* e = view(h).editor()) e->setTool(SketchTool(tool), Rule(rule)); }
+FN(jstring, sketchConstrain)(JNIEnv* env, jobject, jlong h, jint rule) { auto* e = view(h).editor(); return message(env, e ? e->constrain(Rule(rule)) : ""); }
+// what: 0 undo, 1 redo, 2 delete, 3 construction, 4 escape, 5 sides, 6 corner radius, 7 snap to the grid
+FN(void, sketchDo)(JNIEnv*, jobject, jlong h, jint what, jdouble value) {
+    auto* e = view(h).editor();
+    if (!e) return;
+    switch (what) {
+    case 0: e->undo(); break;
+    case 1: e->redo(); break;
+    case 2: e->erase(); break;
+    case 3: e->toggleConstruction(); break;
+    case 4: e->escape(); break;
+    case 5: e->setSides(int(value)); break;
+    case 6: e->setRadius(value); break;
+    case 7: e->setGrid(value != 0); break;
+    default: break;
+    }
 }
 
 // ---- the 3D view, OpenGL thread ----------------------------------------------------

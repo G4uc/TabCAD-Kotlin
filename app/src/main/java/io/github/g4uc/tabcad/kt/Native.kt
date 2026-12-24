@@ -9,11 +9,44 @@ object Native {
     const val LATER = 8
     const val SELECTION = 16
     const val HOLDING = 32
-    const val EDGE_BIT = 0x800000
+    const val DRAWING = 64
 
+    // What an id stands for; a face has none of these.
+    const val EDGE_BIT = 0x800000
+    const val AREA_BIT = 0x400000
+    const val CURVE_BIT = 0x200000
+
+    // What a tap may find, as Pickable in C++
+    const val FACES = 1
+    const val EDGES = 2
+    const val AREAS = 4
+    const val CURVES = 8
+    const val ALL = 15
+
+    // Kinds of files for write()
     const val TABCAD = 0
     const val STL = 1
     const val BACKUP = 2
+
+    // history()
+    const val GO_TO = 0
+    const val UNDO = 1
+    const val REDO = 2
+    const val DELETE = 3
+    const val SUPPRESS = 4
+    const val BRING_BACK = 5
+    const val SHOW = 6
+    const val HIDE = 7
+
+    // sketchDo()
+    const val SKETCH_UNDO = 0
+    const val SKETCH_REDO = 1
+    const val SKETCH_DELETE = 2
+    const val SKETCH_CONSTRUCTION = 3
+    const val SKETCH_ESCAPE = 4
+    const val SKETCH_SIDES = 5
+    const val SKETCH_RADIUS = 6
+    const val SKETCH_GRID = 7
 
     init { System.loadLibrary("tabcad") }
 
@@ -24,19 +57,29 @@ object Native {
     external fun free(doc: Long)
     external fun write(doc: Long, fd: Int, kind: Int): Long
     external fun checksum(fd: Int): Long
-    external fun fillet(doc: Long, ids: IntArray, revision: Int, radius: Double, preview: Boolean): String?
-    external fun filletWorks(doc: Long, ids: IntArray, revision: Int, radius: Double): Boolean
-    external fun box(doc: Long, length: Double, width: Double, height: Double, preview: Boolean): String?
+    external fun apply(doc: Long, step: Int, spec: String, revision: Int, preview: Boolean): String?
+    external fun works(doc: Long, step: Int, spec: String, revision: Int): Boolean
     external fun endPreview(doc: Long)
-    external fun goTo(doc: Long, step: Int): String?
+    external fun edit(doc: Long, step: Int): String?
+    external fun endEdit(doc: Long)
+    external fun describe(doc: Long, step: Int): String
+    external fun history(doc: Long, what: Int, step: Int): String?
+    external fun steps(doc: Long): Array<String>
+    external fun state(doc: Long): IntArray
+    external fun parameters(doc: Long): Array<String>
+    external fun setParameter(doc: Long, index: Int, name: String, expression: String): String?
+    external fun removeParameter(doc: Long, index: Int): String?
+    external fun evaluate(doc: Long, expression: String): Double
     external fun setActive(doc: Long, active: Boolean): String?
-    external fun labels(doc: Long): Array<String>
-    external fun step(doc: Long): Int
-    external fun isMesh(doc: Long): Boolean
     external fun isNative(doc: Long): Boolean
-    external fun hasBody(doc: Long): Boolean
     external fun timelineSaved(doc: Long): Boolean
     external fun scene(doc: Long): Long
+    external fun beginSketch(doc: Long, spec: String, revision: Int, error: Array<String?>): Long
+    external fun editSketch(doc: Long, step: Int, error: Array<String?>): Long
+    external fun project(doc: Long, ids: IntArray, revision: Int, drawing: Array<String?>): String?
+    external fun finishSketch(doc: Long, drawing: String): String?
+    external fun draft(doc: Long, drawing: String)
+    external fun cancelSketch(doc: Long)
 
     // The 3D view, UI thread
     external fun viewCreate(): Long
@@ -49,6 +92,8 @@ object Native {
     external fun viewOrbit(view: Long, dx: Float, dy: Float): Int
     external fun viewAngles(view: Long, yaw: Float, pitch: Float): Int
     external fun viewClearSelection(view: Long): Int
+    external fun viewSelect(view: Long, ids: IntArray, others: IntArray): Int
+    external fun viewPickable(view: Long, kinds: Int, adding: Boolean)
     external fun viewTouch(view: Long, action: Int, tool: Int, xy: FloatArray, count: Int, button: Boolean, add: Boolean, contact: Float, ms: Long): Int
     external fun viewHover(view: Long, tool: Int, x: Float, y: Float, inRange: Boolean, button: Boolean, ms: Long): Int
     external fun viewPenSeen(view: Long, ms: Long)
@@ -58,6 +103,24 @@ object Native {
     external fun viewSelection(view: Long): IntArray
     external fun viewRevision(view: Long): Int
     external fun viewState(view: Long, out: FloatArray)
+
+    // The open sketch, UI thread
+    external fun viewOpenSketch(view: Long, sketch: Long, fingerDraws: Boolean): Int
+    external fun viewCloseSketch(view: Long): Int
+    external fun viewLookAtSketch(view: Long): Int
+    external fun viewPicking(view: Long, on: Boolean)
+    external fun sketchMarks(view: Long, texts: Array<String?>): FloatArray
+    external fun sketchState(view: Long): IntArray
+    external fun sketchPossible(view: Long): IntArray
+    external fun sketchHint(view: Long): String
+    external fun sketchMessage(view: Long): String?
+    external fun sketchText(view: Long): String
+    external fun sketchReplace(view: Long, drawing: String)
+    external fun sketchDimension(view: Long, text: Array<String?>): Int
+    external fun sketchSetDimension(view: Long, id: Int, expression: String): String?
+    external fun sketchTool(view: Long, tool: Int, rule: Int)
+    external fun sketchConstrain(view: Long, rule: Int): String?
+    external fun sketchDo(view: Long, what: Int, value: Double)
 
     // The 3D view, OpenGL thread
     external fun glCreated(view: Long)
