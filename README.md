@@ -19,8 +19,9 @@ Kotlin and Jetpack Compose on top of a small C++ core.
 
 **Model**
 - Extrude with taper, revolve, sweep, loft, box, shell, fillet, chamfer; join, cut, intersect, new body
+- Rectangular and circular pattern, mirror, combine and split body
 - Real metric threads with a clearance for printing, move and copy, arrows to pull in the view
-- Measure faces, edges, corners and what is between them
+- Measure faces, edges, corners and what is between them; section analysis looks inside without a change
 - Several bodies; folders and components in the browser
 - Live preview, and the largest value that works when a fillet or a wall is too large
 - Parameters with expressions such as `width / 2 + 3 mm`
@@ -37,6 +38,7 @@ Kotlin and Jetpack Compose on top of a small C++ core.
 - A small keypad with signs, brackets and parameters instead of the keyboard
 - View cube with sides, edges and corners, infinite grid, light, dark and high contrast themes
 - Several parts open at once in tabs, automatic backup, autosave, recent files
+- Files are saved in `Documents/TabCAD` with folders of your own, or anywhere else through Android
 - Opens `.tabcad`, `.brep` and `.stl` (view only)
 
 ## Source
