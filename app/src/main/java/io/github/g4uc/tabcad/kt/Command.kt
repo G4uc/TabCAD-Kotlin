@@ -22,6 +22,11 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     Shell("Shell", "shell", kind = Kind.Shell),
     Move("Move", "move", kind = Kind.Move),
     Thread("Thread", "thread", kind = Kind.Thread),
+    RectangularPattern("Rectangular Pattern", "pattern", kind = Kind.Rectangular),
+    CircularPattern("Circular Pattern", "circular", kind = Kind.Circular),
+    MirrorBody("Mirror", "mirror", kind = Kind.Mirror),
+    Combine("Combine", "combine", kind = Kind.Combine),
+    SplitBody("Split Body", "split", kind = Kind.Split),
     Measure("Measure", "measure"),
     Parameters("Parameters", "fx"),
     Drawing("Drawing", "drawing"),
@@ -81,7 +86,8 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
         return when (this) {
             None -> false
             Box -> part.canEdit && !part.hasBody
-            Fillet, Chamfer, Shell, Move, Thread -> part.canEdit && part.hasBody
+            Combine -> part.canEdit && part.browser.count { it.kind == "body" } > 1
+            Fillet, Chamfer, Shell, Move, Thread, RectangularPattern, CircularPattern, MirrorBody, SplitBody -> part.canEdit && part.hasBody
             Extrude, Revolve, Sweep, Loft -> part.canEdit && (part.hasBody || part.areas > 0)
             Sketch, Parameters, Save -> part.canEdit
             Drawing -> part.canEdit && part.hasBody

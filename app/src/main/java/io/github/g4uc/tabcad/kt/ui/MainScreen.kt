@@ -175,8 +175,8 @@ private fun Tab(part: Part, active: Boolean, onSelect: () -> Unit, onClose: () -
 }
 private val IntrinsicTab = 170.dp
 
-private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Box, Command.Thread)
-private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Move, Command.Parameters)
+private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Box, Command.Thread, Command.RectangularPattern, Command.CircularPattern, Command.MirrorBody)
+private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Move, Command.Combine, Command.SplitBody, Command.Parameters)
 private val OUTPUT = listOf(Command.Drawing, Command.Print)
 
 @Composable
@@ -231,7 +231,7 @@ fun Group(title: String, tools: @Composable () -> Unit) {
 @Composable
 private fun BoxScope.CubeAndCommand(work: Workspace) {
     val scene = work.scene
-    val tall = scene.sketch == null && !work.measuring && work.form?.kind == Kind.Move // it needs the whole height, so the cube goes beside it
+    val tall = scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Rectangular } // it needs the whole height, so the cube goes beside it
     Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = if (tall) 302.dp else 8.dp).size(124.dp).pointerInput(Unit) {}) {
         ViewCube(scene, Modifier.align(Alignment.Center))
         IconButton("home", "Home view", scene::fit, size = 32.dp)

@@ -413,7 +413,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         kind.roles.firstOrNull()?.let { role ->
             var fitting = picked.filter { role.kinds and kindOf(it) != 0 }
             if (fitting.isEmpty() && role.kinds and Native.AREAS != 0 && part.areas == 1) fitting = listOf(Native.AREA_BIT or 1) // there is no other
-            if (fitting.isEmpty() && kind == Kind.Move && part.browser.count { it.kind == "body" } == 1) fitting = listOf(1) // any face stands for the only body
+            if (fitting.isEmpty() && role.key == "body" && part.browser.count { it.kind == "body" } == 1) fitting = listOf(1) // any face stands for the only body
             next.picks[role.key] = fitting.map(Int::toString)
         }
         open(next)
@@ -482,7 +482,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private fun advance() {
         val f = form ?: return
         if (f.picks[f.active?.key].isNullOrEmpty()) return
-        f.kind.roles.firstOrNull { f.picks[it.key].isNullOrEmpty() }?.let(::use)
+        f.kind.roles.firstOrNull { !it.optional && f.picks[it.key].isNullOrEmpty() }?.let(::use)
     }
 
     fun confirm() {

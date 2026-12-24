@@ -457,6 +457,8 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
                     other = second.Direction();
                     if (n1 > 1 && n2 > 1 && way.IsParallel(other, 1e-6)) return stop("The two directions must be different.");
                 }
+                const gp_Pnt at = middleOf(before, of); // where the arrows start
+                out.pulls = {gp_Ax1(at, way), gp_Ax1(at, other)};
                 for (int j = 0; j < n2; ++j) for (int i = 0; i < n1; ++i) if (i || j) { gp_Trsf t; t.SetTranslation(gp_Vec(way) * (d1 * i) + gp_Vec(other) * (d2 * j)); places.push_back(t); }
             }
             return repeat(before, of, places, how == Combine::Join, step);

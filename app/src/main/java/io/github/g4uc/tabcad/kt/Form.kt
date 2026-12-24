@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /** A field of a command that takes items from the 3D view, or one of the [fixed] names. */
-class Role(val key: String, val label: String, val prompt: String, val kinds: Int, val fixed: List<Pair<String, String>> = emptyList(), val adds: Boolean = false)
+class Role(val key: String, val label: String, val prompt: String, val kinds: Int, val fixed: List<Pair<String, String>> = emptyList(), val adds: Boolean = false, val optional: Boolean = false)
 
 /** A field with a value. [shown] looks at the other values. */
 sealed class Field(val key: String, val label: String, val first: String, val shown: (Map<String, String>) -> Boolean)
@@ -17,6 +17,10 @@ private val PLANES = listOf("p:XY" to "XY", "p:XZ" to "XZ", "p:YZ" to "YZ")
 private val AXES = listOf("a:X" to "X", "a:Y" to "Y", "a:Z" to "Z")
 private val PROFILE = Role("profile", "Profile", "Select an area or flat face", Native.AREAS or Native.FACES)
 private val JOINING = listOf("join" to "Join", "cut" to "Cut", "intersect" to "Intersect", "new" to "New Body")
+private val BODIES = Role("body", "Bodies", "Tap a body", Native.FACES)
+private val PLANE = Role("plane", "Plane", "A plane, flat face or line", Native.FACES or Native.CURVES, PLANES)
+private val STRAIGHT = Native.ALL and Native.AREAS.inv() // edges and lines; a round face stands for its axis
+private val COPIES = Choice("operation", "Operation", listOf("new" to "New Body", "join" to "Join"))
 private val THREADS = listOf("0" to "Automatic") + listOf("2", "2.5", "3", "4", "5", "6", "8", "10", "12", "14", "16", "18", "20", "24", "30", "36").map { it to "M$it" }
 private val PITCHES = listOf("0" to "Coarse") + listOf("0.4", "0.5", "0.7", "0.75", "0.8", "1", "1.25", "1.5", "1.75", "2", "2.5", "3", "3.5", "4").map { it to "$it mm" }
 private val OPERATION = Choice("operation", "Operation", JOINING)
@@ -66,10 +70,26 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
         Size("length", "Length", "10", 1.0) { it["extent"] == "part" },
         Size("offset", "Offset", "0", 1.0, zero = true) { it["extent"] == "part" },
         Choice("start", "Start", listOf("0" to "First End", "1" to "Other End")) { it["extent"] == "part" },
-        Size("gap", "Clearance", "0", 0.05, zero = true)));
+        Size("gap", "Clearance", "0", 0.05, zero = true))),
+    Rectangular("rectangular", "Rectangular Pattern", "pattern", listOf(BODIES, Role("axis", "Direction 1", "An edge, line or axis", STRAIGHT, AXES), Role("axis2", "Direction 2", "Beside the first", STRAIGHT, AXES, optional = true)), listOf(
+        Choice("spacing", "Type", listOf("spacing" to "Spacing", "extent" to "Extent")),
+        Size("count", "Quantity 1", "3", 1.0, ""),
+        Size("distance", "Distance 1", "20", 1.0, flips = true),
+        Size("count2", "Quantity 2", "1", 1.0, ""),
+        Size("distance2", "Distance 2", "20", 1.0, flips = true) { it["count2"]?.trim() != "1" },
+        COPIES)),
+    Circular("circular", "Circular Pattern", "circular", listOf(BODIES, Role("axis", "Axis", "A line, axis or round face", STRAIGHT, AXES)), listOf(
+        Size("count", "Quantity", "6", 1.0, ""),
+        Size("angle", "Angle", "360", 15.0, "°", flips = true),
+        COPIES)),
+    Mirror("mirror", "Mirror", "mirror", listOf(BODIES, PLANE), listOf(Size("offset", "Offset", "0", 1.0, flips = true), COPIES)),
+    Combine("combine", "Combine", "combine", listOf(Role("target", "Target", "Tap the body to change", Native.FACES), Role("tool", "Tools", "Tap the other bodies", Native.FACES, adds = true)), listOf(
+        Choice("operation", "Operation", listOf("join" to "Join", "cut" to "Cut", "intersect" to "Intersect")),
+        Choice("keep", "Keep Tools", listOf("0" to "No", "1" to "Yes")))),
+    Split("split", "Split Body", "split", listOf(BODIES, PLANE), listOf(Size("offset", "Offset", "0", 1.0, flips = true)));
 
     /** Has arrows in the view that change its sizes */
-    val pulls get() = this == Extrude || this == Move
+    val pulls get() = this == Extrude || this == Move || this == Rectangular
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } }
 }
@@ -83,7 +103,7 @@ class Form(val kind: Kind, val step: Int = -1) {
     /** What the expressions gave, for those that are more than a number. */
     var results by mutableStateOf(emptyMap<String, Double>())
 
-    val ready get() = kind.roles.all { !picks[it.key].isNullOrEmpty() }
+    val ready get() = kind.roles.all { it.optional || !picks[it.key].isNullOrEmpty() }
 
     fun spec(with: Pair<String, String>? = null, only: Pair<String, String>? = null) = buildString {
         append("kind=").append(kind.id).append('\n')

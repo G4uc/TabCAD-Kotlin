@@ -90,6 +90,8 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
                     preview.failed -> Label(preview.error.orEmpty(), note, 12, c.warning, lines = 4)
                     form.kind == Kind.Sketch && form.step < 0 -> Label("Set the offset first when the sketch should lie above the plane.", note, 11, c.dim, lines = 3)
                     form.kind == Kind.Move -> Label("Pull an arrow or enter the distances. A face stands for its whole body.", note, 11, c.dim, lines = 3)
+                    form.kind == Kind.Rectangular && form.picks["axis2"].isNullOrEmpty() -> Label("Direction 2 is square to the first one unless you select another.", note, 11, c.dim, lines = 2)
+                    form.kind == Kind.Split -> Label("A line of a sketch cuts straight through, upright on its sketch.", note, 11, c.dim, lines = 2)
                     form.kind == Kind.Thread -> Label("Printed threads turn easily with a clearance of 0.1 to 0.2 mm on each part.", note, 11, c.dim, lines = 3)
                     form.active?.adds == true -> Label("Tap the sections one after the other.", note, 11, c.dim, lines = 2)
                     form.kind.roles.isNotEmpty() -> Label("Hold a finger on the screen to select more.", note, 11, c.dim, lines = 2)
@@ -119,7 +121,7 @@ private fun PickRow(work: Workspace, form: Form, role: Role) {
     val name = role.fixed.firstOrNull { it.first == picks.firstOrNull() }?.second
     val text = when {
         picks.isEmpty() -> if (active) role.prompt else "Select"
-        name != null -> if (role.key == "axis") "$name axis" else "$name plane"
+        name != null -> if (role.fixed.first().first.startsWith("a")) "$name axis" else "$name plane"
         else -> Form.ids(picks).let { if (it.size == picks.size) Scene3D.describe(it) else "${picks.size} selected, ${picks.size - it.size} missing" }
     }
     Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -127,7 +129,7 @@ private fun PickRow(work: Workspace, form: Form, role: Role) {
         Pressable({ work.use(role) }, Modifier.weight(1f).height(34.dp), idle = if (picks.isEmpty()) c.raised else c.hover, border = if (active) c.accent else c.line, hint = "${role.label}: $text") { Label(text, Modifier.padding(horizontal = 6.dp), 12) }
     }
     if (role.fixed.isNotEmpty()) Row(Modifier.padding(start = 12.dp + LABEL, end = 12.dp, top = 6.dp), Arrangement.spacedBy(6.dp)) {
-        for ((id, title) in role.fixed) Pressable({ work.pickFixed(role, id) }, Modifier.weight(1f).height(34.dp), idle = c.raised, lit = picks.firstOrNull() == id, border = c.line, hint = if (role.key == "axis") "$title axis" else "$title plane") { Label(title, bold = true) }
+        for ((id, title) in role.fixed) Pressable({ work.pickFixed(role, id) }, Modifier.weight(1f).height(34.dp), idle = c.raised, lit = picks.firstOrNull() == id, border = c.line, hint = if (role.fixed.first().first.startsWith("a")) (if (role.optional) "${role.label}: $title axis" else "$title axis") else "$title plane") { Label(title, bold = true) }
     }
 }
 
