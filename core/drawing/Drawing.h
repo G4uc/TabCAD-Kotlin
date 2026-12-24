@@ -13,7 +13,7 @@ enum class Side { Front, Top, Left, Right, Bottom, Back, Iso, Count }; // stored
 
 struct DrawingView {
     Side side = Side::Front;
-    Dot moved; // from its automatic place; views in line with the front one stay in line
+    Dot moved; // from its automatic place
 };
 struct DrawingDimension {
     int id = 0;
@@ -58,7 +58,7 @@ struct PlotText {
     int align = 0;                  // the point is at the left, in the middle, at the right of the text
     std::string text;
 };
-struct PlotBox { bool dimension = false; int id = 0; Dot min, max; }; // what can be taken hold of
+struct PlotBox { bool dimension = false; int id = 0; Dot min, max; bool line = false; }; // what can be taken hold of; `line`: a piece of a dimension line
 struct Plot {
     Dot size;
     double scale = 1;
@@ -88,6 +88,8 @@ public:
         std::vector<FlatEdge> edges;    // edge i + 1 in TopExp::MapShapes order
         std::vector<FlatEdge> circles;  // for centre marks
         std::vector<Axis> axes;
+        std::vector<FlatEdge> seenCircles; // the same without what is behind something
+        std::vector<Axis> seenAxes;
     };
     explicit Projector(const Body& body);
     const Result& side(Side s) const;
@@ -117,6 +119,8 @@ bool edgeAt(const Drawing& d, const Projector& p, Dot at, double reach, Side& si
 // A dimension of one or two edges with its number at a point of the paper, or why it is not possible
 std::string measure(const Drawing& d, const Projector& p, Side side, const std::vector<int>& edges, Dot at, DrawingDimension& out);
 void moveLabel(const Drawing& d, const Projector& p, DrawingDimension& dimension, Dot by);
+void moveView(Drawing& d, Side side, Dot by); // it catches where it is in line with the front view again
+std::vector<Dot> outline(const Drawing& d, const Projector& p, Side side, int edge); // of an edge, on the paper
 std::string dxf(const Plot& plot);
 
 } // namespace tabcad

@@ -314,6 +314,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
         sheet = null
         scene.covered = false
     }
+    /** What the dimension tool would take there; x, y ... on the paper. Only the last place counts. */
+    suspend fun edgeNear(s: Sheet, x: Float, y: Float, reach: Float): FloatArray? = onKernel(s.part, null) { Native.edgeNear(it, x, y, reach) }
     /** Sends a command of Document::draw(), or null to only look at the paper again. */
     fun draw(command: String?) {
         val s = sheet ?: return

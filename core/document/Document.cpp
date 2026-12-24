@@ -574,6 +574,12 @@ const Projector& Document::projector() {
 }
 Plot Document::plot(bool withChosen) { return hasDrawing() ? tabcad::plot(*drawing(), projector(), withChosen ? m_chosen : Chosen{}) : Plot{}; }
 
+std::vector<Dot> Document::edgeNear(Dot at, double reach) {
+    Side side{};
+    int edge = -1;
+    if (!hasDrawing() || seen(body()).empty() || !edgeAt(*drawing(), projector(), at, reach, side, edge)) return {};
+    return outline(*drawing(), projector(), side, edge);
+}
 std::string Document::draw(const std::string& command) {
     if (meshOnly()) return "Drawings need a body. Meshes cannot be used yet.";
     if (noBody()) return "There is no body to draw yet.";
@@ -603,9 +609,21 @@ std::string Document::draw(const std::string& command) {
         if (!(in >> at.x >> at.y >> reach >> dimension)) return "This is not a place on the paper.";
         Side side{};
         int edge = -1;
+        const Plot now = tabcad::plot(d, p);
+        const auto on = [&](bool wantDimension, bool line) {
+            for (const auto& b : now.boxes)
+                if (b.dimension == wantDimension && b.line == line && at.x > b.min.x - reach && at.x < b.max.x + reach && at.y > b.min.y - reach && at.y < b.max.y + reach) {
+                    m_chosen = {};
+                    (wantDimension ? m_chosen.dimension : m_chosen.view) = b.id;
+                    return true;
+                }
+            return false;
+        };
         if (dimension) {
-            const bool hit = edgeAt(d, p, at, reach, side, edge);
             auto& picks = m_chosen.edges;
+            if (picks.empty() && on(true, false)) return {}; // the number of a dimension that is there
+            const bool hit = edgeAt(d, p, at, reach, side, edge);
+            if (picks.empty() && !hit && on(true, true)) return {};
             m_chosen.view = m_chosen.dimension = -1;
             if (hit && picks.size() < 2 && (picks.empty() || picks[0].first == side)) {
                 const auto same = std::find(picks.begin(), picks.end(), std::make_pair(side, edge));
@@ -623,13 +641,7 @@ std::string Document::draw(const std::string& command) {
             return keep(std::move(d));
         }
         m_chosen = {};
-        const Plot now = tabcad::plot(d, p);
-        for (bool wantDimension : {true, false}) // numbers lie on top of the views
-            for (const auto& b : now.boxes)
-                if (b.dimension == wantDimension && at.x > b.min.x - reach && at.x < b.max.x + reach && at.y > b.min.y - reach && at.y < b.max.y + reach) {
-                    (wantDimension ? m_chosen.dimension : m_chosen.view) = b.id;
-                    return {};
-                }
+        on(true, false) || on(true, true) || on(false, false); // dimensions lie on top of the views
         return {};
     }
     if (what == "move") { // 1 = a dimension, 0 = a view
@@ -637,7 +649,7 @@ std::string Document::draw(const std::string& command) {
         Dot by;
         if (!(in >> dimension >> n >> by.x >> by.y) || !(std::abs(by.x) + std::abs(by.y) < 1e5)) return "This cannot be moved.";
         if (dimension) { for (auto& m : d.dimensions) if (m.id == n) { moveLabel(d, p, m, by); return keep(std::move(d)); } }
-        else for (auto& v : d.views) if (int(v.side) == n) { v.moved = v.moved + by; return keep(std::move(d)); }
+        else for (auto& v : d.views) if (int(v.side) == n) { moveView(d, v.side, by); return keep(std::move(d)); }
         return "This cannot be moved.";
     }
     if (what == "delete") {

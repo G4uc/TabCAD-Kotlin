@@ -63,6 +63,7 @@ object Native {
     external fun printCheck(doc: Long, quality: Int): DoubleArray
     external fun draw(doc: Long, command: String): String?
     external fun plot(doc: Long, chosen: Boolean, words: Array<String?>): FloatArray
+    external fun edgeNear(doc: Long, x: Float, y: Float, reach: Float): FloatArray?
     external fun checksum(fd: Int): Long
     external fun apply(doc: Long, step: Int, spec: String, revision: Int, preview: Boolean): String?
     external fun works(doc: Long, step: Int, spec: String, revision: Int): Boolean

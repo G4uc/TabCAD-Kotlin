@@ -69,15 +69,9 @@ Layout layout(const Drawing& d, const Projector& p) {
     for (int c = 0; c < 4; ++c) if (w[c] > 0) { at += gapX + w[c] * l.scale / 2; x[c] = at; at += w[c] * l.scale / 2; }
     at = kMargin + kBlockHeight;
     for (int r = 0; r < 3; ++r) if (h[r] > 0) { at += gapY + h[r] * l.scale / 2; y[r] = at; at += h[r] * l.scale / 2; }
-    Dot front;
-    if (const auto* v = d.view(Side::Front)) front = v->moved;
     for (const auto& v : d.views) {
         const auto [c, r] = cell(v.side);
-        Dot& place = l.at[size_t(v.side)];
-        place = {x[c], y[r]};
-        if (v.side == Side::Front || v.side == Side::Iso) place = place + v.moved;
-        else if (c == 1) place = place + Dot{front.x, front.y + v.moved.y};
-        else place = place + Dot{front.x + v.moved.x, front.y};
+        l.at[size_t(v.side)] = Dot{x[c], y[r]} + v.moved;
     }
     return l;
 }
@@ -178,7 +172,7 @@ void setLabel(DrawingDimension& d, Dot l, Dot half) {
 }
 
 // `m` in millimetres of the part, `at` = middle of the view, `l` = the number on the paper
-void drawDimension(Sheet& s, const Measure& m, Dot at, double k, Dot l, Pen pen, PlotBox& box) {
+void drawDimension(Sheet& s, const Measure& m, Dot at, double k, Dot l, Pen pen, PlotBox& box, std::vector<Dot>& grip) {
     const double w = width(m.text, kText);
     if (m.kind == Measure::Straight) {
         const Dot p = at + m.p * k, q = at + m.q * k, along = m.along;
@@ -193,6 +187,7 @@ void drawDimension(Sheet& s, const Measure& m, Dot at, double k, Dot l, Pen pen,
         const double tail = inside ? 0 : 2 * kArrow;
         const double from = std::min(-tail, t < 0 ? t - w / 2 : 0.), to = std::max(length + tail, t > length ? t + w / 2 : length);
         s.line(pen, a + along * from, a + along * to);
+        grip = {a + along * from, a + along * to};
         s.arrow(pen, a, along * (inside ? -1. : 1.));
         s.arrow(pen, b, along * (inside ? 1. : -1.));
         double angle = std::atan2(along.y, along.x) * 180 / kPi; // readable from below and from the right
@@ -212,6 +207,7 @@ void drawDimension(Sheet& s, const Measure& m, Dot at, double k, Dot l, Pen pen,
         const bool outside = size(l - c) > m.r * k;
         const double way = l.x >= c.x ? 1 : -1;
         s.line(pen, outside ? edge : c, outside ? l : edge);
+        grip = {outside ? edge : c, outside ? l : edge};
         s.arrow(pen, edge, dir * (outside ? -1. : 1.));
         s.line(pen, l, l + Dot{way * (w + 2), 0});
         s.text(pen, l + Dot{way * (w / 2 + 1), 1}, m.text);
@@ -222,6 +218,7 @@ void drawDimension(Sheet& s, const Measure& m, Dot at, double k, Dot l, Pen pen,
     const Dot c = at + m.c * k;
     const double r = std::max(size(l - c), 4.);
     s.arc(pen, c, r, m.from, m.sweep);
+    for (int i = 0; i <= 12; ++i) grip.push_back(polar(c, r, m.from + m.sweep * i / 12));
     for (int i = 0; i < 2; ++i) {
         const double angle = m.from + (i ? m.sweep : 0), end = m.reach[i] * k;
         if (r > end) s.line(pen, polar(c, end + 1, angle), polar(c, r + 2, angle));
@@ -405,14 +402,13 @@ Plot plot(const Drawing& d, const Projector& p, const Chosen& chosen) {
             out.lines.push_back(std::move(q));
         }
         if (v.side != Side::Iso) {
-            for (const auto& c : r.circles) {
-                if (!d.hidden && std::none_of(r.lines.begin(), r.lines.end(), [&](const PlotLine& x) { return x.pen == Pen::Visible && x.r > 0 && size(x.c - c.c) < 1e-6; })) continue;
+            for (const auto& c : d.hidden ? r.circles : r.seenCircles) {
                 const Dot m = at + c.c * k;
                 const double reach = c.r * k + 2.5;
                 s.line(Pen::Centre, m - Dot{reach, 0}, m + Dot{reach, 0});
                 s.line(Pen::Centre, m - Dot{0, reach}, m + Dot{0, reach});
             }
-            for (const auto& a : r.axes) { const Dot e = unit(a.b - a.a) * 2.5; s.line(Pen::Centre, at + a.a * k - e, at + a.b * k + e); }
+            for (const auto& a : d.hidden ? r.axes : r.seenAxes) { const Dot e = unit(a.b - a.a) * 2.5; s.line(Pen::Centre, at + a.a * k - e, at + a.b * k + e); }
         }
         const Dot half = r.half * k;
         if (chosen.view == int(v.side)) {
@@ -436,8 +432,10 @@ Plot plot(const Drawing& d, const Projector& p, const Chosen& chosen) {
         for (const Dot& x : r.edges[size_t(edge)].points) q.points.push_back(l.at[size_t(side)] + x * k);
         out.lines.push_back(std::move(q));
     }
+    std::vector<PlotBox> lines;
     for (const auto& m : d.dimensions) {
         if (!d.view(m.side)) continue;
+        std::vector<Dot> grip;
         const auto& r = p.side(m.side);
         const Dot at = l.at[size_t(m.side)], label = labelOf(m, r.half * k);
         PlotBox box;
@@ -455,9 +453,43 @@ Plot plot(const Drawing& d, const Projector& p, const Chosen& chosen) {
             s.text(Pen::Lost, at + label, "?", 5);
             box.min = at + label - Dot{3, 2};
             box.max = at + label + Dot{3, 6};
-        } else drawDimension(s, size, at, k, at + label, chosen.dimension == m.id ? Pen::Picked : Pen::Dimension, box);
+        } else drawDimension(s, size, at, k, at + label, chosen.dimension == m.id ? Pen::Picked : Pen::Dimension, box, grip);
         out.boxes.push_back(box);
+        for (size_t i = 1; i < grip.size(); ++i) { // in short pieces, because they can be slanted
+            const Dot a = grip[i - 1], way = grip[i] - a;
+            const int n = std::clamp(int(std::hypot(way.x, way.y) / 3) + 1, 1, 300);
+            for (int j = 0; j < n; ++j) {
+                const Dot b = a + way * (double(j) / n), e = a + way * (double(j + 1) / n);
+                PlotBox piece;
+                piece.dimension = piece.line = true;
+                piece.id = m.id;
+                piece.min = {std::min(b.x, e.x), std::min(b.y, e.y)};
+                piece.max = {std::max(b.x, e.x), std::max(b.y, e.y)};
+                lines.push_back(piece);
+            }
+        }
     }
+    out.boxes.insert(out.boxes.end(), lines.begin(), lines.end());
+    return out;
+}
+
+void moveView(Drawing& d, Side side, Dot by) {
+    const auto* front = d.view(Side::Front);
+    for (auto& v : d.views) if (v.side == side) {
+        v.moved = v.moved + by;
+        if (!front || side == Side::Front || side == Side::Iso) continue;
+        const bool above = side == Side::Top || side == Side::Bottom;
+        double &mine = above ? v.moved.x : v.moved.y;
+        const double line = above ? front->moved.x : front->moved.y;
+        if (std::abs(mine - line) < 2) mine = line;
+    }
+}
+std::vector<Dot> outline(const Drawing& d, const Projector& p, Side side, int edge) {
+    std::vector<Dot> out;
+    const auto& r = p.side(side);
+    if (edge < 0 || size_t(edge) >= r.edges.size() || !d.view(side)) return out;
+    const Layout l = layout(d, p);
+    for (const Dot& x : r.edges[size_t(edge)].points) out.push_back(l.at[size_t(side)] + x * l.scale);
     return out;
 }
 
@@ -470,6 +502,17 @@ bool edgeAt(const Drawing& d, const Projector& p, Dot at, double reach, Side& si
         const auto& r = p.side(v.side);
         const Dot q = (at - l.at[size_t(v.side)]) * (1 / l.scale);
         if (std::abs(q.x) > r.half.x + reach / l.scale || std::abs(q.y) > r.half.y + reach / l.scale) continue;
+        const auto onPaper = [&](Dot x) { // with hidden edges off there is nothing to tap where none is drawn
+            return d.hidden || std::any_of(r.lines.begin(), r.lines.end(), [&](const PlotLine& w) {
+                if (w.pen == Pen::Hidden || (w.pen == Pen::Tangent && !d.tangent)) return false;
+                for (size_t j = 1; j < w.points.size(); ++j) {
+                    const Dot a = w.points[j - 1], ab = w.points[j] - a;
+                    const double n = dot(ab, ab), t = n > 0 ? std::clamp(dot(x - a, ab) / n, 0., 1.) : 0;
+                    if (size(x - a - ab * t) < 0.1) return true;
+                }
+                return false;
+            });
+        };
         for (size_t i = 0; i < r.edges.size(); ++i) {
             const auto& e = r.edges[i];
             if (e.kind == FlatEdge::Other) continue;
@@ -478,7 +521,7 @@ bool edgeAt(const Drawing& d, const Projector& p, Dot at, double reach, Side& si
                 const double n = dot(ab, ab), t = n > 0 ? std::clamp(dot(q - a, ab) / n, 0., 1.) : 0;
                 // What is seen from its side comes after what is seen as it is.
                 const double far = size(q - a - ab * t) * l.scale + (e.across ? 0.01 : 0);
-                if (far < best) { best = far; side = v.side; edge = int(i); found = true; }
+                if (far < best && onPaper(a + ab * t)) { best = far; side = v.side; edge = int(i); found = true; }
             }
         }
     }

@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -102,11 +103,24 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
     var pan by remember(sheet) { mutableStateOf(Offset.Zero) }
     var moving by remember(sheet) { mutableStateOf<Pair<Paper.Held, Offset>?>(null) } // and how far, in mm
     val now by rememberUpdatedState(paper)
+    var hover by remember(sheet) { mutableStateOf<Pair<Offset, Float>?>(null) } // the pen above the paper: where, and its reach
+    var edge by remember(sheet) { mutableStateOf<FloatArray?>(null) }
+    LaunchedEffect(hover, sheet.dimensioning, paper) { edge = hover?.takeIf { sheet.dimensioning }?.let { (at, reach) -> work.edgeNear(sheet, at.x, at.y, reach) } }
     fun scale(p: Paper) = zoom * minOf(area.width / (p.width + 16), area.height / (p.height + 16)).coerceAtLeast(0.01f) // pixels per mm
     fun corner(p: Paper) = area.center + pan - Offset(p.width, p.height) * (scale(p) / 2)
     BackHandler { if (paper != null && (paper.view >= 0 || paper.dimension >= 0 || paper.picks > 0)) work.draw("clear") else if (sheet.dimensioning) sheet.dimensioning = false else work.closeDrawing() }
 
-    Box(Modifier.fillMaxSize().background(if (c.dark) Color(0xFF20262D) else Color(0xFFB9C1C9)).clipToBounds().onSizeChanged { area = it.toSize() }.pointerInput(sheet, penMode) {
+    Box(Modifier.fillMaxSize().background(if (c.dark) Color(0xFF20262D) else Color(0xFFB9C1C9)).clipToBounds().onSizeChanged { area = it.toSize() }.pointerInput(sheet) {
+        awaitPointerEventScope {
+            while (true) {
+                val e = awaitPointerEvent()
+                val one = e.changes.firstOrNull() ?: continue
+                val p = now
+                hover = if (p == null || e.type == PointerEventType.Exit || one.type == PointerType.Touch || e.changes.any { it.pressed }) null
+                    else ((one.position - corner(p)) / scale(p)).let { Offset(it.x, p.height - it.y) } to 8.dp.toPx() / scale(p)
+            }
+        }
+    }.pointerInput(sheet, penMode) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             down.consume()
@@ -119,7 +133,7 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
                 val p = now ?: return
                 val finger = lead.type == PointerType.Touch
                 val at = (start - corner(p)) / scale(p)
-                val h = if (sheet.dimensioning) null else p.at(at.x, at.y, (if (finger) 10.dp else 5.dp).toPx() / scale(p))
+                val h = p.at(at.x, at.y, (if (finger) 10.dp else 6.dp).toPx() / scale(p))?.takeIf { !sheet.dimensioning || it.dimension && p.picks == 0 }
                 val chosen = h != null && if (h.dimension) p.dimension == h.id else p.view == h.id
                 hold = h?.takeIf { chosen || h.dimension && (!finger || !penMode) || !finger }
                 moved = false
@@ -151,9 +165,7 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
                 if (!moved) continue
                 val h = hold
                 if (h == null) { pan += one.position - one.previousPosition; continue }
-                var by = way / scale(p)
-                if (!h.dimension) by = when (h.id) { FRONT, ISO -> by; TOP, BOTTOM -> Offset(0f, by.y); else -> Offset(by.x, 0f) } // stays in line
-                moving = h to by
+                moving = h to way / scale(p)
             }
             val p = now
             val drop = moving
@@ -179,7 +191,14 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
             paper.draw(canvas, 1.1f / k)
             canvas.restore()
             moving?.let { (h, by) ->
-                drawRect(Color(0xFF0B84E8), at + Offset(h.area.left + by.x, h.area.top + by.y) * k, Size(h.area.width(), h.area.height()) * k, style = Stroke(2.dp.toPx()))
+                val box = paper.held.first { it.dimension == h.dimension && it.id == h.id }.area // of the number or the view
+                drawRect(Color(0xFF0B84E8), at + Offset(box.left + by.x, box.top + by.y) * k, Size(box.width(), box.height()) * k, style = Stroke(2.dp.toPx()))
+            }
+            val over = edge
+            if (over != null) drawPath(androidx.compose.ui.graphics.Path().apply { for (i in over.indices step 2) { val q = at + Offset(over[i], paper.height - over[i + 1]) * k; if (i == 0) moveTo(q.x, q.y) else lineTo(q.x, q.y) } }, Color(0xFF38ABDF), style = Stroke(4.dp.toPx()))
+            else hover?.let { (q, reach) -> paper.at(q.x, paper.height - q.y, reach)?.takeIf { it.dimension || !sheet.dimensioning } }?.let { h ->
+                val box = paper.held.first { it.dimension == h.dimension && it.id == h.id }.area
+                drawRect(Color(0x9038ABDF), at + Offset(box.left, box.top) * k, Size(box.width(), box.height()) * k, style = Stroke(1.5.dp.toPx()))
             }
         }
     }

@@ -163,32 +163,10 @@ const Projector::Result& Projector::side(Side s) const {
                         f.b = f.c + d;
                         f.points = {f.a, f.b};
                     }
-                    if (f.kind == FlatEdge::Round && f.full) {
-                        const auto same = std::find_if(r.circles.begin(), r.circles.end(), [&](const FlatEdge& o) { return size(o.c - f.c) < 1e-6; });
-                        if (same == r.circles.end()) r.circles.push_back(f);
-                        else if (same->r < f.r) *same = f;
-                    }
                 }
             }
         } catch (const Standard_Failure&) { f = {}; }
         r.edges.push_back(std::move(f));
-    }
-
-    for (TopExp_Explorer it(m_body.shape, TopAbs_FACE); it.More(); it.Next()) { // axes of holes and shafts
-        try {
-            const BRepAdaptor_Surface f(TopoDS::Face(it.Current()));
-            if ((f.GetType() != GeomAbs_Cylinder && f.GetType() != GeomAbs_Cone) || f.LastUParameter() - f.FirstUParameter() < 2 * kPi - 1e-6) continue;
-            const gp_Ax1 axis = f.GetType() == GeomAbs_Cylinder ? f.Cylinder().Axis() : f.Cone().Axis();
-            if (std::abs(axis.Direction().Dot(x.out)) > 1e-6) continue;
-            const auto on = [&](double v) { return flat(axis.Location().Translated(gp_Vec(axis.Direction()) * gp_Vec(axis.Location(), f.Value(f.FirstUParameter(), v)).Dot(gp_Vec(axis.Direction())))); };
-            Axis a{on(f.FirstVParameter()), on(f.LastVParameter())};
-            const auto same = std::find_if(r.axes.begin(), r.axes.end(), [&](const Axis& o) { const Dot d = o.b - o.a; const double n = 1e-6 * (1 + size(d)); return std::abs(cross(d, a.a - o.a)) < n && std::abs(cross(d, a.b - o.a)) < n; });
-            if (same == r.axes.end()) { r.axes.push_back(a); continue; }
-            const Dot from = same->a, d = same->b - same->a; // one line for steps on the same axis
-            double t0 = 0, t1 = 1;
-            for (Dot p : {a.a, a.b}) { const double t = dot(p - from, d) / dot(d, d); t0 = std::min(t0, t); t1 = std::max(t1, t); }
-            *same = {from + d * t0, from + d * t1};
-        } catch (const Standard_Failure&) {}
     }
 
     const auto add = [&](const TopoDS_Shape& lines, Pen pen) {
@@ -228,6 +206,60 @@ const Projector::Result& Projector::side(Side s) const {
     r.lines = drawnOnce(r.lines);
     if (r.lines.empty()) // better every edge than an empty view
         for (const auto& e : r.edges) { PlotLine l; l.points = e.points; if (l.points.size() > 1) r.lines.push_back(std::move(l)); }
+
+    // Axes of holes and shafts, and centres of circles; without hidden edges only of those that are seen
+    const auto seen = [&](const std::vector<Dot>& line) { // is a piece of it drawn as a visible line?
+        for (const auto& l : r.lines) {
+            if (l.pen == Pen::Hidden) continue;
+            for (size_t i = 1; i < line.size(); ++i) for (double t : {0.1, 0.3, 0.5, 0.7, 0.9}) {
+                const Dot x = line[i - 1] + (line[i] - line[i - 1]) * t;
+                for (size_t j = 1; j < l.points.size(); ++j) {
+                    const Dot from = l.points[j - 1], way = l.points[j] - from;
+                    const double n = dot(way, way), u = n > 0 ? std::clamp(dot(x - from, way) / n, 0., 1.) : 0;
+                    const Dot off = x - from - way * u;
+                    // in the same direction: a line that only crosses does not count
+                    if (size(off) < 0.05 && n > 0 && std::abs(cross(line[i] - line[i - 1], way)) < 0.15 * size(line[i] - line[i - 1]) * std::sqrt(n)) return true;
+                }
+            }
+        }
+        return false;
+    };
+    for (const auto& f : r.edges) {
+        if (f.kind != FlatEdge::Round || !f.full) continue;
+        const auto put = [&](std::vector<FlatEdge>& to) {
+            const auto same = std::find_if(to.begin(), to.end(), [&](const FlatEdge& o) { return size(o.c - f.c) < 1e-6; });
+            if (same == to.end()) to.push_back(f);
+            else if (same->r < f.r) *same = f;
+        };
+        put(r.circles);
+        if (seen(f.points)) put(r.seenCircles);
+    }
+    const auto axis = [&](std::vector<Axis>& to, const Axis& a) {
+        const auto same = std::find_if(to.begin(), to.end(), [&](const Axis& o) { const Dot d = o.b - o.a; const double n = 1e-6 * (1 + size(d)); return std::abs(cross(d, a.a - o.a)) < n && std::abs(cross(d, a.b - o.a)) < n; });
+        if (same == to.end()) { to.push_back(a); return; }
+        const Dot from = same->a, d = same->b - same->a; // one line for steps on the same axis
+        double t0 = 0, t1 = 1;
+        for (Dot p : {a.a, a.b}) { const double t = dot(p - from, d) / dot(d, d); t0 = std::min(t0, t); t1 = std::max(t1, t); }
+        *same = {from + d * t0, from + d * t1};
+    };
+    for (TopExp_Explorer it(m_body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        try {
+            const BRepAdaptor_Surface f(TopoDS::Face(it.Current()));
+            if ((f.GetType() != GeomAbs_Cylinder && f.GetType() != GeomAbs_Cone) || f.LastUParameter() - f.FirstUParameter() < 2 * kPi - 1e-6) continue;
+            const gp_Ax1 line = f.GetType() == GeomAbs_Cylinder ? f.Cylinder().Axis() : f.Cone().Axis();
+            if (std::abs(line.Direction().Dot(x.out)) > 1e-6) continue;
+            const auto on = [&](double v, double& radius) {
+                const gp_Pnt p = f.Value(f.FirstUParameter(), v);
+                const gp_Pnt q = line.Location().Translated(gp_Vec(line.Direction()) * gp_Vec(line.Location(), p).Dot(gp_Vec(line.Direction())));
+                radius = p.Distance(q);
+                return flat(q);
+            };
+            double ra = 0, rb = 0;
+            const Dot a = on(f.FirstVParameter(), ra), b = on(f.LastVParameter(), rb), way = turn(line.Direction()), side{-way.y, way.x};
+            axis(r.axes, {a, b});
+            if (seen({a + side * ra, b + side * rb}) || seen({a - side * ra, b - side * rb})) axis(r.seenAxes, {a, b});
+        } catch (const Standard_Failure&) {}
+    }
 
     // The middle of the box is the middle of every view, so that views stay in line.
     r.half = low.x > high.x ? Dot{10, 10} : Dot{std::max({std::abs(low.x), std::abs(high.x), 0.01}), std::max({std::abs(low.y), std::abs(high.y), 0.01})};

@@ -100,6 +100,7 @@ public:
     const Drawing* drawing() const { return hasDrawing() ? m_history[m_now].drawing.get() : nullptr; }
     const Chosen& chosen() const { return m_chosen; } // on the paper
     Plot plot(bool withChosen = true);
+    std::vector<Dot> edgeNear(Dot at, double reach); // what a tap of the dimension tool would take
 
     void setActive(bool active); // parts in the background keep no triangles
     bool meshOnly() const { return m_history.empty(); }

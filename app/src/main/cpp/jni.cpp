@@ -280,6 +280,15 @@ FN(jfloatArray, plot)(JNIEnv* env, jobject, jlong h, jboolean chosen, jobjectArr
     if (a) env->SetFloatArrayRegion(a, 0, jsize(out.size()), out.data());
     return a;
 }
+// The edge that a tap at this place of the paper would take: x, y ..., or nothing
+FN(jfloatArray, edgeNear)(JNIEnv* env, jobject, jlong h, jfloat x, jfloat y, jfloat reach) {
+    std::vector<float> out;
+    guarded([&] { for (Dot q : doc(h).edgeNear({x, y}, reach)) { out.push_back(float(q.x)); out.push_back(float(q.y)); } return std::string(); });
+    if (out.empty()) return nullptr;
+    jfloatArray a = env->NewFloatArray(jsize(out.size()));
+    if (a) env->SetFloatArrayRegion(a, 0, jsize(out.size()), out.data());
+    return a;
+}
 // name, expression, and the value or "!" and the reason, for every parameter
 FN(jobjectArray, parameters)(JNIEnv* env, jobject, jlong h) {
     std::vector<std::string> l;
