@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -27,6 +28,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
@@ -37,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.github.g4uc.tabcad.kt.ParameterInfo
 import io.github.g4uc.tabcad.kt.Workspace
 import kotlinx.coroutines.launch
@@ -50,10 +54,11 @@ fun ParametersWindow(work: Workspace) {
     val close = { work.parametersOpen = false }
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
-    var added by remember { mutableIntStateOf(0) } // a new empty row after every added one
+    var added by remember { mutableIntStateOf(0) } // empties the last row after every added one
     val list = work.current?.parameters.orEmpty()
     fun run(action: suspend () -> String?, done: () -> Unit = {}) { scope.launch { error = action(); if (error == null) done() } }
-    Dialog(close) {
+    // The window moves when the keyboard opens or closes, so a tap beside it must not close it.
+    Dialog(close, DialogProperties(dismissOnClickOutside = false)) {
         Column(Modifier.widthIn(max = 560.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label("Parameters", Modifier.weight(1f), 17, bold = true)
@@ -69,7 +74,7 @@ fun ParametersWindow(work: Workspace) {
                 list.forEachIndexed { i, p ->
                     key(i, p.name, p.text) { ParameterRow(p, { name, text -> run({ work.setParameter(i, name, text) }) }) { run({ work.removeParameter(i) }) } }
                 }
-                key(added) { ParameterRow(null, { name, text -> run({ work.setParameter(list.size, name, text) }) { ++added } }, null) }
+                key("new") { ParameterRow(null, { name, text -> run({ work.setParameter(list.size, name, text) }) { ++added } }, null, added) }
             }
             error?.let { Label(it, Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp), 13, c.warning, lines = 3) }
             Label("Lengths are in mm. For example: width / 2 + 3 mm, max(a, b), 1 in.", Modifier.padding(18.dp, 12.dp), 12, c.dim, lines = 2)
@@ -78,13 +83,16 @@ fun ParametersWindow(work: Workspace) {
 }
 
 @Composable
-private fun ParameterRow(now: ParameterInfo?, onChange: (String, String) -> Unit, onDelete: (() -> Unit)?) {
+private fun ParameterRow(now: ParameterInfo?, onChange: (String, String) -> Unit, onDelete: (() -> Unit)?, added: Int = 0) {
     val c = LocalPalette.current
     var name by remember { mutableStateOf(now?.name.orEmpty()) }
     var text by remember { mutableStateOf(now?.text.orEmpty()) }
+    val first = remember { FocusRequester() }
+    // The same row stays for the next parameter: the keyboard remains open and the window does not jump.
+    LaunchedEffect(added) { if (added > 0) { name = ""; text = ""; first.requestFocus() } }
     fun commit() { if (name.isNotBlank() && text.isNotBlank() && (name != now?.name || text != now.text)) onChange(name, text) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextBox(name, { name = it }, if (now == null) "New parameter name" else "Name of ${now.name}", Modifier.width(140.dp), "name", { if (now != null) commit() }, ::commit)
+        TextBox(name, { name = it }, if (now == null) "New parameter name" else "Name of ${now.name}", Modifier.width(140.dp).focusRequester(first), "name", { if (now != null) commit() }, ::commit)
         TextBox(text, { text = it }, if (now == null) "New parameter expression" else "Expression of ${now.name}", Modifier.weight(1f).padding(start = 8.dp), "20 mm", { if (now != null) commit() }, ::commit)
         Row(Modifier.width(120.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (now == null) DialogButton("Add", ::commit, primary = true, enabled = name.isNotBlank() && text.isNotBlank())
