@@ -62,6 +62,71 @@ Item Projector::item(int edge) const {
     return {"", "e:" + edgeName(m_body, e), middle(e)};
 }
 
+namespace {
+using Span = std::pair<double, double>;
+// What is left of 0..1 when `taken` is cut out; tiny rests do not count
+std::vector<Span> rest(std::vector<Span> taken, double tiny) {
+    std::sort(taken.begin(), taken.end());
+    std::vector<Span> left;
+    double at = 0;
+    for (const auto& [from, to] : taken) {
+        if (from - at > tiny) left.push_back({at, from});
+        at = std::max(at, to);
+    }
+    if (1 - at > tiny) left.push_back({at, 1});
+    return left;
+}
+// Every place is drawn once: a visible line goes before a smooth edge, and both before a hidden one.
+std::vector<PlotLine> drawnOnce(const std::vector<PlotLine>& lines) {
+    const double near = 1e-4;
+    std::vector<PlotLine> kept;
+    const auto straight = [](const PlotLine& l) { return l.r <= 0 && l.points.size() == 2; };
+    for (Pen pen : {Pen::Visible, Pen::Tangent, Pen::Hidden})
+        for (const auto& l : lines) {
+            if (l.pen != pen) continue;
+            std::vector<Span> taken;
+            if (straight(l)) {
+                const Dot a = l.points[0], d = l.points[1] - a;
+                const double length = size(d);
+                for (const auto& k : kept) {
+                    if (!straight(k) || std::abs(cross(d, k.points[0] - a)) > near * length || std::abs(cross(d, k.points[1] - a)) > near * length) continue;
+                    const double t = dot(k.points[0] - a, d) / (length * length), u = dot(k.points[1] - a, d) / (length * length);
+                    taken.push_back(std::minmax({t, u}));
+                }
+                for (const auto& [t, u] : rest(std::move(taken), near / length)) { PlotLine part = l; part.points = {a + d * t, a + d * u}; kept.push_back(std::move(part)); }
+            } else if (l.r > 0 && l.sweep > 0) {
+                for (const auto& k : kept) {
+                    if (k.r <= 0 || std::abs(k.r - l.r) > near || size(k.c - l.c) > near) continue;
+                    const double from = std::remainder(k.from - l.from, 2 * kPi);
+                    for (double turn : {-2 * kPi, 0., 2 * kPi}) taken.push_back({(from + turn) / l.sweep, (from + turn + k.sweep) / l.sweep});
+                }
+                const auto left = rest(std::move(taken), near / (l.r * l.sweep));
+                if (left.size() == 1 && left[0] == Span{0, 1}) { kept.push_back(l); continue; }
+                for (const auto& [t, u] : left) {
+                    PlotLine part = l;
+                    part.from = l.from + l.sweep * t;
+                    part.sweep = l.sweep * (u - t);
+                    const int n = std::max(2, int(std::ceil(double(l.points.size()) * (u - t))));
+                    part.points.clear();
+                    for (int i = 0; i <= n; ++i) { const double w = part.from + part.sweep * i / n; part.points.push_back(l.c + Dot{std::cos(w), std::sin(w)} * l.r); }
+                    kept.push_back(std::move(part));
+                }
+            } else { // other curves only when they are the same from end to end
+                const auto same = [&](const PlotLine& k) {
+                    if (k.points.size() != l.points.size()) return false;
+                    bool on = true, back = true;
+                    for (size_t i = 0, n = l.points.size(); i < n && (on || back); ++i) { on = on && size(k.points[i] - l.points[i]) < near; back = back && size(k.points[n - 1 - i] - l.points[i]) < near; }
+                    return on || back;
+                };
+                if (std::none_of(kept.begin(), kept.end(), same)) kept.push_back(l);
+            }
+        }
+    const auto place = [](const PlotLine& l) { return l.pen == Pen::Hidden ? 0 : l.pen == Pen::Tangent ? 1 : 2; };
+    std::stable_sort(kept.begin(), kept.end(), [&](const PlotLine& a, const PlotLine& b) { return place(a) < place(b); }); // visible ones on top
+    return kept;
+}
+} // namespace
+
 const Projector::Result& Projector::side(Side s) const {
     auto& known = m_sides[size_t(s)];
     if (known) return *known;
@@ -159,6 +224,7 @@ const Projector::Result& Projector::side(Side s) const {
         add(found.VCompound(), Pen::Visible);
         add(found.OutLineVCompound(), Pen::Visible);
     } catch (const Standard_Failure&) { r.lines.clear(); }
+    r.lines = drawnOnce(r.lines);
     if (r.lines.empty()) // better every edge than an empty view
         for (const auto& e : r.edges) { PlotLine l; l.points = e.points; if (l.points.size() > 1) r.lines.push_back(std::move(l)); }
 

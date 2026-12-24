@@ -187,7 +187,7 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
     val hint = if (!sheet.dimensioning) "" else when (paper.picks) { 0 -> "Tap an edge or circle"; 1 -> "Tap a free place for the number, or a second edge"; else -> "Tap a free place for the number" }
     if (hint.isNotEmpty()) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) { Label(hint, Modifier.padding(12.dp, 8.dp)) }
     SheetPanel(work, sheet, paper, Modifier.align(Alignment.TopEnd).padding(8.dp))
-    Panel(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) {
+    Panel(Modifier.align(Alignment.BottomStart).padding(8.dp)) { // the title block is on the right
         Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
             IconButton("fit", "Fit", { zoom = 1f; pan = Offset.Zero })
             IconButton("plus", "Zoom in", { zoom = (zoom * 1.3f).coerceAtMost(40f); pan *= 1.3f })
