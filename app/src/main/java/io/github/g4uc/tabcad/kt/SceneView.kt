@@ -42,9 +42,9 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
 
     /** Smooth edges when the tablet offers them; on its kind of graphics chip they cost almost nothing. */
     private fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
-        for (samples in intArrayOf(4, 2, 0)) {
+        for ((samples, stencil) in listOf(4 to 8, 2 to 8, 0 to 8, 0 to 0)) { // without a stencil a section is only not filled
             val wanted = intArrayOf(
-                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_DEPTH_SIZE, 24,
+                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_STENCIL_SIZE, stencil,
                 EGL10.EGL_SAMPLES, samples, EGL10.EGL_RENDERABLE_TYPE, 0x40 /* OpenGL ES 3 */, EGL10.EGL_NONE)
             val found = arrayOfNulls<EGLConfig>(1)
             val count = IntArray(1)

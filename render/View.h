@@ -34,6 +34,9 @@ public:
     unsigned contentChanged();
     unsigned previewChanged(std::vector<std::uint32_t> failed); // these items are shown red
     unsigned setStyle(SceneStyle style);
+    unsigned setSection(Section section); // stays when the style changes
+    // The first and last place of the part along this direction
+    std::pair<float, float> extent(Vec3 way) const;
     unsigned fit();
     unsigned zoomBy(float factor);
     unsigned orbitBy(Vec2 d);

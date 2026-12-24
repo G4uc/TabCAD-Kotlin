@@ -27,7 +27,16 @@ uniform mat4 uMvp;
 uniform float uBias;
 out vec3 vNormal;
 flat out uint vId;
-void main() { vNormal = aNormal; vId = aId; gl_Position = uMvp * vec4(aPos, 1.0); gl_Position.z -= uBias; }
+#ifdef SECTION
+uniform vec4 uCut;
+out float vOver;
+#endif
+void main() {
+    vNormal = aNormal; vId = aId; gl_Position = uMvp * vec4(aPos, 1.0); gl_Position.z -= uBias;
+#ifdef SECTION
+    vOver = dot(aPos, uCut.xyz) - uCut.w;
+#endif
+}
 )";
 
 const char* kFaceFrag = R"(
@@ -38,8 +47,14 @@ uniform vec3 uColor;
 uniform vec3 uEye;
 uniform vec3 uUp;
 uniform float uAlpha; // below 1 the colour is flat
+#ifdef SECTION
+in float vOver;
+#endif
 out vec4 color;
 void main() {
+#ifdef SECTION
+    if (vOver > 0.001) discard;
+#endif
     if (uIds) {
         color = vec4(float(vId & 255u), float((vId >> 8) & 255u), float((vId >> 16) & 255u), 255.0) / 255.0;
         return;
@@ -63,8 +78,15 @@ uniform vec2 uViewport;
 uniform float uWidth;
 uniform float uBias;
 flat out uint vId;
+#ifdef SECTION
+uniform vec4 uCut;
+out float vOver;
+#endif
 void main() {
     vId = aId;
+#ifdef SECTION
+    vOver = dot((gl_VertexID >> 1) == 0 ? aA : aB, uCut.xyz) - uCut.w;
+#endif
     vec4 a = uMvp * vec4(aA, 1.0);
     vec4 b = uMvp * vec4(aB, 1.0);
     vec2 d = (b.xy - a.xy) * uViewport;
@@ -84,8 +106,14 @@ const char* kLineFrag = R"(
 flat in uint vId;
 uniform bool uIds;
 uniform vec3 uColor;
+#ifdef SECTION
+in float vOver;
+#endif
 out vec4 color;
 void main() {
+#ifdef SECTION
+    if (vOver > 0.001) discard;
+#endif
     if (uIds) color = vec4(float(vId & 255u), float((vId >> 8) & 255u), float((vId >> 16) & 255u), 255.0) / 255.0;
     else color = vec4(uColor, 1.0);
 }
@@ -135,6 +163,25 @@ void main() {
 }
 )";
 
+// The plane of a section over the whole screen; its depth is linear there too.
+const char* kFillVert = R"(
+uniform vec3 uDepth;
+void main() {
+    vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+    gl_Position = vec4(c, uDepth.x + uDepth.y * c.x + uDepth.z * c.y, 1.0);
+}
+)";
+
+const char* kFillFrag = R"(
+uniform bool uIds;
+uniform float uHatch; // pixels between two lines
+out vec4 color;
+void main() {
+    float line = abs(fract((gl_FragCoord.x + gl_FragCoord.y) / uHatch) - 0.5) * uHatch;
+    color = uIds ? vec4(0.0) : vec4(mix(vec3(0.62, 0.36, 0.12), vec3(0.93, 0.62, 0.30), smoothstep(0.4, 1.4, line)), 1.0);
+}
+)";
+
 struct Look { Vec3 back, face, edge, grid, selectedFace, hoverFace, selected, hover, failed; float width; };
 const Look& look(SceneStyle s) {
     static const Look light{{0.905f, 0.922f, 0.940f}, {0.66f, 0.69f, 0.73f}, {0.13f, 0.15f, 0.18f}, {0.800f, 0.827f, 0.855f}, {0.35f, 0.62f, 0.92f},
@@ -147,10 +194,10 @@ const Look& look(SceneStyle s) {
     return s.contrast ? (s.dark ? strongDark : strongLight) : s.dark ? dark : light;
 }
 
-GLuint compile(GLenum type, const char* body) {
-    const char* parts[] = {kHeader, body};
+GLuint compile(GLenum type, const char* with, const char* body) {
+    const char* parts[] = {kHeader, with, body};
     const GLuint s = glCreateShader(type);
-    glShaderSource(s, 2, parts, nullptr);
+    glShaderSource(s, 3, parts, nullptr);
     glCompileShader(s);
     GLint ok = 0;
     glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
@@ -166,9 +213,9 @@ const void* at(size_t offset) { return reinterpret_cast<const void*>(offset); }
 
 } // namespace
 
-SceneRenderer::Program SceneRenderer::build(const char* vertex, const char* fragment) {
+SceneRenderer::Program SceneRenderer::build(const char* vertex, const char* fragment, const char* with) {
     Program p;
-    const GLuint v = compile(GL_VERTEX_SHADER, vertex), f = compile(GL_FRAGMENT_SHADER, fragment);
+    const GLuint v = compile(GL_VERTEX_SHADER, with, vertex), f = compile(GL_FRAGMENT_SHADER, with, fragment);
     const GLuint id = glCreateProgram();
     glAttachShader(id, v);
     glAttachShader(id, f);
@@ -202,7 +249,44 @@ SceneRenderer::Program SceneRenderer::build(const char* vertex, const char* frag
     p.pixel = glGetUniformLocation(id, "uPixel");
     p.step = glGetUniformLocation(id, "uStep");
     p.minor = glGetUniformLocation(id, "uMinor");
+    p.cut = glGetUniformLocation(id, "uCut");
+    p.hatch = glGetUniformLocation(id, "uHatch");
     return p;
+}
+
+// The program for this frame, ready to use. The ones for a section are slower, so they are apart.
+const SceneRenderer::Program& SceneRenderer::use(const Frame& f, Program& plain, Program& cut, const char* vertex, const char* fragment) {
+    if (f.section.on && !cut.id) cut = build(vertex, fragment, "#define SECTION\n");
+    const Program& p = f.section.on && cut.id ? cut : plain;
+    glUseProgram(p.id);
+    if (&p == &plain) return p;
+    const Vec3 n = f.section.normal;
+    glUniform4f(p.cut, n.x, n.y, n.z, f.section.at);
+    return p;
+}
+
+// Whoever sees the inside of a wall looks into a body through the cut. drawBody() marks these places,
+// here the plane is drawn there, also into the depth, so that it hides what is behind it.
+void SceneRenderer::fillCut(const Camera& cam, const Frame& f) {
+    const Vec3 n = f.section.normal, d = cam.direction();
+    const float towards = dot(n, d);
+    if (!m_fill.id) m_fill = build(kFillVert, kFillFrag);
+    const float hy = cam.halfHeight, hx = hy * f.aspect;
+    // Along the view from the point c of the whole screen to the plane, in depths: middle, and for each step of c
+    const float middle = -(f.section.at - dot(n, cam.target)) / towards / f.depth, x = dot(n, cam.right()) * hx / towards / f.depth, y = dot(n, cam.up()) * hy / towards / f.depth;
+    glUseProgram(m_fill.id);
+    glUniform3f(m_fill.depth, middle - x * f.shift.x / f.scale.x - y * f.shift.y / f.scale.y, x / f.scale.x, y / f.scale.y);
+    glUniform1i(m_fill.ids, f.ids);
+    glUniform1f(m_fill.hatch, 9 * f.density);
+    glEnable(GL_STENCIL_TEST);
+    glStencilFunc(GL_EQUAL, 1, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    glDepthFunc(GL_ALWAYS);
+    glBindVertexArray(m_emptyVao);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindVertexArray(0);
+    glDepthFunc(GL_LEQUAL);
+    glDisable(GL_STENCIL_TEST);
 }
 
 void SceneRenderer::init() {
@@ -294,39 +378,42 @@ void SceneRenderer::uploadLines(Buffer& b, const std::vector<Segment>& segments)
 
 void SceneRenderer::drawFaces(const Frame& f, Vec3 color, const Buffer& b, Range r, float alpha, float bias) {
     if (!r.count) return;
-    glUseProgram(m_faces.id);
-    glUniformMatrix4fv(m_faces.mvp, 1, GL_FALSE, f.mvp.m);
-    glUniform1i(m_faces.ids, f.ids);
-    glUniform3f(m_faces.color, color.x, color.y, color.z);
-    glUniform1f(m_faces.alpha, alpha);
-    glUniform1f(m_faces.bias, bias);
-    glUniform3f(m_faces.eye, f.eye.x, f.eye.y, f.eye.z);
-    glUniform3f(m_faces.up, f.up.x, f.up.y, f.up.z);
+    const Program& p = use(f, m_faces, m_cutFaces, kFaceVert, kFaceFrag);
+    glUniformMatrix4fv(p.mvp, 1, GL_FALSE, f.mvp.m);
+    glUniform1i(p.ids, f.ids);
+    glUniform3f(p.color, color.x, color.y, color.z);
+    glUniform1f(p.alpha, alpha);
+    glUniform1f(p.bias, bias);
+    glUniform3f(p.eye, f.eye.x, f.eye.y, f.eye.z);
+    glUniform3f(p.up, f.up.x, f.up.y, f.up.z);
     glBindVertexArray(b.vao);
     glDrawArrays(GL_TRIANGLES, r.first, r.count);
     glBindVertexArray(0);
 }
 
+// Sketches and the grid are never cut.
+SceneRenderer::Frame SceneRenderer::whole(Frame f) { f.section.on = false; return f; }
+
 // Areas of sketches: see-through, and in front of a face that they lie on
 void SceneRenderer::drawAreas(const Frame& f, Vec3 color, Range r, float alpha) {
-    if (f.ids) { drawFaces(f, color, m_areaBuffer, r, 1, 0.0006f); return; }
+    if (f.ids) { drawFaces(whole(f), color, m_areaBuffer, r, 1, 0.0006f); return; }
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
     glDepthMask(GL_FALSE);
-    drawFaces(f, color, m_areaBuffer, r, alpha, 0.0006f);
+    drawFaces(whole(f), color, m_areaBuffer, r, alpha, 0.0006f);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 }
 
 void SceneRenderer::drawLines(const Frame& f, Vec3 color, float width, float bias, const Buffer& b, Range r) {
     if (!r.count) return;
-    glUseProgram(m_lines.id);
-    glUniformMatrix4fv(m_lines.mvp, 1, GL_FALSE, f.mvp.m);
-    glUniform1i(m_lines.ids, f.ids);
-    glUniform2f(m_lines.viewport, f.px.x, f.px.y);
-    glUniform1f(m_lines.width, width);
-    glUniform3f(m_lines.color, color.x, color.y, color.z);
-    glUniform1f(m_lines.bias, bias);
+    const Program& p = use(f, m_lines, m_cutLines, kLineVert, kLineFrag);
+    glUniformMatrix4fv(p.mvp, 1, GL_FALSE, f.mvp.m);
+    glUniform1i(p.ids, f.ids);
+    glUniform2f(p.viewport, f.px.x, f.px.y);
+    glUniform1f(p.width, width);
+    glUniform3f(p.color, color.x, color.y, color.z);
+    glUniform1f(p.bias, bias);
     glBindVertexArray(b.vao);
     if (r.first) { glBindBuffer(GL_ARRAY_BUFFER, b.vbo); pointLines(r.first); }
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, r.count);
@@ -338,11 +425,24 @@ void SceneRenderer::begin(const Frame& f) {
     glViewport(0, 0, GLsizei(f.px.x), GLsizei(f.px.y));
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | (f.section.on ? GL_STENCIL_BUFFER_BIT : 0));
 }
 
-void SceneRenderer::drawBody(const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines) {
-    drawFaces(f, face, faces, {0, faces.count});
+void SceneRenderer::drawWalls(const Camera& cam, const Frame& f, Vec3 color, const Buffer& faces) {
+    GLint bits = 0;
+    if (f.section.on) glGetIntegerv(GL_STENCIL_BITS, &bits);
+    const bool fill = bits > 0 && dot(f.section.normal, f.eye) > 1e-3f; // from the other side the cut is not seen
+    if (fill) {
+        glEnable(GL_STENCIL_TEST);
+        glStencilFuncSeparate(GL_FRONT, GL_ALWAYS, 0, 0xFF);
+        glStencilFuncSeparate(GL_BACK, GL_ALWAYS, 1, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    }
+    drawFaces(f, color, faces, {0, faces.count});
+    if (fill) { glDisable(GL_STENCIL_TEST); fillCut(cam, f); }
+}
+void SceneRenderer::drawBody(const Camera& cam, const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines) {
+    drawWalls(cam, f, face, faces);
     drawLines(f, edge, lineWidth, 0.0008f, lines, {0, lines.count});
 }
 
@@ -351,7 +451,7 @@ void SceneRenderer::drawMarks(const Frame& f, float density, const Marks& marks,
     const auto range = [](const Ranges& r, std::uint32_t id) { const auto i = r.find(id); return i == r.end() ? Range() : i->second; };
     const auto mark = [&](std::uint32_t id, Vec3 face, Vec3 edge, float width, float bias) {
         if (id & kEdgeBit) drawLines(f, edge, width * density, bias, m_lineBuffer, range(m_edgeRanges, id));
-        else if (id & kCurveBit) drawLines(f, edge, width * density, bias, m_curveBuffer, range(m_curveRanges, id));
+        else if (id & kCurveBit) drawLines(whole(f), edge, width * density, bias, m_curveBuffer, range(m_curveRanges, id));
         else if (id & kAreaBit) drawAreas(f, edge, range(m_areaRanges, id), 0.45f);
         else if (id & kPointBit) { if (const int i = int(id & 0xFFFFF); i >= 1 && i <= m_pointBuffer.count) drawLines(f, edge, 9 * density, bias + 0.001f, m_pointBuffer, {i - 1, 1}); }
         else if (id && !m_preview) drawFaces(f, face, m_faceBuffer, range(m_faceRanges, id)); // the previewed body has other faces
@@ -402,17 +502,17 @@ void SceneRenderer::drawEndlessGrid(const Camera& cam, const Frame& f, float den
 
 void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane, bool usedAreas) {
     const Look& l = look(style);
-    const Frame f{cam.viewProjection(px), px, cam.direction(), cam.up(), false};
+    const Frame f{cam.viewProjection(px), px, cam.direction(), cam.up(), false, style.section, cam.depth(), density, px.x / std::max(1.f, px.y)};
     glClearColor(l.back.x, l.back.y, l.back.z, 1.f);
     begin(f);
     if (style.body) {
-        drawBody(f, l.face, l.edge, l.width * density, m_preview ? m_previewFaces : m_faceBuffer, m_preview ? m_previewLines : m_lineBuffer);
+        drawBody(cam, f, l.face, l.edge, l.width * density, m_preview ? m_previewFaces : m_faceBuffer, m_preview ? m_previewLines : m_lineBuffer);
     }
     drawAreas(f, l.selected, {0, usedAreas ? m_areaBuffer.count : m_freeAreas}, 0.16f);
-    drawLines(f, l.selected, l.width * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
+    drawLines(whole(f), l.selected, l.width * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
     if (style.body) drawMarks(f, density, marks, style);
     if (plane.sketch || (style.grid && style.endless)) drawEndlessGrid(cam, f, density, l.grid, plane);
-    else if (style.grid) drawLines(f, l.grid, 0.7f * density, -0.0004f, m_gridBuffer, {0, m_gridBuffer.count});
+    else if (style.grid) drawLines(whole(f), l.grid, 0.7f * density, -0.0004f, m_gridBuffer, {0, m_gridBuffer.count});
 }
 
 std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radius, float density, SceneStyle style, unsigned kinds) {
@@ -430,10 +530,10 @@ std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radiu
         glBindRenderbuffer(GL_RENDERBUFFER, m_pickColor);
         glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, n, n);
         glBindRenderbuffer(GL_RENDERBUFFER, m_pickDepth);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, n, n);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, n, n);
         glBindRenderbuffer(GL_RENDERBUFFER, 0);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, m_pickColor);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, m_pickDepth);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_pickDepth);
         m_pickSize = n;
     }
     // Stretch the n x n pixels around the pointer over the whole small buffer.
@@ -445,24 +545,24 @@ std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radiu
     crop.m[13] = -cy * crop.m[5];
     glDisable(GL_DITHER);
     glClearColor(0, 0, 0, 0);
-    const Frame f{crop * cam.viewProjection(px), {float(n), float(n)}, cam.direction(), cam.up(), true};
+    const Frame f{crop * cam.viewProjection(px), {float(n), float(n)}, cam.direction(), cam.up(), true, style.section, cam.depth(), density, px.x / std::max(1.f, px.y), {crop.m[0], crop.m[5]}, {crop.m[12], crop.m[13]}};
     const auto idAt = [](const unsigned char* p) { return std::uint32_t(p[0] | (p[1] << 8) | (p[2] << 16)); };
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
 
     // First what lies right under the point. Areas are only looked for here, so that they never hide an edge.
     std::uint32_t face = 0;
     begin(f);
-    drawFaces(f, {}, m_faceBuffer, {0, m_faceBuffer.count}); // always: they hide what is behind them
+    drawWalls(cam, f, {}, m_faceBuffer); // always: they hide what is behind them
     if (kinds & (PickAreas | PickFaces)) {
         if (kinds & PickAreas) drawAreas(f, {}, {0, kinds & PickUsed ? m_areaBuffer.count : m_freeAreas}, 1);
         unsigned char middle[4];
         glReadPixels(radius, radius, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, middle);
         face = idAt(middle);
         if (!(face & kAreaBit) && !(kinds & PickFaces)) face = 0;
-        if (kinds & PickAreas) { begin(f); drawFaces(f, {}, m_faceBuffer, {0, m_faceBuffer.count}); }
+        if (kinds & PickAreas) { begin(f); drawWalls(cam, f, {}, m_faceBuffer); }
     }
     if (kinds & PickEdges) drawLines(f, {}, 2.f * density, 0.0008f, m_lineBuffer, {0, m_lineBuffer.count});
-    if (kinds & PickCurves) drawLines(f, {}, 2.f * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
+    if (kinds & PickCurves) drawLines(whole(f), {}, 2.f * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
     std::vector<unsigned char> buf(size_t(n) * n * 4);
     glReadPixels(0, 0, n, n, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
     glEnable(GL_DITHER);

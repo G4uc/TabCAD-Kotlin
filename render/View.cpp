@@ -63,8 +63,26 @@ unsigned View::previewChanged(std::vector<std::uint32_t> failed) {
 
 unsigned View::setStyle(SceneStyle style) {
     Lock l(m_mutex);
+    style.section = m_style.section;
     m_style = style;
     return Redraw;
+}
+unsigned View::setSection(Section section) {
+    Lock l(m_mutex);
+    m_style.section = section;
+    return Redraw;
+}
+std::pair<float, float> View::extent(Vec3 way) const {
+    Lock l(m_mutex);
+    const auto mesh = m_scene ? m_scene->content().mesh : nullptr;
+    if (!mesh || mesh->triangles.empty()) return {0, 0};
+    float low = 1e30f, high = -1e30f;
+    for (int i = 0; i < 8; ++i) {
+        const float d = dot(way, {i & 1 ? mesh->max[0] : mesh->min[0], i & 2 ? mesh->max[1] : mesh->min[1], i & 4 ? mesh->max[2] : mesh->min[2]});
+        low = std::min(low, d);
+        high = std::max(high, d);
+    }
+    return {low, high};
 }
 
 unsigned View::fit() {

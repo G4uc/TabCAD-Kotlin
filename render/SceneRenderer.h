@@ -7,10 +7,13 @@
 
 namespace tabcad {
 
+// Only for looking: what lies above the plane is not drawn and not picked, and the cut is filled.
+struct Section { bool on = false; Vec3 normal{0, 0, 1}; float at = 0; };
 struct SceneStyle {
     bool dark = false, body = true, grid = true;
     bool endless = false;  // the grid has no border and its spacing follows the zoom
     bool contrast = false; // strong colours and thicker lines
+    Section section = {};
 };
 struct GridPlane { Vec3 origin, x{1, 0, 0}, y{0, 1, 0}; bool sketch = false; }; // the ground, or an open sketch
 // What a tap may find
@@ -43,23 +46,28 @@ private:
         GLuint id = 0;
         GLint mvp = -1, ids = -1, alpha = -1, eye = -1, up = -1, viewport = -1, width = -1, color = -1, bias = -1;
         GLint origin = -1, dx = -1, dy = -1, depth = -1, base = -1, pixel = -1, step = -1, minor = -1; // endless grid
+        GLint cut = -1, hatch = -1;                    // section
     };
     struct Buffer { GLuint vao = 0, vbo = 0; int count = 0; };
     struct Range { int first = 0, count = 0; };
     using Ranges = std::unordered_map<std::uint32_t, Range>; // where each face or edge is in its buffer
-    struct Frame { Mat4 mvp; Vec2 px; Vec3 eye, up; bool ids = false; };
-    static Program build(const char* vertex, const char* fragment);
+    struct Frame { Mat4 mvp; Vec2 px; Vec3 eye, up; bool ids = false; Section section; float depth = 1, density = 1, aspect = 1; Vec2 scale{1, 1}, shift{}; }; // the last two: a part of the screen
+    static Program build(const char* vertex, const char* fragment, const char* with = "");
+    const Program& use(const Frame& f, Program& plain, Program& cut, const char* vertex, const char* fragment);
     static void uploadFaces(Buffer& b, const std::vector<TriVertex>& triangles);
     static void uploadLines(Buffer& b, const std::vector<Segment>& segments);
     static void pointLines(int first);
     void drawFaces(const Frame& f, Vec3 color, const Buffer& b, Range r, float alpha = 1, float bias = 0);
     void drawAreas(const Frame& f, Vec3 color, Range r, float alpha);
     void drawLines(const Frame& f, Vec3 color, float width, float bias, const Buffer& b, Range r);
-    void drawBody(const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines);
+    void drawWalls(const Camera& cam, const Frame& f, Vec3 color, const Buffer& faces);
+    void fillCut(const Camera& cam, const Frame& f);
+    void drawBody(const Camera& cam, const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines);
     void drawMarks(const Frame& f, float density, const Marks& marks, SceneStyle style);
     void drawEndlessGrid(const Camera& cam, const Frame& f, float density, Vec3 color, const GridPlane& plane);
     static void begin(const Frame& f);
-    Program m_faces, m_lines, m_grid;
+    static Frame whole(Frame f);
+    Program m_faces, m_lines, m_grid, m_cutFaces, m_cutLines, m_fill; // the last three are made when they are needed
     Buffer m_faceBuffer, m_lineBuffer, m_gridBuffer, m_previewFaces, m_previewLines, m_areaBuffer, m_curveBuffer, m_pointBuffer;
     GLuint m_emptyVao = 0;
     Ranges m_faceRanges, m_edgeRanges, m_areaRanges, m_curveRanges;
