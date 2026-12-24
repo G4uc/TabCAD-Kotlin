@@ -59,6 +59,7 @@ import io.github.g4uc.tabcad.kt.Paper
 import io.github.g4uc.tabcad.kt.PrintCheck
 import io.github.g4uc.tabcad.kt.Sheet
 import io.github.g4uc.tabcad.kt.Workspace
+import io.github.g4uc.tabcad.kt.trace
 
 // The numbers of Side in core/drawing/Drawing.h
 private const val FRONT = 0
@@ -93,7 +94,7 @@ fun DrawingRibbon(work: Workspace, sheet: Sheet, actions: Actions, modifier: Mod
     }
 }
 
-/** The paper in place of the 3D view: the pen selects and moves, fingers move the paper. */
+/** The paper in place of the 3D view: the pen selects and moves what is on it, fingers move the paper. Without the pen mode a pen moves it too. */
 @Composable
 fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
     val c = LocalPalette.current
@@ -149,6 +150,7 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
                 // A resting hand does nothing once the pen is there.
                 val pen = pressed.firstOrNull { it.type == PointerType.Stylus || it.type == PointerType.Eraser }
                 if (pen != null && lead.type == PointerType.Touch) { lead = pen; start = pen.position; several = false; take() }
+                if (pen == null && (lead.type == PointerType.Stylus || lead.type == PointerType.Eraser)) break // it was lifted, and the hand may stay
                 if (pen == null && pressed.size > 1) {
                     several = true
                     moving = null
@@ -164,7 +166,10 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
                 if (!moved && way.getDistance() > (if (pen != null) 5.dp else 10.dp).toPx()) moved = true
                 if (!moved) continue
                 val h = hold
-                if (h == null) { pan += one.position - one.previousPosition; continue }
+                if (h == null) {
+                    if (pen == null || !penMode) { pan += one.position - one.previousPosition; trace("paper moved") }
+                    continue
+                }
                 moving = h to way / scale(p)
             }
             val p = now
