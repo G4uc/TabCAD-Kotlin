@@ -22,6 +22,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     Shell("Shell", "shell", kind = Kind.Shell),
     Move("Move", "move", kind = Kind.Move),
     Thread("Thread", "thread", kind = Kind.Thread),
+    Measure("Measure", "measure"),
     Parameters("Parameters", "fx"),
     Drawing("Drawing", "drawing"),
     Print("3D Print", "print"),
@@ -83,6 +84,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
             Extrude, Revolve, Sweep, Loft -> part.canEdit && (part.hasBody || part.areas > 0)
             Sketch, Parameters, Save -> part.canEdit
             Drawing -> part.canEdit && part.hasBody
+            Measure -> !part.busy && !part.isMesh && (part.hasBody || part.areas > 0)
             Print -> !part.busy && part.hasBody
             Undo -> sketch?.canUndo ?: part.canUndo
             Redo -> sketch?.canRedo ?: part.canRedo
@@ -96,7 +98,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
 
     /** Highlighted in the toolbar */
     fun lit(work: Workspace): Boolean {
-        val s = work.scene.sketch ?: return kind != null && work.form?.kind == kind
+        val s = work.scene.sketch ?: return if (this == Measure) work.measuring else kind != null && work.form?.kind == kind
         return when {
             work.scene.projecting -> this == Project
             tool >= 0 -> s.tool == tool
@@ -111,6 +113,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
         when (this) {
             None -> Unit
             Parameters -> work.parametersOpen = true
+            Measure -> if (work.measuring) work.closeMeasure() else work.openMeasure()
             Drawing -> work.openDrawing()
             Print -> work.exportOpen = true
             Undo -> work.undo()

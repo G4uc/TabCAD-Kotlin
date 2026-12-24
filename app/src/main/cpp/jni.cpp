@@ -225,6 +225,19 @@ FN(jdoubleArray, pull)(JNIEnv* env, jobject, jlong h) {
     return a;
 }
 // step, mesh only, has a body, undo, redo, sketch areas in the view
+// Rows of a label and a value, titles without a value, and lines to draw as "@" with six numbers
+FN(jobjectArray, measure)(JNIEnv* env, jobject, jlong h, jintArray ids, jint revision) {
+    std::vector<std::string> l;
+    const std::vector<std::uint32_t> picked = idList(env, ids);
+    const Measured m = doc(h).measured(picked, revision);
+    for (const auto& [label, value] : m.rows) l.push_back(label + "\t" + value);
+    for (const auto& [a, b] : m.lines) {
+        char t[200];
+        std::snprintf(t, sizeof t, "@\t%.6f %.6f %.6f %.6f %.6f %.6f", a.X(), a.Y(), a.Z(), b.X(), b.Y(), b.Z());
+        l.push_back(t);
+    }
+    return strings(env, l);
+}
 FN(jintArray, state)(JNIEnv* env, jobject, jlong h) {
     const Document& d = doc(h);
     return ints(env, std::vector<jint>{d.step(), d.meshOnly(), !d.noBody(), !d.meshOnly() && d.canUndo(), !d.meshOnly() && d.canRedo(), d.areas(), d.hasDrawing()});

@@ -12,9 +12,13 @@ namespace tabcad {
 constexpr std::uint32_t kEdgeBit = 0x800000u;
 // Closed areas and curves of the sketches that are shown, counted from 1 over all of them
 constexpr std::uint32_t kAreaBit = 0x400000u, kCurveBit = 0x200000u;
+// Corners of the body and ends of sketch curves, only for measuring
+constexpr std::uint32_t kPointBit = 0x100000u;
 
 struct TriVertex { float p[3]; float n[3]; std::uint32_t id; };
 struct Segment { float a[3]; float b[3]; std::uint32_t id; };
+
+struct PointMark { float p[3]; std::uint32_t id; std::vector<std::uint32_t> on; }; // the edges that meet there
 
 struct Mesh {
     std::vector<TriVertex> triangles;
@@ -22,6 +26,7 @@ struct Mesh {
     std::vector<TriVertex> areas; // sketches; first those that no later step uses
     int freeAreas = 0;            // so many of these corners
     std::vector<Segment> curves;
+    std::vector<PointMark> points;
     float min[3] = {0, 0, 0};
     float max[3] = {0, 0, 0};
 };

@@ -214,7 +214,8 @@ class Scene3D {
                 "edge" to ids.count { it and Native.EDGE_BIT != 0 },
                 "area" to ids.count { it and Native.AREA_BIT != 0 },
                 "curve" to ids.count { it and Native.CURVE_BIT != 0 },
-                "face" to ids.count { it and (Native.EDGE_BIT or Native.AREA_BIT or Native.CURVE_BIT) == 0 })
+                "point" to ids.count { it and Native.POINT_BIT != 0 },
+                "face" to ids.count { it and (Native.EDGE_BIT or Native.AREA_BIT or Native.CURVE_BIT or Native.POINT_BIT) == 0 })
             if (ids.size == 1) return kinds.first { it.second == 1 }.first.replaceFirstChar(Char::uppercase) + " ${ids[0] and 0xFFFFF}"
             return kinds.filter { it.second > 0 }.joinToString(", ") { (name, n) -> if (n == 1) "1 $name" else "$n ${name}s" }
         }

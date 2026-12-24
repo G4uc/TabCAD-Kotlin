@@ -1,6 +1,7 @@
 #pragma once
 #include "core/document/Export.h"
 #include "core/document/FileFormats.h"
+#include "core/model/Measure.h"
 #include "core/model/Model.h"
 #include "render/Camera.h"
 #include "render/Mesh.h"
@@ -111,6 +112,8 @@ public:
     std::vector<std::string> labels() const;
     // Ids of areas of a sketch in the view; `text` has one line for each: key, x and y of a point in it.
     std::vector<std::uint32_t> areaIds(int step, const std::string& text) const;
+    // Sizes and distances of items in the view
+    Measured measured(const std::vector<std::uint32_t>& ids, int revision) const;
     int areas() const { return int(m_areas.size()); } // of sketches, in the view
     std::string save(); // empty on failure
     bool timelineSaved() const { return m_timelineSaved; } // false when the last save had to leave it out
@@ -140,6 +143,7 @@ private:
     std::string feature(int step, const std::string& spec, int revision, std::shared_ptr<Feature>& out) const;
     bool item(std::uint32_t id, Item& out) const;
     std::uint32_t idOf(const Item& item) const;
+    TopoDS_Shape shapeOf(std::uint32_t id) const; // null when there is none
     State changed(int step, StepPtr next) const; // the part with this step added or replaced
     void commit(State state);
     void record(State state);
@@ -156,6 +160,7 @@ private:
     struct Seen { TopoDS_Shape of; std::vector<std::string> hidden; Body body; };
     mutable std::list<Seen> m_seen; // the last few
     std::vector<Item> m_areas, m_curves; // of the sketches in the view, by id
+    std::vector<gp_Pnt> m_points;
     Result m_last; // of the last command, so that OK after a preview costs nothing
     std::shared_ptr<Feature> m_draft; // the sketch that is open in the editor
     int m_draftStep = -1;

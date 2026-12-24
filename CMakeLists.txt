@@ -20,7 +20,7 @@ endif()
 add_library(tabcad_core STATIC
   core/kernel/Fillet.cpp core/kernel/ShapeIO.cpp core/kernel/TestPart.cpp core/document/Document.cpp core/document/FileFormats.cpp core/document/Export.cpp
   core/params/Expression.cpp core/sketch/Solver.cpp core/sketch/Sketch.cpp core/sketch/Regions.cpp core/sketch/Editor.cpp
-  core/model/Body.cpp core/model/Operations.cpp core/model/Shell.cpp core/model/Thread.cpp core/model/Model.cpp core/drawing/Drawing.cpp core/drawing/Projector.cpp
+  core/model/Body.cpp core/model/Operations.cpp core/model/Shell.cpp core/model/Thread.cpp core/model/Measure.cpp core/model/Model.cpp core/drawing/Drawing.cpp core/drawing/Projector.cpp
   render/Mesh.cpp render/SceneRenderer.cpp render/View.cpp)
 target_compile_options(tabcad_core PRIVATE -Wall -Wextra)
 target_include_directories(tabcad_core PUBLIC ${CMAKE_SOURCE_DIR})

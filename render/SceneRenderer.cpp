@@ -210,7 +210,7 @@ void SceneRenderer::init() {
     m_faces = build(kFaceVert, kFaceFrag);
     m_lines = build(kLineVert, kLineFrag);
     m_grid = build(kGridVert, kGridFrag);
-    for (Buffer* b : {&m_faceBuffer, &m_lineBuffer, &m_gridBuffer, &m_previewFaces, &m_previewLines, &m_areaBuffer, &m_curveBuffer}) {
+    for (Buffer* b : {&m_faceBuffer, &m_lineBuffer, &m_gridBuffer, &m_previewFaces, &m_previewLines, &m_areaBuffer, &m_curveBuffer, &m_pointBuffer}) {
         glGenVertexArrays(1, &b->vao);
         glGenBuffers(1, &b->vbo);
     }
@@ -223,6 +223,10 @@ void SceneRenderer::setMesh(const Mesh& mesh) {
     uploadFaces(m_areaBuffer, mesh.areas);
     m_freeAreas = mesh.freeAreas;
     uploadLines(m_curveBuffer, mesh.curves);
+    m_points = mesh.points;
+    std::vector<Segment> dots; // a line without a length is as long as it is wide
+    for (const auto& p : m_points) dots.push_back({{p.p[0], p.p[1], p.p[2]}, {p.p[0], p.p[1], p.p[2]}, p.id});
+    uploadLines(m_pointBuffer, dots);
     const auto index = [](const auto& items, Ranges& ranges) { // items with the same id follow each other
         ranges.clear();
         for (size_t i = 0; i < items.size(); ++i) {
@@ -349,6 +353,7 @@ void SceneRenderer::drawMarks(const Frame& f, float density, const Marks& marks,
         if (id & kEdgeBit) drawLines(f, edge, width * density, bias, m_lineBuffer, range(m_edgeRanges, id));
         else if (id & kCurveBit) drawLines(f, edge, width * density, bias, m_curveBuffer, range(m_curveRanges, id));
         else if (id & kAreaBit) drawAreas(f, edge, range(m_areaRanges, id), 0.45f);
+        else if (id & kPointBit) { if (const int i = int(id & 0xFFFFF); i >= 1 && i <= m_pointBuffer.count) drawLines(f, edge, 9 * density, bias + 0.001f, m_pointBuffer, {i - 1, 1}); }
         else if (id && !m_preview) drawFaces(f, face, m_faceBuffer, range(m_faceRanges, id)); // the previewed body has other faces
     };
     const float thick = l.width * 2.4f;
@@ -462,6 +467,25 @@ std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radiu
     glReadPixels(0, 0, n, n, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
     glEnable(GL_DITHER);
     glBindFramebuffer(GL_FRAMEBUFFER, GLuint(previous));
+
+    if (kinds & PickPoints) { // the nearest corner, a little closer than an edge has to be
+        const float reach = radius * 0.7f;
+        const int around = int(std::ceil(1.5f * density));
+        std::uint32_t corner = 0;
+        float nearest = reach * reach;
+        for (const auto& p : m_points) {
+            const Vec2 s = cam.project({p.p[0], p.p[1], p.p[2]}, px);
+            const float dx = s.x - at.x, dy = s.y - at.y, d = dx * dx + dy * dy;
+            if (!(d < nearest)) continue;
+            const int cx = radius + int(std::lround(dx)), cy = radius - int(std::lround(dy));
+            bool seen = false; // hidden corners have no visible edge right beside them
+            for (int y = std::max(0, cy - around); y <= std::min(n - 1, cy + around) && !seen; ++y)
+                for (int x = std::max(0, cx - around); x <= std::min(n - 1, cx + around) && !seen; ++x)
+                    seen = std::find(p.on.begin(), p.on.end(), idAt(&buf[(size_t(y) * n + x) * 4])) != p.on.end();
+            if (seen) { nearest = d; corner = p.id; }
+        }
+        if (corner) return corner;
+    }
 
     struct Near { std::uint32_t id; int d, dx, dy; };
     std::vector<Near> lines; // the nearest point of each

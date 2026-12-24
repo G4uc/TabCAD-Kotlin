@@ -15,7 +15,8 @@ struct SceneStyle {
 struct GridPlane { Vec3 origin, x{1, 0, 0}, y{0, 1, 0}; bool sketch = false; }; // the ground, or an open sketch
 // What a tap may find
 enum Pickable : unsigned { PickFaces = 1, PickEdges = 2, PickAreas = 4, PickCurves = 8, PickAll = 15,
-    PickUsed = 16 }; // also areas that already became a body; otherwise they are neither shown nor found
+    PickUsed = 16, // also areas that already became a body; otherwise they are neither shown nor found
+    PickPoints = 32 }; // corners, when one of their edges can be seen there
 // Highlighted items of the model, which stay visible above the preview of a command.
 struct Marks {
     std::uint32_t hover = 0;
@@ -59,11 +60,12 @@ private:
     void drawEndlessGrid(const Camera& cam, const Frame& f, float density, Vec3 color, const GridPlane& plane);
     static void begin(const Frame& f);
     Program m_faces, m_lines, m_grid;
-    Buffer m_faceBuffer, m_lineBuffer, m_gridBuffer, m_previewFaces, m_previewLines, m_areaBuffer, m_curveBuffer;
+    Buffer m_faceBuffer, m_lineBuffer, m_gridBuffer, m_previewFaces, m_previewLines, m_areaBuffer, m_curveBuffer, m_pointBuffer;
     GLuint m_emptyVao = 0;
     Ranges m_faceRanges, m_edgeRanges, m_areaRanges, m_curveRanges;
     bool m_preview = false;
     GLuint m_pickFbo = 0, m_pickColor = 0, m_pickDepth = 0;
+    std::vector<PointMark> m_points;
     int m_pickSize = 0, m_freeAreas = 0;
 };
 

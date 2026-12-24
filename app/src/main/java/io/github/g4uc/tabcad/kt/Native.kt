@@ -15,6 +15,7 @@ object Native {
     const val EDGE_BIT = 0x800000
     const val AREA_BIT = 0x400000
     const val CURVE_BIT = 0x200000
+    const val POINT_BIT = 0x100000
 
     // What a tap may find, as Pickable in C++
     const val FACES = 1
@@ -22,6 +23,7 @@ object Native {
     const val AREAS = 4
     const val CURVES = 8
     const val ALL = 15
+    const val POINTS = 32 // corners
     const val USED = 16 // also areas that already became a body
 
     // Kinds of files for write()
@@ -77,6 +79,7 @@ object Native {
     external fun browser(doc: Long): Array<String>
     external fun arrange(doc: Long, command: String): String?
     external fun pull(doc: Long): DoubleArray?
+    external fun measure(doc: Long, ids: IntArray, revision: Int): Array<String>
     external fun parameters(doc: Long): Array<String>
     external fun setParameter(doc: Long, index: Int, name: String, expression: String): String?
     external fun removeParameter(doc: Long, index: Int): String?

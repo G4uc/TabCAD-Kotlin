@@ -88,6 +88,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                     if (sheet != null) { DrawingView(work, sheet, actions.settings.penMode); return@BoxWithConstraints }
                     SketchOverlay(work.scene)
                     PullArrows(work)
+                    MeasuredLines(work)
                     Browser(work, Modifier.padding(8.dp))
                     CubeAndCommand(work)
                     NavigationBar(work, actions.settings.penMode, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
@@ -206,6 +207,8 @@ private fun Ribbon(work: Workspace, actions: Actions) {
                 Group("CREATE") { for (t in CREATE) Tool(t, work, actions) }
                 Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
                 Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions) }
+                Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
+                Group("INSPECT") { Tool(Command.Measure, work, actions) }
             }
         }
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.line))
@@ -232,7 +235,7 @@ private fun BoxScope.CubeAndCommand(work: Workspace) {
             ViewCube(scene, Modifier.align(Alignment.Center))
             IconButton("home", "Home view", scene::fit, size = 32.dp)
         }
-        if (scene.sketch != null) SketchPalette(work, Modifier.padding(top = 8.dp)) else CommandWindow(work, Modifier.padding(top = 8.dp))
+        if (scene.sketch != null) SketchPalette(work, Modifier.padding(top = 8.dp)) else if (work.measuring) MeasureWindow(work, Modifier.padding(top = 8.dp)) else CommandWindow(work, Modifier.padding(top = 8.dp))
     }
 }
 

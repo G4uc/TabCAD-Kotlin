@@ -1,5 +1,10 @@
 #include "Document.h"
 #include "core/kernel/TestPart.h"
+#include <unordered_map>
+#include <set>
+#include <TopoDS_Vertex.hxx>
+#include <BRep_Tool.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <Standard_Failure.hxx>
@@ -196,11 +201,44 @@ std::string Document::arrange(const std::string& command) {
     return {};
 }
 
+// Points where edges meet; the one where a circle starts is not a corner.
+static void corners(const Body& body, Mesh& mesh, std::vector<gp_Pnt>& points) {
+    if (body.empty()) return;
+    std::set<std::uint32_t> shown;
+    for (const auto& s : mesh.segments) shown.insert(s.id);
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(body.shape, TopAbs_EDGE, edges);
+    std::unordered_map<int, size_t> known; // by the number of the vertex
+    TopTools_IndexedMapOfShape vertices;
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        const std::uint32_t id = kEdgeBit | std::uint32_t(i);
+        TopoDS_Vertex a, b;
+        TopExp::Vertices(TopoDS::Edge(edges(i)), a, b);
+        if (!shown.count(id) || a.IsNull() || b.IsNull() || a.IsSame(b)) continue;
+        for (const auto& v : {a, b}) {
+            const auto [at, fresh] = known.insert({vertices.Add(v), points.size()});
+            if (fresh) {
+                const gp_Pnt p = BRep_Tool::Pnt(v);
+                points.push_back(p);
+                mesh.points.push_back({{float(p.X()), float(p.Y()), float(p.Z())}, kPointBit | std::uint32_t(points.size()), {}});
+            }
+            mesh.points[at->second].on.push_back(id);
+        }
+    }
+}
+
 // The body together with the sketches; ids of sketch items are positions in m_areas and m_curves.
 std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
     auto all = std::make_shared<Mesh>(*buildMesh(body.shape));
     m_areas.clear();
     m_curves.clear();
+    m_points.clear();
+    const auto point = [&](const gp_Pnt& p, std::uint32_t on) {
+        for (size_t i = 0; i < m_points.size(); ++i) if (m_points[i].Distance(p) < 1e-7) { all->points[i].on.push_back(on); return; }
+        m_points.push_back(p);
+        all->points.push_back({{float(p.X()), float(p.Y()), float(p.Z())}, kPointBit | std::uint32_t(m_points.size()), {on}});
+    };
+    corners(body, *all, m_points);
     std::vector<TriVertex> used;
     const auto isUsed = [&](size_t from, const std::string& name) {
         for (size_t k = from; k < base(); ++k) if (const auto& f = *steps()[k]->feature; !f.suppressed) for (const auto& i : f.items) if (i.name == name) return true;
@@ -222,6 +260,7 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
                 const int parts = c.kind == CurveKind::Line ? 1 : std::max(8, int(sweep(*s.sketch, c) / 5));
                 const double end = c.kind == CurveKind::Line ? 1 : sweep(*s.sketch, c);
                 gp_Pnt a = place(s.plane, along(*s.sketch, c, 0));
+                if (c.kind != CurveKind::Circle) for (const double t : {0., end}) point(place(s.plane, along(*s.sketch, c, t)), kCurveBit | std::uint32_t(m_curves.size()));
                 for (int k = 1; k <= parts; ++k) {
                     const gp_Pnt b = place(s.plane, along(*s.sketch, c, end * k / parts));
                     all->curves.push_back({{float(a.X()), float(a.Y()), float(a.Z())}, {float(b.X()), float(b.Y()), float(b.Z())}, kCurveBit | std::uint32_t(m_curves.size())});
@@ -278,6 +317,36 @@ std::uint32_t Document::idOf(const Item& item) const {
     const std::string name = item.name.substr(2);
     const TopoDS_Shape s = kind == 'e' ? TopoDS_Shape(findEdge(b, name, item.near)) : TopoDS_Shape(findFace(b, name, item.near));
     return s.IsNull() ? 0 : std::uint32_t(map.FindIndex(s)) | (kind == 'e' ? kEdgeBit : 0);
+}
+
+TopoDS_Shape Document::shapeOf(std::uint32_t id) const {
+    const size_t i = id & 0xFFFFF;
+    if (i < 1) return {};
+    if (id & kPointBit) return i > m_points.size() ? TopoDS_Shape() : TopoDS_Shape(BRepBuilderAPI_MakeVertex(m_points[i - 1]).Vertex());
+    if (id & (kAreaBit | kCurveBit)) {
+        const auto& all = id & kAreaBit ? m_areas : m_curves;
+        if (i > all.size()) return {};
+        const Item& item = all[i - 1];
+        const size_t colon = item.name.find(':', 2);
+        const int at = model().find(std::atoi(item.name.c_str() + 2));
+        if (at < 0 || colon == std::string::npos || !steps()[size_t(at)]->sketch) return {};
+        const Step& s = *steps()[size_t(at)];
+        const std::string rest = item.name.substr(colon + 1);
+        if (id & kCurveBit) { const auto* c = s.sketch->curve(std::atoi(rest.c_str())); return c ? TopoDS_Shape(curveEdge(*s.sketch, *c, s.plane)) : TopoDS_Shape(); }
+        for (const auto& r : *s.regions) if (r.key == rest && item.near.Distance({r.inside.x, r.inside.y, 0}) < 1e-9) return profileFace(*s.sketch, r, s.plane).face;
+        return {};
+    }
+    const Body& b = shown();
+    if (b.empty()) return {};
+    TopTools_IndexedMapOfShape map;
+    TopExp::MapShapes(b.shape, id & kEdgeBit ? TopAbs_EDGE : TopAbs_FACE, map);
+    return int(i) > map.Extent() ? TopoDS_Shape() : map(int(i));
+}
+Measured Document::measured(const std::vector<std::uint32_t>& ids, int revision) const {
+    if (meshOnly() || revision != m_scene->content().revision) return {};
+    std::vector<TopoDS_Shape> items;
+    for (const auto id : ids) if (const TopoDS_Shape s = shapeOf(id); !s.IsNull()) items.push_back(s);
+    return measure(items);
 }
 
 std::vector<std::uint32_t> Document::areaIds(int step, const std::string& text) const {

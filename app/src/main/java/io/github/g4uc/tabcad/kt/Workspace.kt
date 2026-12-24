@@ -40,6 +40,11 @@ class StepInfo(val kind: String, val suppressed: Boolean, val visible: Boolean, 
 }
 /** A line of the browser. [step] is where a sketch is in the timeline. */
 class BrowserItem(val kind: String, val id: String, val depth: Int, val visible: Boolean, val step: Int, val name: String)
+/** What Measure found: labels with their values, titles without one, and lines for the view. */
+class Measured(answer: Array<String>) {
+    val rows = answer.filter { !it.startsWith("@") }.map { it.split('\t', limit = 2).let { r -> r[0] to r[1] } }
+    val lines = answer.filter { it.startsWith("@") }.map { it.drop(2).split(' ').map(String::toDouble).toDoubleArray() }
+}
 class ParameterInfo(val name: String, val text: String, val value: String) { val wrong get() = value.startsWith("!") }
 
 /** One open part as the UI sees it. The model itself is in C++. */
@@ -112,6 +117,10 @@ class Workspace(private val context: Context, private val settings: Settings) {
         private set
     /** Where the arrow of the open command starts, and its direction */
     var pull by mutableStateOf<DoubleArray?>(null)
+    /** The window of Measure is open. */
+    var measuring by mutableStateOf(false); private set
+    var measured by mutableStateOf<Measured?>(null); private set
+    private var measureJob: Job? = null
         private set
     /** Set while the start waits for an answer: open the last parts again (true) or start without them? */
     var reopen by mutableStateOf<CompletableDeferred<Boolean>?>(null)
@@ -178,6 +187,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (part === current) return
         if (sketch != null) { scope.launch { if (leaveSketch()) select(part) }; return }
         closeForm()
+        closeMeasure()
         parametersOpen = false
         exportOpen = false
         closeDrawing()
@@ -211,7 +221,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         val index = parts.indexOf(part)
         if (index < 0) return
         if (sketch?.part === part) { sketch = null; scene.closeSketch() }
-        if (current === part) { form = null; previewJob?.cancel(); resetPicking() }
+        if (current === part) { closeMeasure(); form = null; previewJob?.cancel(); resetPicking() }
         if (sheet?.part === part) closeDrawing()
         parts.removeAt(index)
         scope.launch(kernel) { part.closed = true; Native.free(part.handle); File(sessionDir, part.id).delete() }
@@ -298,6 +308,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     // ---- the 2D drawing -----------------------------------------------------------------
 
     fun openDrawing() {
+        closeMeasure()
         val part = current ?: return
         if (!part.canEdit || !part.hasBody || sketch != null || sheet != null) return
         val closing = closeForm()
@@ -330,6 +341,47 @@ class Workspace(private val context: Context, private val settings: Settings) {
             s.paper = paper
             if (command != null && (if (before == null) !had else before.text != paper.text)) touch(s.part)
             trace("sheet scale ${paper.scale} picks ${paper.picks} view ${paper.view} dimension ${paper.dimension} dimensions ${paper.held.count { it.dimension }}")
+        }
+    }
+
+    // ---- measuring -------------------------------------------------------------------
+
+    fun openMeasure() {
+        val part = current ?: return
+        if (measuring || sketch != null || sheet != null || part.busy) return
+        val picked = scene.selected
+        val closing = closeForm()
+        launch {
+            closing?.join()
+            if (part !== current || form != null || sketch != null) return@launch
+            measuring = true
+            measured = null
+            scene.watched = true
+            scene.pickable(Native.ALL or Native.POINTS, adding = true)
+            if (closing == null && picked.isNotEmpty()) measure(picked)
+        }
+    }
+    fun closeMeasure() {
+        if (!measuring) return
+        measuring = false
+        measured = null
+        measureJob?.cancel()
+        scene.watched = false
+        resetPicking()
+        scene.select(emptyList())
+    }
+    /** The third tap starts again, unless a finger holds the others. */
+    private fun measure(ids: List<Int>) {
+        val part = current ?: return
+        measureJob?.cancel()
+        if (ids.isEmpty()) { measured = null; return }
+        if (ids.size == 3 && !scene.holding) { val last = ids.takeLast(1); scene.select(last); measure(last); return }
+        val revision = Native.viewRevision(scene.handle)
+        measureJob = launch {
+            val answer = onKernel(part, null) { Native.measure(it, ids.toIntArray(), revision) } ?: return@launch
+            if (!measuring) return@launch
+            measured = Measured(answer)
+            trace("measured ${answer.joinToString("; ").replace('\t', ' ')}")
         }
     }
 
@@ -386,6 +438,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         }
     }
     private fun open(next: Form) {
+        closeMeasure()
         form = next
         preview = Preview()
         pull = null
@@ -414,6 +467,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     }
     private fun picked(ids: List<Int>) {
         if (scene.projecting) { if (ids.isNotEmpty()) project(ids); return }
+        if (measuring) { measure(ids); return }
         val f = form ?: return
         val role = f.active ?: return
         val before = f.picks[role.key].orEmpty()
@@ -545,6 +599,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         val part = current ?: return
         if (!part.canEdit || sketch != null) return
         if (step >= 0) closeForm()
+        closeMeasure()
         part.busy = true
         launch {
             val error = arrayOfNulls<String>(1)
