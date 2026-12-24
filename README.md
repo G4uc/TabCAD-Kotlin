@@ -1,10 +1,8 @@
 # TabCAD (Kotlin)
 
 Lightweight open-source CAD for Android tablets, with a familiar ribbon,
-browser and timeline workflow and first-class pen input.
-
-**Status:** experiment. A native Android version of TabCAD: Kotlin and Jetpack
-Compose on top of a small C++ core.
+browser and timeline workflow and first-class pen input. A native Android app:
+Kotlin and Jetpack Compose on top of a small C++ core.
 
 - Geometry: [OpenCASCADE](https://github.com/Open-Cascade-SAS/OCCT) 7.9 (LGPL-2.1 with exception)
 - UI: Kotlin, Jetpack Compose
@@ -12,23 +10,33 @@ Compose on top of a small C++ core.
 - Android 14 or newer, arm64; other versions come later
 - No permissions, no account, no telemetry, no Google Play Services
 
-## Features so far
+## Features
 
-- Fusion-style layout with light and dark themes
-- High contrast mode, infinite grid, view cube with sides, edges and corners
+**Sketch**
+- Line, rectangle, circle, arc, polygon, slot, point; trim, fillet, mirror, project edges of the body
+- Constraints and dimensions, also with expressions; closed areas are found automatically
+
+**Model**
+- Extrude, revolve, sweep, loft, box, shell, fillet, chamfer; join, cut, intersect, new body
+- Live preview, and the largest radius that works when a fillet is too large
+- Parameters with expressions such as `width / 2 + 3 mm`
+- Timeline: edit, suppress, delete or insert steps; everything after them follows
+
+**Drawing and export**
+- 2D drawing with aligned views, isometric view, hidden and centre lines, dimensions and title block; PDF and DXF
+- 3MF, STL and OBJ for 3D printing, with a check that the model is closed
+
+**Tablet**
+- Pen hover, pen button with a customisable menu, palm rejection through standard Android events;
+  everything also works without a pen
+- Hold one finger on the screen to select several items
+- View cube with sides, edges and corners, infinite grid, light, dark and high contrast themes
 - Several parts open at once in tabs, automatic backup, autosave, recent files
-- Opens `.tabcad`, `.brep` and `.stl` (view only), saves `.tabcad`, exports STL
-- The whole timeline is saved in the `.tabcad` file
-- Selection by pen, finger or mouse; hold one finger on the screen to select several
-- Box and robust fillet with a live preview
-- Pen hover, pen button with a customisable menu, and palm rejection through
-  standard Android events; everything also works without a pen
-
-Sketching, extrude and the other modelling tools come next.
+- Opens `.tabcad`, `.brep` and `.stl` (view only)
 
 ## Source
 
-- `core/`: geometry, files and history in C++17, no Android code
+- `core/`: geometry, sketches, timeline, drawings and files in C++17, no Android code
 - `render/`: 3D view, picking and pointer input in C++17
 - `app/`: the Android app in Kotlin
 

@@ -178,9 +178,10 @@ std::string Document::feature(int step, const std::string& spec, int revision, s
             out->items.push_back(std::move(i));
         }
     }
-    if (out->value("operation") == "auto") { // out of a face adds material, into it takes it away
+    if (out->value("operation") == "auto") { // out of a face adds material, into it or through all takes it away
         const auto from = out->with("profile");
-        bool face = !from.empty() && !shown().empty();
+        const bool body = !shown().empty();
+        bool face = !from.empty() && body;
         for (const Item* i : from) {
             if (i->name[0] == 'f') continue;
             const int at = model().find(std::atoi(i->name.c_str() + 2));
@@ -189,7 +190,7 @@ std::string Document::feature(int step, const std::string& spec, int revision, s
         }
         const Value d = parameters().value(out->value("distance", "1"));
         const std::string way = out->value("direction", "one");
-        out->values["operation"] = face && out->kind == "extrude" && ((way == "one" && d.ok() && d.number < 0) || out->value("extent") == "all") ? "cut" : "join";
+        out->values["operation"] = out->kind == "extrude" && (out->value("extent") == "all" ? body : face && way == "one" && d.ok() && d.number < 0) ? "cut" : "join";
     }
     return {};
 }

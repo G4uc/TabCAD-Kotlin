@@ -84,7 +84,8 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                 TopBar(work, actions)
                 Ribbon(work, actions)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    work.sheet?.let { DrawingView(work, it, actions.settings.penMode); return@BoxWithConstraints }
+                    val sheet = work.sheet
+                    if (sheet != null) { DrawingView(work, sheet, actions.settings.penMode); return@BoxWithConstraints }
                     SketchOverlay(work.scene)
                     Browser(work, Modifier.padding(8.dp))
                     CubeAndCommand(work)
