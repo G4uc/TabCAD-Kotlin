@@ -35,6 +35,9 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kStep = 36.5 * kPi / 180; // a circle has at least ten sides; an octagon stays one
 
 V unit(const V& v) { const double l = v.Modulus(); return l > 1e-300 ? v / l : V(0, 0, 0); }
+// A coordinate by its number. OpenCASCADE reaches it through a pointer to the first one, and Clang then works on with the old value.
+double coord(const V& v, int c) { return c == 1 ? v.X() : c == 2 ? v.Y() : v.Z(); }
+void setCoord(V& v, int c, double to) { if (c == 1) v.SetX(to); else if (c == 2) v.SetY(to); else v.SetZ(to); }
 V across(const V& n) { return unit(std::abs(n.X()) < 0.7 ? n ^ V(1, 0, 0) : n ^ V(0, 1, 0)); }
 
 struct Side { std::uint32_t from, to; int beyond; };         // of a flat face, between two corners
@@ -58,7 +61,7 @@ public:
         P.reserve(m.points.size());
         for (const auto& p : m.points) P.emplace_back(p[0], p[1], p[2]);
         V lo = P[0], hi = P[0];
-        for (const V& p : P) for (int c = 1; c <= 3; ++c) { lo.SetCoord(c, std::min(lo.Coord(c), p.Coord(c))); hi.SetCoord(c, std::max(hi.Coord(c), p.Coord(c))); }
+        for (const V& p : P) for (int c = 1; c <= 3; ++c) { setCoord(lo, c, std::min(coord(lo, c), coord(p, c))); setCoord(hi, c, std::max(coord(hi, c), coord(p, c))); }
         least = std::max(1e-4, 4e-6 * (hi - lo).Modulus());
     }
     TopoDS_Shape run(std::string& why) {
@@ -196,7 +199,7 @@ private:
                 d = (lo + hi) / 2;
                 edge = all;
             }
-            for (int c = 1; c <= 3; ++c) if (std::abs(std::abs(n.Coord(c)) - 1) < 1e-9) { V e(0, 0, 0); e.SetCoord(c, n.Coord(c) > 0 ? 1 : -1); double lo = 1e300, hi = -1e300; for (const auto t : all) for (const auto k : T[t]) { const double h = e * P[k]; lo = std::min(lo, h); hi = std::max(hi, h); } if (hi - lo <= 2 * eps) { n = e; d = (lo + hi) / 2; } }
+            for (int c = 1; c <= 3; ++c) if (std::abs(std::abs(coord(n, c)) - 1) < 1e-9) { V e(0, 0, 0); setCoord(e, c, coord(n, c) > 0 ? 1 : -1); double lo = 1e300, hi = -1e300; for (const auto t : all) for (const auto k : T[t]) { const double h = e * P[k]; lo = std::min(lo, h); hi = std::max(hi, h); } if (hi - lo <= 2 * eps) { n = e; d = (lo + hi) / 2; } }
             flats.push_back({n, d, {}});
             if (flats.size() > kMostFlats) return false;
         }
@@ -437,8 +440,8 @@ private:
     }
     static V canonical(const V& z) { // both ends of an axis are the same axis
         V r = z;
-        for (int c = 1; c <= 3; ++c) if (std::abs(z.Coord(c)) > 1e-6) { if (z.Coord(c) < 0) r = z * -1; break; }
-        for (int c = 1; c <= 3; ++c) if (std::abs(r.Coord(c)) > 1 - 1e-8) { r = V(0, 0, 0); r.SetCoord(c, 1); }
+        for (int c = 1; c <= 3; ++c) if (std::abs(coord(z, c)) > 1e-6) { if (coord(z, c) < 0) r = z * -1; break; }
+        for (int c = 1; c <= 3; ++c) if (std::abs(coord(r, c)) > 1 - 1e-8) { r = V(0, 0, 0); setCoord(r, c, 1); break; }
         return r;
     }
     bool add(Round& r) {
@@ -454,7 +457,7 @@ private:
     // Heights and radii of the ends around the axis
     bool measure(Round& r) const {
         const auto whole = [](double v) { const double n = std::round(v * 1e3) / 1e3; return std::abs(n - v) < 1e-4 ? n : v; }; // 4.99998 is 5
-        if (r.z * V(1, 1, 1) == 1) for (int c = 1; c <= 3; ++c) if (r.z.Coord(c) == 0) r.o.SetCoord(c, whole(r.o.Coord(c)));
+        if (r.z * V(1, 1, 1) == 1) for (int c = 1; c <= 3; ++c) if (coord(r.z, c) == 0) setCoord(r.o, c, whole(coord(r.o, c)));
         for (int e = 0; e < 2; ++e) {
             double h = 0, q = 0;
             for (const auto p : r.ends[e]) { const V d = P[p] - r.o; h += d * r.z; q += (d - r.z * (d * r.z)).Modulus(); }
