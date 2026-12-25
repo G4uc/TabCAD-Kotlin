@@ -36,6 +36,7 @@ import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.ToolGroup
 import io.github.g4uc.tabcad.kt.Tools
 import io.github.g4uc.tabcad.kt.Workspace
+import io.github.g4uc.tabcad.kt.byName
 
 @Composable
 fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
@@ -69,7 +70,7 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
                 val menu = if (sketch) settings.sketchMenu else settings.menu
                 val first = if (sketch) Settings.DEFAULT_SKETCH_MENU else Settings.DEFAULT_MENU
                 fun change(to: List<Command>) { if (sketch) settings.sketchMenu = to else settings.menu = to }
-                key(sketch) { MenuEditor(menu, Command.entries.filter { it.fits(sketch) }, ::change) }
+                key(sketch) { MenuEditor(menu, Command.entries.filter { it.fits(sketch) }.byName(), ::change) }
                 DialogButton("Reset menu", { change(first) }, Modifier.align(Alignment.End), enabled = menu != first)
                 val context = LocalContext.current
                 val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
@@ -141,8 +142,8 @@ private fun ToolbarEditor(settings: Settings) {
                 Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Glyph(t.glyph, if (on) c.text else c.dim, if (on) c.accent else c.dim, 24.dp)
                     Label(t.title, Modifier.weight(1f).padding(start = 12.dp), 14, if (on) c.text else c.dim)
-                    IconButton("up", "Move ${t.title} up", { change(tools.moved(t, false)) }, enabled = i > 0)
-                    IconButton("down", "Move ${t.title} down", { change(tools.moved(t, true)) }, enabled = i < tools.shown.size + tools.more.size - 1 || on)
+                    if (on) IconButton("up", "Move ${t.title} up", { change(tools.moved(t, false)) }, enabled = i > 0)
+                    if (on) IconButton("down", "Move ${t.title} down", { change(tools.moved(t, true)) }, enabled = i < tools.shown.size - 1)
                     Pressable({ change(tools.switched(t)) }, Modifier.width(86.dp).height(34.dp), idle = c.raised, border = c.line, hint = if (on) "Put ${t.title} into the menu" else "Show ${t.title}") { Label(if (on) "To menu" else "Show", size = 12) }
                 }
             }
@@ -165,7 +166,7 @@ private fun MenuEditor(menu: List<Command>, options: List<Command>, onChange: (L
                     Label(command.title, color = if (command == Command.None) c.off else c.text)
                 }
                 MenuPopup(choosing == i, { choosing = -1 }) {
-                    for (option in options) MenuItem(option.title) {
+                    for (option in options) PictureItem(option.title, true, option.glyph.ifEmpty { null }) {
                         onChange(menu.toMutableList().also { it[i] = option })
                         choosing = -1
                     }

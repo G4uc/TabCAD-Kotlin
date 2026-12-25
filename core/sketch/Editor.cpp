@@ -22,7 +22,12 @@ const char* glyph(Rule r) { // the name of its icon
 }
 }
 
-SketchEditor::SketchEditor(Sketch s, Parameters parameters) : m_sketch(std::move(s)), m_parameters(std::move(parameters)) { changed(); }
+SketchEditor::SketchEditor(Sketch s, Parameters parameters) : m_sketch(std::move(s)), m_parameters(std::move(parameters)) {
+    std::vector<int> bare;
+    for (const auto& t : m_sketch.texts) if (!t.framed()) bare.push_back(t.id); // of an older version
+    for (int id : bare) m_sketch.frame(id);
+    changed();
+}
 
 void SketchEditor::changed() {
     ++m_version;
@@ -529,6 +534,7 @@ void SketchEditor::create() {
         attach(t.at, placed[0]);
         m_message = m_sketch.setText(std::move(t), &m_parameters, &text);
         if (!m_message.empty()) { m_sketch = before; return; }
+        m_sketch.frame(text);
     } else {
         std::vector<Dot> p;
         for (const auto& s : placed) p.push_back(s.at);
@@ -650,8 +656,8 @@ void SketchEditor::tap(Dot p, double mm, bool add) {
     switch (m_tool) {
     case SketchTool::Select:
         if (const auto* r = m_sketch.rule(id); r && isDimension(r->kind) && !add) { m_editDimension = id; m_selected = {id}; m_areas.clear(); break; }
-        if (const auto t = std::find_if(m_sketch.texts.begin(), m_sketch.texts.end(), [&](const SketchText& w) { return w.at == id; }); !add && t != m_sketch.texts.end() && pickedText() != &*t) {
-            m_selected.clear(); // the point of a text stands for the text; a second tap takes the point alone
+        if (const auto t = std::find_if(m_sketch.texts.begin(), m_sketch.texts.end(), [&](const SketchText& w) { return w.at == id || m_sketch.framedBy(id) == &w; }); !add && t != m_sketch.texts.end() && pickedText() != &*t) {
+            m_selected.clear(); // its point and its rectangle stand for the text; a second tap takes them alone
             m_areas = {"t" + std::to_string(t->id)};
             break;
         }
@@ -670,7 +676,7 @@ void SketchEditor::tap(Dot p, double mm, bool add) {
     case SketchTool::Trim: {
         if (!m_sketch.curve(id)) break;
         remember();
-        if (!m_sketch.trim(id, p)) { m_undo.pop_back(); m_message = "Edges of the body cannot be changed in a sketch."; }
+        if (!m_sketch.trim(id, p)) { m_undo.pop_back(); m_message = m_sketch.framedBy(id) ? "The rectangle around a text cannot be changed." : "Edges of the body cannot be changed in a sketch."; }
         changed();
         break;
     }
@@ -953,7 +959,12 @@ void SketchEditor::draft(std::vector<Mark>& out, double mm) const {
         SketchText u = t;
         u.id = 0;
         u.at = s.addPoint(snap(m_at, mm).at);
-        if (s.setText(std::move(u), &m_parameters).empty()) wordMarks(s.full(), s.texts[0], ink, out);
+        if (!s.setText(std::move(u), &m_parameters).empty()) return;
+        s.frame(s.texts[0].id);
+        Mark box{Mark::Line, Ink::Construction, {}, {}};
+        for (int i = 0; i <= 4; ++i) box.points.push_back(s.at(s.texts[0].corner[size_t(i % 4)]));
+        out.push_back(std::move(box));
+        wordMarks(s.full(), s.texts[0], ink, out);
     };
     if (m_tool == SketchTool::Text) { if (m_hovering && !m_text.outline.empty()) letters(m_text, Ink::Draft); return; }
     const bool ready = m_placed.empty() && needed() == 1 && corners() > 1 && m_hovering; // a tap draws it

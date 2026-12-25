@@ -218,7 +218,9 @@ private fun TextOptions(work: Workspace, id: Int) {
     var words by remember { mutableStateOf(work.words) }
     var error by remember { mutableStateOf<String?>(null) }
     var choosing by remember { mutableStateOf(false) }
-    fun change(w: Words) { words = w; if (w.text.isNotBlank()) work.words = w; error = scene.setWords(w) }
+    fun change(w: Words) { words = w; if (w.text.isNotBlank()) work.words = w; error = scene.setWords(w)
+        if (id != 0 && error == null) scene.words()?.let { words = w.copy(height = it.height, angle = it.angle) } // dimensions around the text may decide them
+    }
     LaunchedEffect(id) { if (id == 0) change(work.words) else scene.words()?.let { words = it; work.words = it } }
     TextBox(words.text, { change(words.copy(text = it.take(100))) }, "Text of the sketch", Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp).fillMaxWidth(), "Text", { if (words.text.isBlank()) change(work.words) }, { focus.clearFocus() }, letters = true)
     Row(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {

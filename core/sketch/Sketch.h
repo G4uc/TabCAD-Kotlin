@@ -1,6 +1,7 @@
 #pragma once
 #include "core/params/Expression.h"
 #include "core/sketch/Solver.h"
+#include <array>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,6 +56,11 @@ struct SketchText {
     std::string height = "10", angle = "0";  // expressions; the height of a capital letter
     double h = 10, turn = 0;                 // and their results, mm and degrees
     std::vector<FreePath> outline;           // for the height 1, with the letters on the left side
+    // The rectangle around it, of construction lines that can be dimensioned: bottom left, bottom right, top right, top
+    // left, and the lines from each to the next. 0 when it has none, as in files of older versions.
+    std::array<int, 4> corner{}, side{};
+    bool freeSize = false, freeTurn = false; // rules about the rectangle decide, not `height` and `angle`, which only tell the result
+    bool framed() const { return corner[0] != 0; }
 };
 struct SketchRule {
     int id = 0;
@@ -95,6 +101,8 @@ public:
     std::vector<int> addSlot(int from, int to, double r);
     // A new text when its id is 0, otherwise the changed one. Returns what is wrong with it.
     std::string setText(SketchText t, const Parameters* parameters = nullptr, int* made = nullptr);
+    void frame(int textId); // puts the rectangle around a text that has none
+    const SketchText* framedBy(int id) const; // the text to whose rectangle this point or line belongs
     // The same sketch with the outlines of its texts as fixed curves, whose ids start at kTextIds.
     static constexpr int kTextIds = 0x40000000;
     Sketch full() const;
@@ -102,6 +110,7 @@ public:
 
     // Adds a rule and moves the drawing so that it holds. Returns an empty text, or why not;
     // the sketch is unchanged then. Dimensions that add nothing new become driven.
+    // A rule about the rectangle of a text takes the place of the height or angle that was entered for the text.
     std::string addRule(Rule kind, std::vector<int> items, const std::string& text = {}, Dot label = {}, const Parameters* parameters = nullptr);
     std::string setDimension(int ruleId, const std::string& text, const Parameters* parameters = nullptr);
     void erase(const std::vector<int>& ids); // with everything that cannot be without them
@@ -125,6 +134,10 @@ public:
 
 private:
     int m_next = 2;
+    std::string tryRule(Rule kind, std::vector<int> items, const std::string& text, Dot label, const Parameters* parameters, bool& driven);
+    void fit(const SketchText& t);  // moves the rectangle to where the height, the angle and the point of the text put it
+    void readFrames();              // and back: height and angle from the rectangle
+    void settle();                  // what no rule decides any more is the height and angle of the text again
     int pointIndex(int id) const;
     int curveIndex(int id) const;
     bool uses(const SketchCurve& c, int pointId) const { return c.a == pointId || c.b == pointId || c.c == pointId; }

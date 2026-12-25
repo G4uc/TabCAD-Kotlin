@@ -24,27 +24,22 @@ enum class ToolGroup(val title: String, val sketch: Boolean, val commands: List<
 
     /** Constraints are small icons in two rows. */
     val small get() = this == SketchConstraints
-    val first get() = Tools(commands.filter { it in shown }, commands.filter { it !in shown })
+    val first get() = Tools(commands.filter { it in shown }, commands.filter { it !in shown }.byName())
 }
 
-/** The commands of a section in the order of the user: beside each other in the toolbar, and the rest in its menu. */
+/** The commands of a section: beside each other in the toolbar in the order of the user, and the rest in its menu, from A to Z. */
 data class Tools(val shown: List<Command>, val more: List<Command>) {
     fun text() = shown.joinToString(",") { it.name } + "|" + more.joinToString(",") { it.name }
 
-    /** Puts a command one place further up or down; at the border it goes over to the other list. */
+    /** One place further up or down in the toolbar */
     fun moved(command: Command, down: Boolean): Tools {
-        val all = shown + more
-        val at = all.indexOf(command)
-        if (at < 0) return this
-        if (command in shown && down && command == shown.last()) return Tools(shown - command, listOf(command) + more)
-        if (command in more && !down && command == more.first()) return Tools(shown + command, more - command)
+        val at = shown.indexOf(command)
         val to = if (down) at + 1 else at - 1
-        if (to !in all.indices) return this
-        val next = all.toMutableList().also { it[at] = it[to]; it[to] = command }
-        return Tools(next.take(shown.size), next.drop(shown.size))
+        if (at < 0 || to !in shown.indices) return this
+        return copy(shown = shown.toMutableList().also { it[at] = it[to]; it[to] = command })
     }
     /** From the toolbar into the menu, or back to the end of the toolbar */
-    fun switched(command: Command) = if (command in shown) Tools(shown - command, listOf(command) + more) else Tools(shown + command, more - command)
+    fun switched(command: Command) = if (command in shown) Tools(shown - command, (more + command).byName()) else Tools(shown + command, more - command)
 
     companion object {
         /** Commands that are not in [text], because they came with a newer version, stand where they do at first. */
@@ -55,7 +50,10 @@ data class Tools(val shown: List<Command>, val more: List<Command>) {
             val shown = list(text.substringBefore('|'))
             val more = list(text.substringAfter('|'))
             val new = section.commands.filter { it.name !in seen }
-            return Tools(shown + new.filter { it in section.shown }, more + new.filter { it !in section.shown })
+            return Tools(shown + new.filter { it in section.shown }, (more + new.filter { it !in section.shown }).byName())
         }
     }
 }
+
+/** From A to Z, as they are called on the screen; the empty place comes first. */
+fun List<Command>.byName() = sortedWith(compareBy({ it != Command.None }, { it.title.lowercase() }))

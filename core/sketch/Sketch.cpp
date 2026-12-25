@@ -1,4 +1,5 @@
 #include "Sketch.h"
+#include "Freehand.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -55,6 +56,30 @@ template <class T> int findIndex(const std::vector<T>& v, int id) {
     return -1;
 }
 bool has(const std::vector<int>& v, int id) { return std::find(v.begin(), v.end(), id) != v.end(); }
+// The letters of a text for the height 1: the size of the box around them, and where in it the point of the text is.
+struct Frame {
+    double wide, high;
+    Dot at;
+    explicit Frame(const SketchText& t) {
+        const Box b = textBox(t);
+        const Dot middle = (b.low + b.high) * 0.5;
+        wide = std::max(b.high.x - b.low.x, 0.02); // even a full stop has a rectangle
+        high = std::max(b.high.y - b.low.y, 0.02);
+        at = (t.centred ? middle : Dot{}) - middle + Dot{wide / 2, high / 2};
+    }
+};
+std::string sizesOf(SketchText& t, const Parameters* parameters) {
+    for (const bool high : {true, false}) {
+        if (t.framed() && (high ? t.freeSize : t.freeTurn)) continue;
+        const std::string& e = high ? t.height : t.angle;
+        const Value v = parameters ? parameters->value(e) : evaluate(e);
+        if (!v.ok()) return v.error;
+        if (high ? !(v.number >= 0.1 && v.number <= 10000) : !(std::abs(v.number) <= 3600)) return high ? "This height is not possible." : "This angle is not possible.";
+        (high ? t.h : t.turn) = v.number;
+    }
+    return {};
+}
+constexpr size_t kMostPieces = 5000; // their ids have to fit between two texts
 } // namespace
 
 double dot(Dot a, Dot b) { return a.x * b.x + a.y * b.y; }
@@ -124,6 +149,14 @@ void Sketch::erase(const std::vector<int>& ids) {
     std::unordered_set<int> gone(ids.begin(), ids.end());
     gone.erase(kOrigin);
     const auto missing = [&](int id) { return gone.count(id) > 0; };
+    for (const auto& t : texts) if (t.framed()) { // a text and its rectangle go together
+        bool go = missing(t.id) || missing(t.at);
+        for (int i = 0; i < 4; ++i) go = go || missing(t.corner[size_t(i)]) || missing(t.side[size_t(i)]);
+        if (!go) continue;
+        gone.insert(t.id);
+        gone.insert(t.side.begin(), t.side.end());
+        for (int id : t.corner) if (std::none_of(curves.begin(), curves.end(), [&](const SketchCurve& c) { return uses(c, id) && !has({t.side.begin(), t.side.end()}, c.id); })) gone.insert(id);
+    }
     texts.erase(std::remove_if(texts.begin(), texts.end(), [&](const SketchText& t) { // with the point it hangs on
         const bool go = missing(t.id) || missing(t.at);
         if (go && t.at != kOrigin && !missing(t.at) && std::none_of(curves.begin(), curves.end(), [&](const SketchCurve& c) { return uses(c, t.at); })) gone.insert(t.at);
@@ -144,16 +177,87 @@ void Sketch::erase(const std::vector<int>& ids) {
     rules.erase(std::remove_if(rules.begin(), rules.end(), [&](const SketchRule& r) {
         return missing(r.id) || std::any_of(r.items.begin(), r.items.end(), missing);
     }), rules.end());
+    settle();
 }
 void Sketch::setConstruction(const std::vector<int>& ids) {
     bool all = true;
-    for (const auto& c : curves) if (has(ids, c.id)) all = all && c.construction;
-    for (auto& c : curves) if (has(ids, c.id)) { c.construction = !all; c.centre = false; }
+    for (const auto& c : curves) if (has(ids, c.id) && !framedBy(c.id)) all = all && c.construction;
+    for (auto& c : curves) if (has(ids, c.id) && !framedBy(c.id)) { c.construction = !all; c.centre = false; }
 }
 void Sketch::setCentre(const std::vector<int>& ids) {
-    const auto line = [&](const SketchCurve& c) { return c.kind == CurveKind::Line && has(ids, c.id); };
+    const auto line = [&](const SketchCurve& c) { return c.kind == CurveKind::Line && has(ids, c.id) && !framedBy(c.id); };
     const bool all = std::all_of(curves.begin(), curves.end(), [&](const SketchCurve& c) { return !line(c) || c.centre; });
     for (auto& c : curves) if (line(c)) c.construction = c.centre = !all;
+}
+
+// ---- the rectangle around a text ----------------------------------------------------
+
+const SketchText* Sketch::framedBy(int id) const {
+    if (id) for (const auto& t : texts) if (t.framed()) for (size_t i = 0; i < 4; ++i) if (t.corner[i] == id || t.side[i] == id) return &t;
+    return nullptr;
+}
+std::string Sketch::setText(SketchText t, const Parameters* parameters, int* made) {
+    if (t.outline.empty()) return "These letters cannot be drawn.";
+    size_t pieces = 0;
+    for (const auto& p : t.outline) pieces += p.pieces.size();
+    if (pieces > kMostPieces) return "This text is too long.";
+    const int k = t.id ? findIndex(texts, t.id) : -1;
+    if (t.id && k < 0) return "This text does not exist any more.";
+    if (k >= 0) { // the rectangle stays; a size that comes from it holds until another one is entered
+        const SketchText& old = texts[size_t(k)];
+        t.corner = old.corner; t.side = old.side;
+        t.freeSize = old.freeSize && t.height == old.height;
+        t.freeTurn = old.freeTurn && t.angle == old.angle;
+        if (t.freeSize) t.h = old.h;
+        if (t.freeTurn) t.turn = old.turn;
+    }
+    if (const auto e = sizesOf(t, parameters); !e.empty()) return e;
+    if (!point(t.at)) return "The text needs a place.";
+    if (k < 0) {
+        t.id = m_next++;
+        t.corner = t.side = {};
+        t.freeSize = t.freeTurn = false;
+        if (made) *made = t.id;
+        texts.push_back(std::move(t));
+        return {};
+    }
+    if (!t.framed()) { texts[size_t(k)] = std::move(t); return {}; }
+    Sketch next = *this;
+    next.texts[size_t(k)] = t;
+    next.fit(t);
+    if (!next.solve({t.at}, 0.01)) return t.freeSize == texts[size_t(k)].freeSize && t.freeTurn == texts[size_t(k)].freeTurn ? "The dimensions around the text do not leave room for this." : "A dimension or constraint already decides this. Delete it first.";
+    *this = std::move(next);
+    return {};
+}
+void Sketch::fit(const SketchText& t) {
+    const Frame f(t);
+    const double w = t.turn * kPi / 180;
+    const Dot u{std::cos(w) * t.h, std::sin(w) * t.h}, v{-u.y, u.x}, low = at(t.at) - u * f.at.x - v * f.at.y;
+    const std::array<Dot, 4> q{low, low + u * f.wide, low + u * f.wide + v * f.high, low + v * f.high};
+    for (size_t i = 0; i < 4; ++i) points[size_t(pointIndex(t.corner[i]))].at = q[i];
+}
+void Sketch::frame(int textId) {
+    const int k = findIndex(texts, textId);
+    if (k < 0 || texts[size_t(k)].framed()) return;
+    SketchText& t = texts[size_t(k)];
+    for (int& id : t.corner) id = addPoint(at(t.at));
+    fit(t);
+    for (size_t i = 0; i < 4; ++i) t.side[i] = addLine(t.corner[i], t.corner[(i + 1) % 4], true);
+}
+void Sketch::settle() {
+    for (auto& t : texts) if (t.framed()) for (bool* free : {&t.freeSize, &t.freeTurn}) if (*free) {
+        const int before = freedoms();
+        *free = false;
+        if (freedoms() == before) *free = true; // the rules say it
+    }
+}
+void Sketch::readFrames() {
+    for (auto& t : texts) if (t.framed()) {
+        const Dot d = at(t.corner[1]) - at(t.corner[0]);
+        const auto write = [](double v) { char b[40]; std::snprintf(b, sizeof b, "%.6g", std::abs(v) < 1e-9 ? 0. : v); for (char& c : b) if (c == ',') c = '.'; return std::string(b); };
+        if (t.freeSize) { t.h = size(d) / Frame(t).wide; t.height = write(t.h); }
+        if (t.freeTurn) { t.turn = std::atan2(d.y, d.x) * 180 / kPi; t.angle = write(t.turn); }
+    }
 }
 
 // ---- rules -------------------------------------------------------------------------
@@ -264,6 +368,40 @@ void Sketch::equations(const std::vector<double>& x, const std::vector<double>& 
         emit(length(P(c.a) - centre) - r);
         emit(length(P(c.b) - centre) - r);
     }
+    for (const auto& t : texts) if (t.framed()) { // the rectangle keeps the shape of the letters, and the point of the text its place in it
+        const Frame f(t);
+        std::array<int, 5> at{};
+        for (size_t i = 0; i < 4; ++i) at[i] = 2 * pointIndex(t.corner[i]);
+        at[4] = 2 * pointIndex(t.at);
+        const auto X = [&](int i) { return x[size_t(at[size_t(i)])]; };
+        const auto Y = [&](int i) { return x[size_t(at[size_t(i)]) + 1]; };
+        const double dx = X(1) - X(0), dy = Y(1) - Y(0);
+        // point `i` stands at point `from` + d * u + (d turned left) * v
+        const auto stands = [&](int i, int from, double u, double v) {
+            Equation e, g;
+            e.value = X(i) - X(from) - dx * u + dy * v;
+            g.value = Y(i) - Y(from) - dy * u - dx * v;
+            const auto add = [](Equation& q, int variable, double slope) {
+                if (slope == 0) return;
+                for (auto& s : q.slope) if (s.first == variable) { s.second += slope; return; }
+                q.slope.push_back({variable, slope});
+            };
+            const int a = at[0], b = at[1], p = at[size_t(i)], o = at[size_t(from)];
+            add(e, p, 1); add(e, o, -1); add(e, b, -u); add(e, a, u); add(e, b + 1, v); add(e, a + 1, -v);
+            add(g, p + 1, 1); add(g, o + 1, -1); add(g, b + 1, -u); add(g, a + 1, u); add(g, b, -v); add(g, a, v);
+            out.push_back(std::move(e));
+            out.push_back(std::move(g));
+        };
+        stands(2, 1, 0, f.high / f.wide);
+        stands(3, 0, 0, f.high / f.wide);
+        stands(4, 0, f.at.x / f.wide, f.at.y / f.wide);
+        const double l = std::max(std::hypot(dx, dy), 1e-12), w = t.turn * kPi / 180, c = std::cos(w), s = std::sin(w);
+        if (!t.freeSize && !t.freeTurn) { // straight equations with one solution
+            out.push_back({dx - f.wide * t.h * c, {{at[0], -1}, {at[1], 1}}});
+            out.push_back({dy - f.wide * t.h * s, {{at[0] + 1, -1}, {at[1] + 1, 1}}});
+        } else if (!t.freeSize) out.push_back({l - f.wide * t.h, {{at[0], -dx / l}, {at[0] + 1, -dy / l}, {at[1], dx / l}, {at[1] + 1, dy / l}}});
+        else if (!t.freeTurn) out.push_back({c * dy - s * dx, {{at[0], s}, {at[0] + 1, -c}, {at[1], -s}, {at[1] + 1, c}}});
+    }
     for (size_t k = 0; k < rules.size(); ++k) {
         const SketchRule& r = rules[k];
         if (r.driven || r.kind == Rule::Fix) continue;
@@ -344,12 +482,38 @@ bool Sketch::solve(const std::vector<int>& held, double heldEase) {
     Sketch next = *this;
     next.take(x);
     for (const auto& c : next.curves) if (c.kind == CurveKind::Line ? size(next.at(c.b) - next.at(c.a)) < kSame : c.r < kSame) return false;
+    for (const auto& t : texts) if (t.framed()) {
+        const Dot now = t.freeTurn ? at(t.corner[1]) - at(t.corner[0]) : Dot{std::cos(t.turn * kPi / 180), std::sin(t.turn * kPi / 180)};
+        if (dot(next.at(t.corner[1]) - next.at(t.corner[0]), now) <= 0) return false;
+    }
     take(x);
+    readFrames();
     for (auto& r : rules) if (r.driven) r.value = measure(r.kind, r.items);
     return true;
 }
 
 std::string Sketch::addRule(Rule kind, std::vector<int> items, const std::string& text, Dot label, const Parameters* parameters) {
+    bool driven = false;
+    Sketch plain = *this;
+    const std::string why = plain.tryRule(kind, items, text, label, parameters, driven);
+    if (!why.empty() || driven) for (const auto& [size, turn] : {std::pair{true, false}, {false, true}, {true, true}}) {
+        Sketch other = *this;
+        bool any = false;
+        for (auto& t : other.texts) if (t.framed()) {
+            any = any || (size && !t.freeSize) || (turn && !t.freeTurn);
+            t.freeSize = t.freeSize || size;
+            t.freeTurn = t.freeTurn || turn;
+        }
+        bool still = false;
+        if (!any || !other.tryRule(kind, items, text, label, parameters, still).empty() || still) continue;
+        other.settle();
+        *this = std::move(other);
+        return {};
+    }
+    if (why.empty()) *this = std::move(plain);
+    return why;
+}
+std::string Sketch::tryRule(Rule kind, std::vector<int> items, const std::string& text, Dot label, const Parameters* parameters, bool& driven) {
     const auto rank = [&](int id) { const auto* c = curve(id); return !c ? 0 : c->kind == CurveKind::Line ? 1 : 2; };
     if (kind != Rule::Symmetric) std::stable_sort(items.begin(), items.end(), [&](int a, int b) { return rank(a) < rank(b); }); // points first
     if (!valid(kind, items)) return "This does not work with the selected items.";
@@ -381,6 +545,7 @@ std::string Sketch::addRule(Rule kind, std::vector<int> items, const std::string
         if (!isDimension(kind)) return "The other constraints already say this.";
         next.rules.back().driven = true;
     } else if (kind == Rule::Fix && next.freedoms() == before) return "This point cannot move anyway.";
+    driven = next.rules.back().driven;
     *this = std::move(next);
     return {};
 }
@@ -417,15 +582,23 @@ std::string Sketch::update(const Parameters& parameters) {
         changed = changed || std::abs(v.number - r.value) > 1e-12;
         r.value = v.number;
     }
-    for (auto& t : next.texts) if (const auto e = next.setText(t, &parameters); !e.empty()) return e;
+    for (auto& t : next.texts) {
+        const double h = t.h, turn = t.turn;
+        if (const auto e = sizesOf(t, &parameters); !e.empty()) return e;
+        changed = changed || (t.framed() && (std::abs(t.h - h) > 1e-12 || std::abs(t.turn - turn) > 1e-12));
+    }
     if (!changed) { texts = std::move(next.texts); return {}; }
     if (!next.solve()) { // in small steps, all together
-        auto written = std::move(next.texts);
+        const auto written = std::move(next.texts);
         next = *this;
-        next.texts = std::move(written);
+        for (size_t i = 0; i < texts.size(); ++i) { next.texts[i].height = written[i].height; next.texts[i].angle = written[i].angle; }
         for (int k = 1; k <= 20; ++k) {
             for (size_t i = 0; i < rules.size(); ++i) if (isDimension(rules[i].kind) && !rules[i].driven && !rules[i].text.empty())
                 next.rules[i].value = rules[i].value + (parameters.value(rules[i].text).number - rules[i].value) * k / 20;
+            for (size_t i = 0; i < texts.size(); ++i) {
+                if (!texts[i].freeSize) next.texts[i].h = texts[i].h + (written[i].h - texts[i].h) * k / 20;
+                if (!texts[i].freeTurn) next.texts[i].turn = texts[i].turn + (written[i].turn - texts[i].turn) * k / 20;
+            }
             if (!next.solve()) return "The sketch cannot have these sizes.";
         }
     }
@@ -478,7 +651,13 @@ void Sketch::drag(int id, Dot from, Dot to) {
     Sketch next = *this;
     std::vector<int> held;
     const auto move = [&](int p, Dot by) { const int i = pointIndex(p); if (i >= 0 && !points[size_t(i)].fixed) { next.points[size_t(i)].at = at(p) + by; held.push_back(p); } };
-    if (point(id)) move(id, to - at(id));
+    const auto word = std::find_if(texts.begin(), texts.end(), [&](const SketchText& t) { return t.framed() && (t.at == id || framedBy(id) == &t); });
+    if (word != texts.end()) { // all of it goes along; only what the pen holds decides where to
+        const Dot by = point(id) ? to - at(id) : to - from;
+        for (int p : {word->at, word->corner[0], word->corner[1], word->corner[2], word->corner[3]}) move(p, by);
+        const auto* c = curve(id);
+        held = c ? std::vector<int>{c->a, c->b} : std::vector<int>{id};
+    } else if (point(id)) move(id, to - at(id));
     else if (const auto* c = curve(id)) {
         if (c->kind == CurveKind::Line) { move(c->a, to - from); move(c->b, to - from); }
         else {
@@ -614,7 +793,7 @@ int Sketch::cutPoint(Dot where, int cutter) {
 
 bool Sketch::trim(int curveId, Dot near) {
     const auto* found = curve(curveId);
-    if (!found || found->fixed) return false;
+    if (!found || found->fixed || framedBy(curveId)) return false;
     const SketchCurve c = *found;
     const double end = c.kind == CurveKind::Line ? 1 : sweep(*this, c);
     const double tiny = c.kind == CurveKind::Line ? 1e-6 / size(at(c.b) - at(c.a)) : 1e-6 / c.r * 180 / kPi;
@@ -662,7 +841,7 @@ void Sketch::forgetLengths(const SketchCurve& c) {
 
 void Sketch::cut(int curveId, const std::vector<std::pair<double, double>>& keep) {
     const auto* found = curve(curveId);
-    if (!found || found->fixed) return;
+    if (!found || found->fixed || framedBy(curveId)) return;
     const SketchCurve c = *found;
     if (keep.empty()) { erase({curveId}); return; }
     const bool line = c.kind == CurveKind::Line, closed = c.kind == CurveKind::Circle;
@@ -693,6 +872,7 @@ std::string Sketch::roundCorner(int pointId, double r) {
     for (const auto& c : curves) if (uses(c, pointId)) ends.push_back(c.id);
     if (ends.size() != 2 || curve(ends[0])->kind != CurveKind::Line || curve(ends[1])->kind != CurveKind::Line) return "Select a corner between two lines.";
     if (curve(ends[0])->fixed || curve(ends[1])->fixed) return "Edges of the body cannot be changed in a sketch.";
+    if (framedBy(ends[0]) || framedBy(ends[1])) return "The rectangle around a text cannot be changed.";
     if (!(r > 0)) return "Radius must be greater than zero.";
     Sketch next = *this;
     const Dot p = at(pointId);
@@ -777,6 +957,14 @@ std::string Sketch::text() const {
     }
     // At the end, where older versions of the app do not look
     std::vector<int> hand;
+    const auto frames = [&] {
+        for (const auto& t : texts) if (t.framed()) {
+            o << "frame " << t.id << ' ' << t.freeSize << ' ' << t.freeTurn;
+            for (int id : t.corner) o << ' ' << id;
+            for (int id : t.side) o << ' ' << id;
+            o << '\n';
+        }
+    };
     for (const auto& c : curves) if (c.hand && c.id < kTextIds) hand.push_back(c.id);
     const auto drawnByHand = [&] { if (hand.empty()) return; o << "hand " << hand.size(); for (int id : hand) o << ' ' << id; o << '\n'; };
     if (texts.empty()) { drawnByHand(); return o.str(); }
@@ -800,6 +988,7 @@ std::string Sketch::text() const {
         o.precision(17);
     }
     drawnByHand();
+    frames();
     return o.str();
 }
 bool Sketch::read(const std::string& text, Sketch& out) {
@@ -889,9 +1078,27 @@ bool Sketch::read(const std::string& text, Sketch& out) {
     std::sort(ids.begin(), ids.end());
     if (std::adjacent_find(ids.begin(), ids.end()) != ids.end()) return false;
     size_t hand = 0;
-    if (in >> word && word == "hand") {
-        if (!(in >> hand) || hand > s.curves.size()) return false;
-        for (int id = 0; hand; --hand) { if (!(in >> id) || s.curveIndex(id) < 0) return false; s.curves[size_t(s.curveIndex(id))].hand = true; }
+    while (in >> word) {
+        if (word == "hand") {
+            if (!(in >> hand) || hand > s.curves.size()) return false;
+            for (int id = 0; hand; --hand) { if (!(in >> id) || s.curveIndex(id) < 0) return false; s.curves[size_t(s.curveIndex(id))].hand = true; }
+        } else if (word == "frame") {
+            int id = 0;
+            SketchText f;
+            if (!(in >> id >> f.freeSize >> f.freeTurn)) return false;
+            for (int& i : f.corner) if (!(in >> i) || !s.point(i)) return false;
+            for (int& i : f.side) if (!(in >> i)) return false;
+            const int at = findIndex(s.texts, id);
+            if (at < 0 || s.texts[size_t(at)].framed()) return false;
+            for (size_t i = 0; i < 4; ++i) { // exactly this rectangle, and no other text has it
+                const auto* c = s.curve(f.side[i]);
+                if (!c || c->kind != CurveKind::Line || c->a != f.corner[i] || c->b != f.corner[(i + 1) % 4] || s.framedBy(f.side[i]) || f.corner[i] == kOrigin || s.framedBy(f.corner[i])) return false;
+                for (size_t k = 0; k < i; ++k) if (f.corner[k] == f.corner[i]) return false;
+            }
+            auto& t = s.texts[size_t(at)];
+            if (t.outline.empty() || has({f.corner.begin(), f.corner.end()}, t.at)) return false;
+            t.corner = f.corner; t.side = f.side; t.freeSize = f.freeSize; t.freeTurn = f.freeTurn;
+        } else break; // of a later version
     }
     out = std::move(s);
     return true;

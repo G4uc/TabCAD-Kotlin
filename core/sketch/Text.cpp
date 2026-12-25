@@ -6,7 +6,6 @@
 namespace tabcad {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
-constexpr size_t kMostPieces = 5000; // their ids have to fit between two texts
 Dot turned(Dot d, double degrees) { const double w = degrees * kPi / 180, c = std::cos(w), s = std::sin(w); return {d.x * c - d.y * s, d.x * s + d.y * c}; }
 double areaOf(const std::vector<Dot>& p) { double a = 0; for (size_t i = 0; i < p.size(); ++i) a += cross(p[i] - p[0], p[(i + 1) % p.size()] - p[0]) / 2; return a; }
 bool around(const std::vector<Dot>& p, Dot q) {
@@ -28,31 +27,6 @@ Box textBox(const SketchText& t) {
     Box b{{1e300, 1e300}, {-1e300, -1e300}};
     for (const auto& path : t.outline) for (const Dot& q : sampled(path, 5e-4)) b = {{std::min(b.low.x, q.x), std::min(b.low.y, q.y)}, {std::max(b.high.x, q.x), std::max(b.high.y, q.y)}};
     return b;
-}
-
-std::string Sketch::setText(SketchText t, const Parameters* parameters, int* made) {
-    if (t.outline.empty()) return "These letters cannot be drawn.";
-    size_t pieces = 0;
-    for (const auto& p : t.outline) pieces += p.pieces.size();
-    if (pieces > kMostPieces) return "This text is too long.";
-    for (const bool high : {true, false}) {
-        const std::string& e = high ? t.height : t.angle;
-        const Value v = parameters ? parameters->value(e) : evaluate(e);
-        if (!v.ok()) return v.error;
-        if (high ? !(v.number >= 0.1 && v.number <= 10000) : !(std::abs(v.number) <= 3600)) return high ? "This height is not possible." : "This angle is not possible.";
-        (high ? t.h : t.turn) = v.number;
-    }
-    if (!point(t.at)) return "The text needs a place.";
-    if (t.id) {
-        const auto old = std::find_if(texts.begin(), texts.end(), [&](const SketchText& o) { return o.id == t.id; });
-        if (old == texts.end()) return "This text does not exist any more.";
-        *old = std::move(t);
-        return {};
-    }
-    t.id = m_next++;
-    if (made) *made = t.id;
-    texts.push_back(std::move(t));
-    return {};
 }
 
 Sketch Sketch::full() const {
