@@ -137,8 +137,13 @@ private fun Keypad(text: String, parameters: List<String>, put: (Char) -> Unit, 
                 opened?.let { (before, there) -> if (before == room) return there }
                 val far = gap * 9 // the label and the button in front of the field
                 val left = anchorBounds.left - far - popupContentSize.width
-                val x = if (left >= gap) left else (anchorBounds.right + far).coerceAtMost(windowSize.width - popupContentSize.width)
-                val there = IntOffset(x.coerceAtLeast(0), (anchorBounds.top - popupContentSize.height / 3).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
+                val right = anchorBounds.right + far
+                val last = IntOffset((windowSize.width - popupContentSize.width).coerceAtLeast(0), (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+                val there = if (left >= gap || right <= last.x) IntOffset(if (left >= gap) left else right, (anchorBounds.top - popupContentSize.height / 3).coerceIn(0, last.y))
+                else { // no room at the sides of a narrow screen, so above the field or below it
+                    val above = anchorBounds.top - gap - popupContentSize.height
+                    IntOffset(last.x, if (above >= 0) above else (anchorBounds.bottom + gap).coerceAtMost(last.y))
+                }
                 opened = room to there
                 return there
             }

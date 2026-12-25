@@ -44,7 +44,7 @@ class Library(private val resolver: ContentResolver) {
             put(MediaStore.Images.Media.RELATIVE_PATH, PICTURES)
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }) ?: return false
-        val done = runCatching { resolver.openOutputStream(uri)?.use(write) == true }.getOrDefault(false)
+        val done = runCatching { resolver.openOutputStream(uri)?.use(write) == true }.getOrElse { trace("picture not written: $it"); false }
         if (done) resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) else drop(uri)
         return done
     }

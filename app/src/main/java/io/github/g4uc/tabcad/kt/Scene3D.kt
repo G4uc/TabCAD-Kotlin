@@ -74,6 +74,8 @@ class Scene3D {
     var asking by mutableStateOf<Asking?>(null)
     /** Taps take edges of the body into the sketch. */
     var projecting by mutableStateOf(false); private set
+    /** Bodies are out of the way while a sketch is open, unless somebody wants to see them. */
+    var bodiesInSketch by mutableStateOf(false); private set
     /** The drawing changed, or the editor has something to say. */
     var onSketch: (changed: Boolean, message: String?) -> Unit = { _, _ -> }
 
@@ -189,6 +191,7 @@ class Scene3D {
         menuAt = null
         this.sketch = null
         sketchOpen = true
+        bodiesInSketch = false
         perform(Native.viewOpenSketch(handle, sketch, fingerDraws))
     }
     fun closeSketch() {
@@ -200,6 +203,12 @@ class Scene3D {
         possible = emptySet()
         perform(Native.viewCloseSketch(handle))
         ++drawing
+    }
+    fun showBodies(on: Boolean) {
+        bodiesInSketch = on
+        sketchDo(Native.SKETCH_BODIES, if (on) 1.0 else 0.0)
+        redraw()
+        trace("bodies in the sketch $on")
     }
     fun lookAtSketch() { turn?.cancel(); perform(Native.viewLookAtSketch(handle)) }
     fun drawingText() = Native.sketchText(handle)
@@ -231,6 +240,7 @@ class Scene3D {
         if (on) { Native.sketchTool(handle, 0, 0); updateSketch() }
         hint = if (on) "Tap edges of the body" else Native.sketchHint(handle)
         Native.viewPicking(handle, on)
+        redraw() // the bodies come and go
         pickable(if (on) Native.EDGES else Native.ANYTHING)
         select(emptyList())
     }

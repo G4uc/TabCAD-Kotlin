@@ -3,11 +3,11 @@ package io.github.g4uc.tabcad.kt
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.opengl.GLSurfaceView
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.widget.FrameLayout
-import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
@@ -71,18 +71,17 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
 
     /**
      * Draws the finished picture of the Render mode in small parts, so that Android never has to wait for this
-     * thread; [done] gets RGBA rows from the top, or null.
+     * thread; [done] gets whether it worked.
      */
-    fun picture(width: Int, height: Int, done: (ByteBuffer?) -> Unit) {
-        val pixels = runCatching { ByteBuffer.allocateDirect(width * height * 4) }.getOrNull() ?: return done(null)
+    fun picture(into: Bitmap, done: (Boolean) -> Unit) {
         var waited = 0
         fun next(): Unit = queueEvent {
-            val state = Native.glPicture(scene.handle, width, height, pixels)
+            val state = Native.glPicture(scene.handle, into)
             when {
                 state == 1 -> post { next() }
-                state == 2 -> post { done(pixels) }
+                state == 2 -> post { done(true) }
                 state == 3 && waited++ < 600 -> postDelayed({ next() }, 500) // the app is in the background
-                else -> post { done(null) }
+                else -> post { done(false) }
             }
         }
         next()

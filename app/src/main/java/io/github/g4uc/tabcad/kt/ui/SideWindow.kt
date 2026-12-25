@@ -39,7 +39,7 @@ fun Modifier.movesWindow(place: WindowPlace?): Modifier = if (place == null) thi
     .pointerInput(place) { detectDragGestures(onDragEnd = { place.settle() }, onDragCancel = { place.settle() }) { e, by -> e.consume(); place.move(Offset(by.x.toDp().value, by.y.toDp().value)) } }
     .pointerInput(place) { detectTapGestures(onDoubleTap = { place.settle(Offset.Zero) }) }
 
-/** Puts a window to the right, [top] below the upper edge, or where it was moved to. It never leaves the view. */
+/** Puts a window to the right, [top] below the upper edge, or where it was moved to. It never leaves the view. On a phone it begins at the bottom, so that the middle stays free. */
 @Composable
 fun SideWindow(place: WindowPlace, top: Dp, window: @Composable () -> Unit) {
     Layout({ CompositionLocalProvider(LocalWindowPlace provides place, content = window) }, Modifier.fillMaxSize()) { items, space ->
@@ -49,9 +49,10 @@ fun SideWindow(place: WindowPlace, top: Dp, window: @Composable () -> Unit) {
         layout(space.maxWidth, space.maxHeight) {
             for (it in all) {
                 val home = space.maxWidth - it.width - edge
+                val start = if (space.maxWidth < 600.dp.roundToPx()) (space.maxHeight - it.height - 60.dp.roundToPx()).coerceAtLeast(above) else above
                 val x = (home + place.shift.x.dp.roundToPx()).coerceIn(0, (space.maxWidth - it.width).coerceAtLeast(0))
-                val y = (above + place.shift.y.dp.roundToPx()).coerceIn(0, (space.maxHeight - 48.dp.roundToPx()).coerceAtLeast(0))
-                place.real = Offset((x - home).toDp().value, (y - above).toDp().value)
+                val y = (start + place.shift.y.dp.roundToPx()).coerceIn(0, (space.maxHeight - 48.dp.roundToPx()).coerceAtLeast(0))
+                place.real = Offset((x - home).toDp().value, (y - start).toDp().value)
                 it.place(x, y)
             }
         }

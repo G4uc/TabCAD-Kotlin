@@ -55,6 +55,7 @@ public:
     // The resting finger belongs to the hand without the pen: left of the pen, or right of it for left-handers.
     void setLeftHanded(bool on) { Lock l(m_mutex); m_leftHanded = on; }
     void setPicking(bool on) { Lock l(m_mutex); m_picking = on; }
+    void showBodies(bool on) { Lock l(m_mutex); m_sketchBodies = on; } // while a sketch is open; otherwise they are out of the way
     SketchEditor* editor() const { return m_editor.get(); } // null when no sketch is open
     std::vector<Mark> sketchMarks() const; // points in dp
     double dpSize() const;                 // of one dp in the plane, in millimetres
@@ -128,7 +129,7 @@ private:
     // sketch
     std::shared_ptr<SketchEditor> m_editor;
     Vec3 m_origin, m_x{1, 0, 0}, m_y{0, 1, 0};
-    bool m_fingerDraws = false, m_picking = false, m_stroke = false;
+    bool m_fingerDraws = false, m_picking = false, m_stroke = false, m_sketchBodies = false;
 
     // pen and mouse
     Vec2 m_pressAt;
