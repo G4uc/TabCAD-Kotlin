@@ -95,12 +95,12 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                     PullArrows(work)
                     MeasuredLines(work)
                     Browser(work, Modifier.padding(8.dp))
-                    CubeAndCommand(work, actions.settings)
                     NavigationBar(work, actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
                     val notice = if (work.scene.holding) "Selecting several: ${work.scene.selection.lowercase()}" else work.scene.hint
                     if (notice.isNotEmpty()) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
                         Label(notice, Modifier.padding(12.dp, 8.dp), color = if (work.scene.holding) palette.accent else palette.text, bold = work.scene.holding)
                     }
+                    CubeAndCommand(work, actions.settings) // over the others, because its window can be moved
                     AskSize(work)
                     MarkingMenu(work, actions, maxWidth.value, maxHeight.value)
                 }
