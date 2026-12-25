@@ -59,7 +59,7 @@ struct Text {
 struct Welder { // the same corner is written again for every triangle
     Triangles& to;
     double unit = 1; // mm
-    struct Hash { size_t operator()(const std::array<std::int64_t, 3>& k) const { return size_t(k[0] * 73856093 ^ k[1] * 19349663 ^ k[2] * 83492791); } };
+    struct Hash { size_t operator()(const std::array<std::int64_t, 3>& k) const { return size_t(std::uint64_t(k[0]) * 73856093u ^ std::uint64_t(k[1]) * 19349663u ^ std::uint64_t(k[2]) * 83492791u); } };
     std::unordered_map<std::array<std::int64_t, 3>, std::uint32_t, Hash> known;
     std::uint32_t point(const Point& p) {
         std::array<std::int64_t, 3> k;
