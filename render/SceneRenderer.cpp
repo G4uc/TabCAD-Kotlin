@@ -549,11 +549,12 @@ void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks&
     else if (style.grid) drawLines(whole(f), l.grid, 0.7f * density, -0.0004f, m_gridBuffer, {0, m_gridBuffer.count});
 }
 
-Studio::View SceneRenderer::studioView(const Camera& cam, Vec2 px, const StudioLook& look) const {
+Studio::View SceneRenderer::studioView(const Camera& cam, Vec2 px, const StudioLook& look, const Section& section) const {
     Studio::View v;
     v.camera = cam;
     v.px = px;
     v.look = look;
+    v.section = section;
     v.bodies = &m_bodies;
     v.faces = m_faceBuffer.vao;
     v.min = m_min;
@@ -565,7 +566,7 @@ Studio::Next SceneRenderer::drawStudio(const Camera& cam, Vec2 px, float density
     GLint target = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    const auto next = m_studio.draw(studioView(cam, px, style.studio), GLuint(target));
+    const auto next = m_studio.draw(studioView(cam, px, style.studio, style.section), GLuint(target));
     // The outlines of the selected bodies, where nothing is in front of them
     const Look& l = look(style);
     const Frame f{cam.viewProjection(px), px, cam.direction(), cam.up(), false, {}, cam.depth(), density, px.x / std::max(1.f, px.y)};
@@ -585,8 +586,8 @@ Studio::Next SceneRenderer::drawStudio(const Camera& cam, Vec2 px, float density
     }
     return next;
 }
-Studio::Made SceneRenderer::picture(const Camera& cam, const StudioLook& look, int width, int height, unsigned char* out) {
-    return m_studio.picture(studioView(cam, {float(width), float(height)}, look), width, height, out);
+Studio::Made SceneRenderer::picture(const Camera& cam, const StudioLook& look, const Section& section, int width, int height, unsigned char* out) {
+    return m_studio.picture(studioView(cam, {float(width), float(height)}, look, section), width, height, out);
 }
 
 std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radius, float density, SceneStyle style, unsigned kinds) {

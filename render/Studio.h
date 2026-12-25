@@ -7,6 +7,9 @@
 
 namespace tabcad {
 
+// Section Analysis: what lies above this plane is not shown.
+struct Section { bool on = false; Vec3 normal{0, 0, 1}; float at = 0; };
+
 // The picture of the Render mode. The first one is quick; as long as nothing moves, more light from other
 // sides and slightly moved pixels are added to it, which makes soft shadows, dark corners and smooth edges.
 // Nothing here traces rays: each step draws the part from the side of four lights and then once from the eye.
@@ -16,6 +19,7 @@ public:
         Camera camera;
         Vec2 px;
         StudioLook look;
+        Section section;
         const std::vector<MeshBody>* bodies = nullptr;
         GLuint faces = 0;      // vertex array with TriVertex
         Vec3 min, max;         // of the part
@@ -35,8 +39,10 @@ public:
 
 private:
     struct Target { GLuint fbo = 0, color = 0, depth = 0; int width = 0, height = 0; };
-    struct Surface { GLuint id = 0; GLint mvp, light, texel, to, key, sky, ground, eye, base, matter, turn, quick, size; };
+    struct Surface { GLuint id = 0; GLint mvp, light, texel, to, key, sky, ground, eye, base, matter, turn, quick, size, cut; };
     bool ready();
+    static Surface surface(const char* fragment, bool cut);
+    bool readyToCut(); // the programs that leave out what is above a section
     bool fits(Target& t, int width, int height, bool depth) const;
     static void drop(Target& t);
     void step(const View& v, Target& into, int index); // index 0: the quick one
@@ -45,8 +51,9 @@ private:
     static bool same(const View& a, const View& b);
 
     bool m_failed = false, m_float = true;
-    Surface m_body{}, m_floor{};
-    GLuint m_depth = 0, m_add = 0, m_resolve = 0, m_empty = 0, m_ground = 0, m_corners = 0;
+    Surface m_body{}, m_floor{}, m_bodyCut{};
+    GLuint m_depth = 0, m_depthCut = 0, m_add = 0, m_resolve = 0, m_empty = 0, m_ground = 0, m_corners = 0;
+    GLint m_depthCutMvp = -1, m_depthCutPlane = -1;
     GLint m_depthMvp = -1, m_resolveAspect = -1, m_resolveBack = -1, m_resolveScreen = -1, m_resolveTurned = -1;
     GLuint m_shadowFbo = 0, m_shadow = 0;
     Target m_one, m_sum;

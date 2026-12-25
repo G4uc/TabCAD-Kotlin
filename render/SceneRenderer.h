@@ -9,7 +9,6 @@
 namespace tabcad {
 
 // Only for looking: what lies above the plane is not drawn and not picked, and the cut is filled.
-struct Section { bool on = false; Vec3 normal{0, 0, 1}; float at = 0; };
 struct SceneStyle {
     bool dark = false, body = true, grid = true;
     bool endless = false;  // the grid has no border and its spacing follows the zoom
@@ -43,7 +42,7 @@ public:
     void draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane = {}, bool usedAreas = false);
     // The Render mode in place of draw()
     Studio::Next drawStudio(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style);
-    Studio::Made picture(const Camera& cam, const StudioLook& look, int width, int height, unsigned char* out);
+    Studio::Made picture(const Camera& cam, const StudioLook& look, const Section& section, int width, int height, unsigned char* out);
     void closeStudio() { m_studio.close(); }
     // The nearest edge or curve inside `radius` wins, otherwise the area or face right under the point.
     // Between edges that are close together only a tap right on one of them finds it.
@@ -70,7 +69,7 @@ private:
     void drawFlat(const Frame& f, Vec3 color, const Buffer& b, Range r, float alpha);
     void drawLines(const Frame& f, Vec3 color, float width, float bias, const Buffer& b, Range r);
     void drawWalls(const Camera& cam, const Frame& f, Vec3 color, const Buffer& faces, const std::vector<MeshBody>& bodies);
-    Studio::View studioView(const Camera& cam, Vec2 px, const StudioLook& look) const;
+    Studio::View studioView(const Camera& cam, Vec2 px, const StudioLook& look, const Section& section) const;
     void fillCut(const Camera& cam, const Frame& f);
     void drawBody(const Camera& cam, const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines, const std::vector<MeshBody>& bodies);
     void drawMarks(const Frame& f, float density, const Marks& marks, SceneStyle style);

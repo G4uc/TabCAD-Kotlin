@@ -519,7 +519,6 @@ unsigned View::pick() {
         if (wanted.empty() || m_marksRevision != m_uploaded) return 0; // the model is just changing
         camera = m_camera;
         style = m_style;
-        if (style.studio.on) style.section = {}; // it shows the whole part
     }
     unsigned change = 0;
     for (const Request& r : wanted) {
@@ -579,8 +578,9 @@ Studio::Made View::picture(int width, int height, unsigned char* out) {
     upload();
     Camera camera;
     StudioLook look;
-    { Lock l(m_mutex); camera = m_camera; look = m_style.studio; }
-    return m_renderer.picture(camera, look, width, height, out);
+    Section section;
+    { Lock l(m_mutex); camera = m_camera; look = m_style.studio; section = m_style.section; }
+    return m_renderer.picture(camera, look, section, width, height, out);
 }
 
 } // namespace tabcad

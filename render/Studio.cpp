@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <string>
 
 namespace tabcad {
 namespace {
@@ -14,10 +15,24 @@ constexpr float kQuickWeight = 3;
 const char* kDepthVert = R"(
 layout(location=0) in vec3 aPos;
 uniform mat4 uMvp;
-void main() { gl_Position = uMvp * vec4(aPos, 1.0); }
+#ifdef SECTION
+uniform vec4 uCut;
+out float vOver;
+#endif
+void main() {
+    gl_Position = uMvp * vec4(aPos, 1.0);
+#ifdef SECTION
+    vOver = dot(aPos, uCut.xyz) - uCut.w;
+#endif
+}
 )";
 const char* kDepthFrag = R"(
+#ifdef SECTION
+in float vOver;
+void main() { if (vOver > 0.001) discard; }
+#else
 void main() {}
+#endif
 )";
 
 // The place of a point in the four shadow maps changes evenly over a triangle.
@@ -30,7 +45,14 @@ uniform float uTexel; // millimetres
 out vec3 vPos;
 out vec3 vNormal;
 out vec3 vIn0; out vec3 vIn1; out vec3 vIn2; out vec3 vIn3;
+#ifdef SECTION
+uniform vec4 uCut;
+out float vOver;
+#endif
 void main() {
+#ifdef SECTION
+    vOver = dot(aPos, uCut.xyz) - uCut.w;
+#endif
     vPos = aPos;
     vNormal = aNormal;
     vec4 p = vec4(aPos + aNormal * uTexel * 1.6, 1.0);
@@ -101,7 +123,13 @@ vec3 wood(vec3 base) {
     float fibre = noise(p * vec3(6.0, 170.0, 170.0));
     return base * mix(1.05, 0.62, ring) * mix(0.88, 1.08, fibre);
 }
+#ifdef SECTION
+in float vOver;
+#endif
 void main() {
+#ifdef SECTION
+    if (vOver > 0.001) discard;
+#endif
     vec3 n = normalize(vNormal), v = normalize(uEyeAt - vPos);
     float nv = clamp(dot(n, v), 0.02, 1.0), metal = uMatter.x, rough = uMatter.y;
     vec3 base = uMatter.z == 1.0 ? wood(uBase) : uBase;
@@ -231,19 +259,29 @@ Room room(const StudioLook& look) {
 }
 } // namespace
 
+Studio::Surface Studio::surface(const char* fragment, bool cut) {
+    Surface s{};
+    const char* section = "#define SECTION\n";
+    s.id = buildProgram(kStudioVert, fragment, cut ? section : "", cut ? (std::string(section) + kLights).c_str() : kLights);
+    const auto at = [&](const char* name) { return glGetUniformLocation(s.id, name); };
+    s.mvp = at("uMvp"); s.light = at("uLight"); s.texel = at("uTexel"); s.to = at("uTo"); s.key = at("uKey"); s.sky = at("uSky"); s.ground = at("uGround");
+    s.cut = at("uCut"); s.eye = at("uEyeAt"); s.base = at("uBase"); s.matter = at("uMatter"); s.turn = at("uTurn"); s.quick = at("uQuick"); s.size = at("uSize");
+    return s;
+}
+bool Studio::readyToCut() {
+    if (!m_bodyCut.id) m_bodyCut = surface(kBodyFrag, true);
+    if (!m_depthCut) {
+        m_depthCut = buildProgram(kDepthVert, kDepthFrag, "#define SECTION\n", "#define SECTION\n");
+        m_depthCutMvp = glGetUniformLocation(m_depthCut, "uMvp");
+        m_depthCutPlane = glGetUniformLocation(m_depthCut, "uCut");
+    }
+    return m_bodyCut.id && m_depthCut;
+}
 bool Studio::ready() {
     if (m_failed) return false;
     if (m_body.id) return true;
-    const auto surface = [](const char* fragment) {
-        Surface s{};
-        s.id = buildProgram(kStudioVert, fragment, "", kLights);
-        const auto at = [&](const char* name) { return glGetUniformLocation(s.id, name); };
-        s.mvp = at("uMvp"); s.light = at("uLight"); s.texel = at("uTexel"); s.to = at("uTo"); s.key = at("uKey"); s.sky = at("uSky"); s.ground = at("uGround");
-        s.eye = at("uEyeAt"); s.base = at("uBase"); s.matter = at("uMatter"); s.turn = at("uTurn"); s.quick = at("uQuick"); s.size = at("uSize");
-        return s;
-    };
-    m_body = surface(kBodyFrag);
-    m_floor = surface(kFloorFrag);
+    m_body = surface(kBodyFrag, false);
+    m_floor = surface(kFloorFrag, false);
     m_depth = buildProgram(kDepthVert, kDepthFrag);
     m_add = buildProgram(kScreenVert, kAddFrag);
     m_resolve = buildProgram(kScreenVert, kResolveFrag);
@@ -296,7 +334,7 @@ void Studio::close() {
     glDeleteVertexArrays(1, &m_empty);
     glDeleteVertexArrays(1, &m_ground);
     glDeleteBuffers(1, &m_corners);
-    for (const GLuint p : {m_body.id, m_floor.id, m_depth, m_add, m_resolve}) glDeleteProgram(p);
+    for (const GLuint p : {m_body.id, m_floor.id, m_depth, m_add, m_resolve, m_bodyCut.id, m_depthCut}) if (p) glDeleteProgram(p);
     forget();
 }
 void Studio::drop(Target& t) {
@@ -322,9 +360,9 @@ bool Studio::fits(Target& t, int width, int height, bool depth) const {
     if (depth) {
         glGenRenderbuffers(1, &t.depth);
         glBindRenderbuffer(GL_RENDERBUFFER, t.depth);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
         glBindRenderbuffer(GL_RENDERBUFFER, 0);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.depth);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t.depth);
     }
     t.width = width;
     t.height = height;
@@ -336,12 +374,15 @@ bool Studio::fits(Target& t, int width, int height, bool depth) const {
 
 bool Studio::same(const View& a, const View& b) {
     const Camera &c = a.camera, &d = b.camera;
-    return a.content == b.content && a.look == b.look && a.px.x == b.px.x && a.px.y == b.px.y && c.yaw == d.yaw && c.pitch == d.pitch && c.halfHeight == d.halfHeight &&
+    const Section &s = a.section, &t = b.section;
+    return a.content == b.content && a.look == b.look && s.on == t.on && s.at == t.at && s.normal.x == t.normal.x && s.normal.y == t.normal.y && s.normal.z == t.normal.z && a.px.x == b.px.x && a.px.y == b.px.y && c.yaw == d.yaw && c.pitch == d.pitch && c.halfHeight == d.halfHeight &&
            c.sceneRadius == d.sceneRadius && c.target.x == d.target.x && c.target.y == d.target.y && c.target.z == d.target.z;
 }
 
 void Studio::step(const View& v, Target& into, int index) {
-    const bool quick = index == 0;
+    const bool quick = index == 0, cut = v.section.on && readyToCut();
+    const Vec3 n = v.section.normal;
+    const Surface& shape = cut ? m_bodyCut : m_body;
     const Vec3 middle = (v.min + v.max) * 0.5f;
     const float radius = std::max(1e-3f, length(v.max - v.min) / 2) * 1.02f;
 
@@ -367,7 +408,8 @@ void Studio::step(const View& v, Target& into, int index) {
     glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.5f, 2);
-    glUseProgram(m_depth);
+    glUseProgram(cut ? m_depthCut : m_depth);
+    if (cut) glUniform4f(m_depthCutPlane, n.x, n.y, n.z, v.section.at);
     glBindVertexArray(v.faces);
     const auto glass = [](const MeshBody& b) { return b.paint.material == Material::Glass; };
     for (int k = 0; k < 4; ++k) {
@@ -378,7 +420,7 @@ void Studio::step(const View& v, Target& into, int index) {
         for (int i = 0; i < 16; ++i) light[k][i] = i % 4 == 3 ? m.m[i] : m.m[i] * 0.5f + (i >= 12 ? 0.5f : 0.f); // from -1..1 to 0..1
         if (quick && k) continue;
         glViewport(k % 2 * kTile, k / 2 * kTile, kTile, kTile);
-        glUniformMatrix4fv(m_depthMvp, 1, GL_FALSE, m.m);
+        glUniformMatrix4fv(cut ? m_depthCutMvp : m_depthMvp, 1, GL_FALSE, m.m);
         for (const auto& b : *v.bodies) if (b.count && !(glass(b) && index % 3)) glDrawArrays(GL_TRIANGLES, b.first, b.count);
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
@@ -386,7 +428,7 @@ void Studio::step(const View& v, Target& into, int index) {
     glBindFramebuffer(GL_FRAMEBUFFER, into.fbo);
     glViewport(0, 0, into.width, into.height);
     glClearColor(0, 0, 0, 0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | (cut ? GL_STENCIL_BUFFER_BIT : 0));
     const Vec2 size{float(into.width), float(into.height)};
     Mat4 moved; // by a part of a pixel, so that edges become smooth
     if (!quick) { moved.m[12] = (halton(index, 5) - 0.5f) * 2 / size.x; moved.m[13] = (halton(index, 7) - 0.5f) * 2 / size.y; }
@@ -406,41 +448,91 @@ void Studio::step(const View& v, Target& into, int index) {
         glUniform1i(s.quick, quick);
         glUniform1f(s.size, radius);
     };
-    use(m_body);
+    use(shape);
+    if (cut) glUniform4f(shape.cut, n.x, n.y, n.z, v.section.at);
     const Vec3 eye = v.camera.target + v.camera.direction() * (std::max(radius, v.camera.halfHeight) * 5); // nearer than it is drawn: flat faces shine more lively
-    glUniform3f(m_body.eye, eye.x, eye.y, eye.z);
-    glUniform2f(m_body.turn, std::cos(angle), std::sin(angle));
-    const auto body = [&](const MeshBody& b) {
-        const Substance& s = substance(b.paint.material);
-        glUniform3f(m_body.base, linear(b.paint.color[0]), linear(b.paint.color[1]), linear(b.paint.color[2]));
-        glUniform3f(m_body.matter, s.metal, s.rough, b.paint.material == Material::Wood ? 1.f : glass(b) ? 2.f : 0.f);
-        glDrawArrays(GL_TRIANGLES, b.first, b.count);
-    };
-    bool clear = false;
-    for (const auto& b : *v.bodies) if (glass(b)) clear = true; else if (b.count) body(b);
-
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
-    if (v.look.floor && v.camera.direction().z > 0.02f) {
-        const float z = v.min.z - radius * 0.0005f, reach = radius * 5;
-        const TriVertex at[4] = {{{middle.x - reach, middle.y - reach, z}, {0, 0, 0}, 0}, {{middle.x + reach, middle.y - reach, z}, {0, 0, 0}, 0},
-                                 {{middle.x - reach, middle.y + reach, z}, {0, 0, 0}, 0}, {{middle.x + reach, middle.y + reach, z}, {0, 0, 0}, 0}};
-        use(m_floor);
-        glUniform3f(m_floor.eye, middle.x, middle.y, middle.z);
+    glUniform3f(shape.eye, eye.x, eye.y, eye.z);
+    glUniform2f(shape.turn, std::cos(angle), std::sin(angle));
+    // A rectangle; the points go along two of its sides
+    const auto flat = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 up) {
+        TriVertex at[4]{};
+        const Vec3 p[4] = {a, b, c, d};
+        for (int i = 0; i < 4; ++i) at[i] = {{p[i].x, p[i].y, p[i].z}, {up.x, up.y, up.z}, 0};
         glBindVertexArray(m_ground);
         glBindBuffer(GL_ARRAY_BUFFER, m_corners);
         glBufferData(GL_ARRAY_BUFFER, sizeof at, at, GL_DYNAMIC_DRAW);
         for (GLuint i = 0; i < 2; ++i) { glEnableVertexAttribArray(i); glVertexAttribPointer(i, 3, GL_FLOAT, GL_FALSE, sizeof(TriVertex), reinterpret_cast<const void*>(i ? offsetof(TriVertex, n) : offsetof(TriVertex, p))); }
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    };
+    // The plane of the section where the stencil allows it. It gets the material of the body, so that one looks at solid matter.
+    const bool fill = cut && dot(n, v.camera.direction()) > 1e-3f; // from the other side the cut is not seen
+    const auto plane = [&] {
+        const Vec3 x = unit(std::abs(n.z) > 0.9f ? cross({0, 1, 0}, n) : cross({0, 0, 1}, n)) * (radius * 1.1f), y = cross(n, x), o = middle + n * (v.section.at - dot(n, middle));
+        flat(o - x - y, o + x - y, o - x + y, o + x + y, n);
+        glBindVertexArray(v.faces);
+    };
+    const auto matter = [&](const MeshBody& b) {
+        const Substance& s = substance(b.paint.material);
+        glUniform3f(shape.base, linear(b.paint.color[0]), linear(b.paint.color[1]), linear(b.paint.color[2]));
+        glUniform3f(shape.matter, s.metal, s.rough, b.paint.material == Material::Wood ? 1.f : glass(b) ? 2.f : 0.f);
+    };
+    const auto body = [&](const MeshBody& b) { matter(b); glDrawArrays(GL_TRIANGLES, b.first, b.count); };
+    bool clear = false;
+    if (fill) { // whoever sees the inside of a wall looks into its body through the cut
+        glEnable(GL_STENCIL_TEST);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    }
+    std::vector<const MeshBody*> kinds; // one for each paint
+    for (const auto& b : *v.bodies) if (glass(b)) clear = true; else if (b.count) {
+        if (fill) {
+            const auto like = [&](const MeshBody* k) { return k->paint == b.paint; };
+            size_t i = size_t(std::find_if(kinds.begin(), kinds.end(), like) - kinds.begin());
+            if (i == kinds.size() && i < 255) kinds.push_back(&b);
+            i = std::min<size_t>(i, 254);
+            glStencilFuncSeparate(GL_FRONT, GL_ALWAYS, 0, 0xFF);
+            glStencilFuncSeparate(GL_BACK, GL_ALWAYS, GLint(i + 1), 0xFF);
+        }
+        body(b);
+    }
+    if (fill) {
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        for (size_t i = 0; i < kinds.size(); ++i) { glStencilFunc(GL_EQUAL, GLint(i + 1), 0xFF); matter(*kinds[i]); plane(); }
+        glDisable(GL_STENCIL_TEST);
+    }
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    if (v.look.floor && v.camera.direction().z > 0.02f) {
+        const float low = cut && n.z < -0.999f ? std::clamp(-v.section.at, v.min.z, v.max.z) : v.min.z; // the part stands on what is left of it
+        const float z = low - radius * 0.0005f, reach = radius * 5;
+        use(m_floor);
+        glUniform3f(m_floor.eye, middle.x, middle.y, middle.z);
+        flat({middle.x - reach, middle.y - reach, z}, {middle.x + reach, middle.y - reach, z}, {middle.x - reach, middle.y + reach, z}, {middle.x + reach, middle.y + reach, z}, {});
     }
     if (clear) { // first the walls at the back
         glBindVertexArray(v.faces);
-        glUseProgram(m_body.id);
+        glUseProgram(shape.id);
         glEnable(GL_CULL_FACE);
         for (const GLenum hidden : {GL_FRONT, GL_BACK}) { glCullFace(hidden); for (const auto& b : *v.bodies) if (glass(b) && b.count) body(b); }
         glDisable(GL_CULL_FACE);
+        if (fill) for (const auto& b : *v.bodies) if (glass(b) && b.count) { // here the look goes on through the walls: it came in through the cut where it leaves the body once more than it enters it
+            glClear(GL_STENCIL_BUFFER_BIT);
+            glEnable(GL_STENCIL_TEST);
+            glStencilFunc(GL_ALWAYS, 0, 0xFF);
+            glStencilOpSeparate(GL_BACK, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
+            glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_KEEP, GL_DECR_WRAP);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            glDisable(GL_DEPTH_TEST);
+            body(b);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glEnable(GL_DEPTH_TEST);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+            glStencilFunc(GL_NOTEQUAL, 0, 0xFF);
+            plane();
+            glDisable(GL_STENCIL_TEST);
+        }
     }
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
