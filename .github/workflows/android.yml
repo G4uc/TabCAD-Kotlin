@@ -61,7 +61,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
       - name: Build APK
-        run: TABCAD_OCCT_ROOT="$HOME/occt" gradle --no-daemon --console=plain --continue :app:assembleRelease
+        run: TABCAD_OCCT_ROOT="$HOME/occt" gradle --no-daemon --console=plain --continue :app:assembleRelease :app:lintRelease
       - name: Collect APK
         run: |
           BT="$ANDROID_SDK_ROOT/build-tools/35.0.0"
@@ -96,6 +96,14 @@ jobs:
           - { android: 14, api: '34', part: 8 }
           - { android: 14, api: '34', part: 9 }
           - { android: 14, api: '34', part: 10 }
+          - { android: 10, api: '29', part: 11 }    # the ways that differ between the versions of Android
+          - { android: 11, api: '30', part: 11 }
+          - { android: 12, api: '31', part: 11 }
+          - { android: 13, api: '33', part: 11 }
+          - { android: 15, api: '35', part: 11 }
+          - { android: 16, api: '36', part: 11 }
+          - { android: 10, api: '29', part: 12 }    # the size of a phone
+          - { android: 14, api: '34', part: 12 }
     name: emulator (Android ${{ matrix.android }}, part ${{ matrix.part }})
     steps:
       - name: Prepare test

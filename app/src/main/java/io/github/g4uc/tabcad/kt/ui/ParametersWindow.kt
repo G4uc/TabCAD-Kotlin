@@ -39,7 +39,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.g4uc.tabcad.kt.ParameterInfo
 import io.github.g4uc.tabcad.kt.Workspace
@@ -58,7 +57,7 @@ fun ParametersWindow(work: Workspace) {
     val list = work.current?.parameters.orEmpty()
     fun run(action: suspend () -> String?, done: () -> Unit = {}) { scope.launch { error = action(); if (error == null) done() } }
     // The window moves when the keyboard opens or closes, so a tap beside it must not close it.
-    Dialog(close, DialogProperties(dismissOnClickOutside = false)) {
+    ScaledDialog(close, DialogProperties(dismissOnClickOutside = false)) {
         Column(Modifier.widthIn(max = 560.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label("Parameters", Modifier.weight(1f), 17, bold = true)

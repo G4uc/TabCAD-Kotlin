@@ -51,7 +51,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
-import androidx.compose.ui.window.Dialog
 import io.github.g4uc.tabcad.kt.Choice
 import io.github.g4uc.tabcad.kt.Format
 import io.github.g4uc.tabcad.kt.Library
@@ -270,7 +269,7 @@ fun ExportWindow(work: Workspace, actions: Actions) {
     LaunchedEffect(part, quality) { check = null; check = work.printCheck(part, quality) }
     LaunchedEffect(check) { slow = false; if (check == null) { delay(4000); slow = true } }
     val called = Library.clean(name).ifEmpty { part.name }
-    Dialog(close) {
+    ScaledDialog(close) {
         Column(Modifier.widthIn(max = 480.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label("3D Print", Modifier.weight(1f), 17, bold = true)

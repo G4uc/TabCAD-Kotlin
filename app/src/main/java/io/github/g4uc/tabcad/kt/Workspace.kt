@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import androidx.annotation.RequiresApi
 import android.system.Os
 import android.system.OsConstants
 import androidx.compose.runtime.getValue
@@ -1211,6 +1213,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (!startMark.exists()) return 0
         val before = runCatching { startMark.readText().toInt() }.getOrDefault(0)
         val began = startMark.lastModified()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return before + 1 // nobody knows why it ended
         val end = runCatching {
             context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
         }.getOrNull() ?: return before + 1
@@ -1276,7 +1279,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private companion object {
         const val MAX_FILE = 200L shl 20
         const val PICTURE_SIZE = 3000 // pixels of the longer side
-        val CLOSED = setOf(
+        @get:RequiresApi(Build.VERSION_CODES.R)
+        val CLOSED get() = setOf(
             ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED,
             ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE, ApplicationExitInfo.REASON_PACKAGE_UPDATED,
         )

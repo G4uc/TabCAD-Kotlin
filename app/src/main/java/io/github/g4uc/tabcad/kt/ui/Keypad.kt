@@ -162,15 +162,18 @@ private fun Keypad(text: String, parameters: List<String>, put: (Char) -> Unit, 
             }
         }
     }
+    val density = LocalDensity.current
     Popup(place, properties = PopupProperties(focusable = false)) {
-        Column(Modifier.onGloballyPositioned { val p = it.positionOnScreen(); trace("keypad at ${p.x.toInt()} ${p.y.toInt()}") }.shadow(6.dp, Rounded).background(c.panel, Rounded).border(1.dp, c.line, Rounded).pointerInput(Unit) {}.padding(6.dp), Arrangement.spacedBy(5.dp)) {
-            // The whole expression, which is too long for the field. The line is always there, so that the keys stay where they are.
-            Box(Modifier.width(325.dp).height(24.dp).padding(horizontal = 6.dp), Alignment.CenterEnd) { Row(Modifier.horizontalScroll(rememberScrollState(), enabled = false, reverseScrolling = true)) { Label(text, size = 15) } }
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (column in COLUMNS) Column(verticalArrangement = Arrangement.spacedBy(5.dp)) { for (k in column) Key(k, if (k == '!') 97 else 46) }
-            }
-            if (parameters.isNotEmpty()) Row(Modifier.width(325.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(5.dp)) {
-                for (p in parameters) Pressable({ insert(p) }, Modifier.height(38.dp), idle = c.hover, border = c.line, hint = "Parameter $p") { Label(p, Modifier.padding(horizontal = 12.dp), 14) }
+        Scaled(density) {
+            Column(Modifier.onGloballyPositioned { val p = it.positionOnScreen(); trace("keypad at ${p.x.toInt()} ${p.y.toInt()}") }.shadow(6.dp, Rounded).background(c.panel, Rounded).border(1.dp, c.line, Rounded).pointerInput(Unit) {}.padding(6.dp), Arrangement.spacedBy(5.dp)) {
+                // The whole expression, which is too long for the field. The line is always there, so that the keys stay where they are.
+                Box(Modifier.width(325.dp).height(24.dp).padding(horizontal = 6.dp), Alignment.CenterEnd) { Row(Modifier.horizontalScroll(rememberScrollState(), enabled = false, reverseScrolling = true)) { Label(text, size = 15) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for (column in COLUMNS) Column(verticalArrangement = Arrangement.spacedBy(5.dp)) { for (k in column) Key(k, if (k == '!') 97 else 46) }
+                }
+                if (parameters.isNotEmpty()) Row(Modifier.width(325.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(5.dp)) {
+                    for (p in parameters) Pressable({ insert(p) }, Modifier.height(38.dp), idle = c.hover, border = c.line, hint = "Parameter $p") { Label(p, Modifier.padding(horizontal = 12.dp), 14) }
+                }
             }
         }
     }

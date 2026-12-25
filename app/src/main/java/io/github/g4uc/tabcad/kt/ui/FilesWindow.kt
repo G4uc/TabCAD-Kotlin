@@ -28,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.g4uc.tabcad.kt.FileWindow
 import io.github.g4uc.tabcad.kt.Library
@@ -74,7 +73,7 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
     }
 
     // The list gives way to the keyboard, so that the buttons can always be reached.
-    Dialog(close, DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    ScaledDialog(close, DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp), Alignment.Center) { Column(Modifier.widthIn(max = 560.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label(if (window.inserts) "Insert Part" else if (!window.saves) "Open" else window.output?.let { "Export ${it.title}" } ?: "Save", Modifier.weight(1f), 17, bold = true)

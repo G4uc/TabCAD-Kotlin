@@ -150,7 +150,7 @@ class Scene3D {
     }
 
     /** Opens the marking menu in the middle, for those who have no pen button. */
-    fun openMenu() { surface?.let { val d = it.resources.displayMetrics.density; menuAt = Offset(it.width / d / 2, it.height / d / 2) } }
+    fun openMenu() { surface?.let { val d = it.resources.scaledDensity(); menuAt = Offset(it.width / d / 2, it.height / d / 2) } }
 
     fun setStyle(dark: Boolean, endless: Boolean, contrast: Boolean) { this.dark = dark; this.endless = endless; this.contrast = contrast; restyle() }
     fun toggleGrid() { gridVisible = !gridVisible; restyle() }

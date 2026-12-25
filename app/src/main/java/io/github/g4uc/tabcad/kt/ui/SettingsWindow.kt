@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import io.github.g4uc.tabcad.kt.Command
 import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.Workspace
@@ -40,7 +39,7 @@ import io.github.g4uc.tabcad.kt.Workspace
 fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
     val c = LocalPalette.current
     val shape = RoundedCornerShape(6.dp)
-    Dialog(onClose) {
+    ScaledDialog(onClose) {
         Column(Modifier.widthIn(max = 520.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label("Settings", Modifier.weight(1f), 17, bold = true)

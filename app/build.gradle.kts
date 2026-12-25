@@ -11,10 +11,10 @@ android {
 
     defaultConfig {
         applicationId = "io.github.g4uc.tabcad.kt"
-        minSdk = 34 // the only version tested so far is 14
+        minSdk = 29 // the first Android that lets an app keep files in Documents without a permission
         targetSdk = 35
-        versionCode = 11
-        versionName = "4.1.0"
+        versionCode = 12
+        versionName = "4.2.0"
         externalNativeBuild {
             cmake {
                 targets += "tabcad"
@@ -23,7 +23,7 @@ android {
         }
     }
     externalNativeBuild { cmake { path = file("../CMakeLists.txt"); version = "3.22.1" } }
-    splits { abi { isEnable = true; reset(); include("arm64-v8a", "x86_64"); isUniversalApk = false } } // x86_64: emulator only
+    splits { abi { isEnable = true; reset(); include("arm64-v8a", "x86_64"); isUniversalApk = false } } // x86_64: Chromebooks and emulators
 
     buildTypes {
         release {
@@ -35,6 +35,7 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    lint { checkOnly += "NewApi"; abortOnError = true } // nothing that the oldest Android does not have
     androidResources { localeFilters += "en" }
     dependenciesInfo { includeInApk = false; includeInBundle = false }
     packaging { resources { excludes += listOf("META-INF/*.version", "kotlin/**", "DebugProbesKt.bin", "kotlin-tooling-metadata.json") } }

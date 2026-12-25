@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
@@ -94,8 +96,9 @@ private fun Hint(text: String, near: Boolean) {
     if (!visible) return
     val c = LocalPalette.current
     val drop = with(LocalDensity.current) { 34.dp.roundToPx() }
+    val density = LocalDensity.current
     Popup(Alignment.TopCenter, IntOffset(0, drop), properties = PopupProperties(focusable = false)) {
-        Label(text, Modifier.background(c.raised, Rounded).border(1.dp, c.line, Rounded).padding(8.dp, 5.dp), 12)
+        Scaled(density) { Label(text, Modifier.background(c.raised, Rounded).border(1.dp, c.line, Rounded).padding(8.dp, 5.dp), 12) }
     }
 }
 
@@ -150,6 +153,16 @@ fun Modifier.aboveKeyboard(): Modifier {
     }
 }
 
+/** Popups and dialogs are windows of their own, which know only the size that Android gives them. */
+@Composable
+fun Scaled(outside: Density, content: @Composable () -> Unit) = CompositionLocalProvider(LocalDensity provides Density(outside.density, LocalDensity.current.fontScale), content = content)
+
+@Composable
+fun ScaledDialog(onClose: () -> Unit, properties: DialogProperties = DialogProperties(), content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    Dialog(onClose, properties) { Scaled(density, content) }
+}
+
 /** Floating panel over the 3D view; touches on it never reach the model. */
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -162,10 +175,13 @@ fun MenuPopup(open: Boolean, onClose: () -> Unit, content: @Composable ColumnSco
     if (!open) return
     val c = LocalPalette.current
     val drop = with(LocalDensity.current) { 42.dp.roundToPx() }
+    val density = LocalDensity.current
     Popup(Alignment.TopStart, IntOffset(0, drop), onClose, PopupProperties(focusable = true)) {
-        Column(
-            Modifier.shadow(6.dp, Rounded).background(c.panel, Rounded).border(1.dp, c.line, Rounded).width(250.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
-            content = content)
+        Scaled(density) {
+            Column(
+                Modifier.shadow(6.dp, Rounded).background(c.panel, Rounded).border(1.dp, c.line, Rounded).width(250.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+                content = content)
+        }
     }
 }
 
@@ -183,7 +199,7 @@ fun MenuLine() = Spacer(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(
 @Composable
 fun MessageBox(text: String, onClose: () -> Unit, buttons: @Composable () -> Unit) {
     val c = LocalPalette.current
-    Dialog(onClose) {
+    ScaledDialog(onClose) {
         Column(Modifier.widthIn(max = 420.dp).background(c.panel, RoundedCornerShape(6.dp)).border(1.dp, c.line, RoundedCornerShape(6.dp)).padding(18.dp)) {
             Label(text, size = 15, lines = 8)
             Spacer(Modifier.height(16.dp))

@@ -16,11 +16,12 @@ browser and the timeline will feel familiar.
 
 - About 20 MB, no account, no ads, no telemetry, no permissions, works offline
 - Made for a pen, but everything also works with fingers only
-- Android 14 or newer on a 64-bit ARM tablet; developed on a Galaxy Tab S6 Lite
+- Android 10 or newer with a 64-bit processor; made for tablets, works on phones too. Developed on a Galaxy Tab S6 Lite
 
 ## Install
 
-1. Open the [latest release](https://github.com/G4uc/TabCAD-Kotlin/releases/latest) on the tablet and download the `.apk` file.
+1. Open the [latest release](https://github.com/G4uc/TabCAD-Kotlin/releases/latest) on the tablet and download the `.apk` file:
+   `arm64` for tablets and phones, `x86_64` only for Chromebooks and PCs with an Intel or AMD processor.
 2. Tap the download. Android asks once whether the browser may install apps.
 3. Tap Install. A newer version is installed over the old one; your files and settings stay.
 
@@ -96,7 +97,7 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 
 ## Not there yet
 
-Joints that move, and support for older Android versions, are planned. Ideas and problems are
+Joints that move are planned. Ideas and problems are
 welcome in the [issues](https://github.com/G4uc/TabCAD-Kotlin/issues); please add the version,
 which stands at the bottom of the settings.
 

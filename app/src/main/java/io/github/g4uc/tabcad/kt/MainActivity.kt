@@ -2,11 +2,13 @@ package io.github.g4uc.tabcad.kt
 
 import android.content.ClipData
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.WindowManager
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -22,6 +24,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import io.github.g4uc.tabcad.kt.ui.Actions
 import io.github.g4uc.tabcad.kt.ui.BOTTOM_HEIGHT
 import io.github.g4uc.tabcad.kt.ui.CloseAnswer
@@ -77,12 +80,13 @@ class MainActivity : ComponentActivity(), Actions {
                 MainScreen(work, this@MainActivity, paletteFor(now, contrast))
             }
         }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) // else nobody tells how high the keyboard is
         val root = RootView(this, work.scene)
         root.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(controls, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.setOnApplyWindowInsetsListener { _, insets -> // the 3D view fills the space between the bars
-            val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            val dp = resources.displayMetrics.density
+            val i = WindowInsetsCompat.toWindowInsetsCompat(insets).getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val dp = resources.scaledDensity()
             val p = view.layoutParams as FrameLayout.LayoutParams
             val top = i.top + Math.round(TOP_HEIGHT * dp)
             val bottom = i.bottom + Math.round(BOTTOM_HEIGHT * dp)
@@ -108,6 +112,7 @@ class MainActivity : ComponentActivity(), Actions {
         if (uri?.scheme == "content" && uri.authority != "$packageName.files") work.open(uri, lent = true)
     }
 
+    override fun onConfigurationChanged(now: Configuration) { super.onConfigurationChanged(now); view.requestApplyInsets() }
     override fun onResume() { super.onResume(); view.onResume() }
     override fun onPause() { view.onPause(); super.onPause() }
     override fun onStop() { work.backupNow(); super.onStop() }

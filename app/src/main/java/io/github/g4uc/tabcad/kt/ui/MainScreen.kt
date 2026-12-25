@@ -43,6 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -53,6 +55,7 @@ import io.github.g4uc.tabcad.kt.Output
 import io.github.g4uc.tabcad.kt.Part
 import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.Workspace
+import io.github.g4uc.tabcad.kt.scaledDensity
 import java.io.File
 
 /** Space above and below the 3D view, which is a separate Android view underneath. */
@@ -78,7 +81,8 @@ enum class CloseAnswer { Save, Discard, Cancel }
 
 @Composable
 fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
-    val density = LocalDensity.current
+    LocalConfiguration.current // the size of the window can change
+    val density = Density(LocalContext.current.resources.scaledDensity(), LocalDensity.current.fontScale)
     // The bars have a fixed height, so very large text settings are followed only up to here.
     CompositionLocalProvider(LocalPalette provides palette, LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.2f))) {
         val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)

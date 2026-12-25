@@ -2,6 +2,7 @@ package io.github.g4uc.tabcad.kt
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Resources
 import android.opengl.GLSurfaceView
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -13,10 +14,13 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
 
+/** Pixels for one dp. Phones and small tablets get everything a little smaller, so that the part keeps enough room. */
+fun Resources.scaledDensity() = displayMetrics.density * (configuration.smallestScreenWidthDp / 640f).coerceIn(0.75f, 1f)
+
 /** The 3D view. Draws only when something changed. */
 @SuppressLint("ViewConstructor")
 class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(context) {
-    private val density = resources.displayMetrics.density
+    private val density get() = resources.scaledDensity()
     private val pickQueued = AtomicBoolean()
     private val points = FloatArray(20)
     private val past = FloatArray(2)
