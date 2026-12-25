@@ -123,4 +123,4 @@ Linux PC with `cmake`, OpenCASCADE and Mesa.
 
 ## License
 
-GPL-3.0. TabCAD is an independent project, not affiliated with Autodesk.
+GPL-3.0. TabCAD is an independent project, not affiliated with any software company.
