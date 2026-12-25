@@ -25,7 +25,8 @@ private val AXES = listOf("a:X" to "X", "a:Y" to "Y", "a:Z" to "Z")
 private val PROFILE = Role("profile", "Profile", "Select an area or flat face", Native.AREAS or Native.FACES)
 private val JOINING = listOf("join" to "Join", "cut" to "Cut", "intersect" to "Intersect", "new" to "New Body")
 private val BODIES = Role("body", "Bodies", "Tap a body", Native.FACES)
-private val PLANE = Role("plane", "Plane", "A plane, flat face or line", Native.FACES or Native.CURVES, PLANES)
+private val PLANE = Role("plane", "Plane", "A plane, flat face or line", Native.FACES or Native.CURVES or Native.PLANES, PLANES)
+private fun flat(key: String, label: String, prompt: String = "A plane or flat face", optional: Boolean = false) = Role(key, label, prompt, Native.FACES or Native.PLANES, PLANES, optional = optional)
 private val STRAIGHT = Native.ALL and Native.AREAS.inv() // edges and lines; a round face stands for its axis
 private val COPIES = Choice("operation", "Operation", listOf("new" to "New Body", "join" to "Join"))
 private val THREADS = listOf("0" to "Automatic") + listOf("2", "2.5", "3", "4", "5", "6", "8", "10", "12", "14", "16", "18", "20", "24", "30", "36").map { it to "M$it" }
@@ -38,7 +39,7 @@ private val OPERATION = Choice("operation", "Operation", JOINING)
 /** The steps of the timeline that have a window. Keys and values are those of Document::apply() in C++. */
 enum class Kind(val id: String, val title: String, val glyph: String, val roles: List<Role>, val fields: List<Field>, val limit: String? = null) {
     Sketch("sketch", "Sketch", "sketch",
-        listOf(Role("plane", "Plane", "Select a plane or flat face", Native.FACES, PLANES)),
+        listOf(flat("plane", "Plane", "Select a plane or flat face")),
         listOf(Size("offset", "Offset", "0", 1.0, flips = true))),
     Extrude("extrude", "Extrude", "extrude", listOf(PROFILE), listOf(
         Choice("extent", "Extent", listOf("distance" to "Distance", "all" to "All")),
@@ -96,10 +97,20 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
     Combine("combine", "Combine", "combine", listOf(Role("target", "Target", "Tap the body to change", Native.FACES), Role("tool", "Tools", "Tap the other bodies", Native.FACES, adds = true)), listOf(
         Choice("operation", "Operation", listOf("join" to "Join", "cut" to "Cut", "intersect" to "Intersect")),
         Choice("keep", "Keep Tools", listOf("0" to "No", "1" to "Yes")))),
-    Split("split", "Split Body", "split", listOf(BODIES, PLANE), listOf(Size("offset", "Offset", "0", 1.0, flips = true)));
+    Split("split", "Split Body", "split", listOf(BODIES, PLANE), listOf(Size("offset", "Offset", "0", 1.0, flips = true))),
+    OffsetPlane("offsetplane", "Offset Plane", "offsetplane", listOf(flat("plane", "Plane")), listOf(Size("distance", "Distance", "10", 1.0, flips = true))),
+    AnglePlane("angleplane", "Plane at Angle", "angleplane", listOf(Role("axis", "Line", "An edge, line or axis", STRAIGHT, AXES), flat("plane", "From", "Level, or a plane", true)), listOf(
+        Size("angle", "Angle", "45", 15.0, "°", flips = true))),
+    Midplane("midplane", "Midplane", "midplane", listOf(flat("plane", "First"), flat("plane2", "Second")), emptyList()),
+    TangentPlane("tangentplane", "Tangent Plane", "tangentplane", listOf(Role("face", "Face", "A cylinder or cone", Native.FACES)), listOf(Size("angle", "Angle", "0", 15.0, "°", flips = true))),
+    Axis("axis", "Axis Along Edge", "axis", listOf(Role("axis", "Edge", "An edge, line or round face", STRAIGHT)), emptyList()),
+    CrossAxis("crossaxis", "Axis of Two Planes", "crossaxis", listOf(flat("plane", "First"), flat("plane2", "Second")), emptyList()),
+    NormalAxis("normalaxis", "Upright Axis", "normalaxis", listOf(flat("plane", "Face", "A flat face or plane")), emptyList());
 
     /** Has arrows in the view that change its sizes */
-    val pulls get() = this == Extrude || this == Move || this == Rectangular
+    val pulls get() = this == Extrude || this == Move || this == Rectangular || this == OffsetPlane
+    /** Makes a plane or an axis, no body. */
+    val constructs get() = this in OffsetPlane..NormalAxis
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } }
 }

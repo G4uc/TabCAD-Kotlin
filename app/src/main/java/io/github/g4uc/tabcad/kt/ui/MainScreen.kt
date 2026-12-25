@@ -183,6 +183,8 @@ private val IntrinsicTab = 170.dp
 private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Box, Command.Thread)
 private val PATTERN = listOf(Command.RectangularPattern, Command.CircularPattern, Command.MirrorBody)
 private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Move, Command.Combine, Command.SplitBody, Command.Parameters)
+private const val NARROW = 56 // so that all of the ribbon fits on a screen of 1333 dp
+private val CONSTRUCT = listOf(Command.OffsetPlane, Command.AnglePlane, Command.Midplane, Command.TangentPlane, Command.AxisAlong, Command.CrossAxis, Command.NormalAxis)
 private val OUTPUT = listOf(Command.Render, Command.Drawing, Command.Print)
 
 @Composable
@@ -216,25 +218,31 @@ private fun Ribbon(work: Workspace, actions: Actions) {
             }
             Row(Modifier.padding(start = 122.dp, top = 30.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Group("CREATE") {
-                    for (t in CREATE) Tool(t, work, actions)
-                    Box {
-                        var open by remember { mutableStateOf(false) }
-                        RibbonTool("pattern", "Pattern", { open = true }, PATTERN.any { it.enabled(work) }, PATTERN.any { it.lit(work) }, 62.dp)
-                        MenuPopup(open, { open = false }) { for (t in PATTERN) MenuItem(t.title, t.enabled(work)) { open = false; t.run(work, actions) } }
-                    }
+                    for (t in CREATE) Tool(t, work, actions, NARROW)
+                    ToolMenu("pattern", "Pattern", PATTERN, work, actions)
                 }
                 Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-                Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions) }
+                Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions, NARROW) }
                 Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-                Group("INSPECT") { Tool(Command.Measure, work, actions); Tool(Command.Section, work, actions) }
+                Group("CONSTRUCT") { ToolMenu("offsetplane", "Plane, Axis", CONSTRUCT, work, actions) }
+                Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
+                Group("INSPECT") { Tool(Command.Measure, work, actions, NARROW); Tool(Command.Section, work, actions, NARROW) }
             }
         }
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.line))
     }
 }
 
+/** Several commands under one button */
 @Composable
-fun Tool(command: Command, work: Workspace, actions: Actions, width: Int = 62) =
+private fun ToolMenu(glyph: String, title: String, tools: List<Command>, work: Workspace, actions: Actions) = Box {
+    var open by remember { mutableStateOf(false) }
+    RibbonTool(glyph, title, { open = true }, tools.any { it.enabled(work) }, tools.any { it.lit(work) }, NARROW.dp)
+    MenuPopup(open, { open = false }) { for (t in tools) MenuItem(t.title, t.enabled(work)) { open = false; t.run(work, actions) } }
+}
+
+@Composable
+fun Tool(command: Command, work: Workspace, actions: Actions, width: Int) =
     RibbonTool(command.glyph, command.title, { command.run(work, actions) }, command.enabled(work), command.lit(work), width.dp)
 
 @Composable

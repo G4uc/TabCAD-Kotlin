@@ -15,6 +15,9 @@ constexpr std::uint32_t kEdgeBit = 0x800000u;
 constexpr std::uint32_t kAreaBit = 0x400000u, kCurveBit = 0x200000u;
 // Corners of the body and ends of sketch curves, only for measuring
 constexpr std::uint32_t kPointBit = 0x100000u;
+// Construction planes; construction axes are among the curves
+constexpr std::uint32_t kPlaneBit = 0x080000u;
+constexpr bool isPlaneId(std::uint32_t id) { return (id & 0xF80000u) == kPlaneBit; }
 
 struct TriVertex { float p[3]; float n[3]; std::uint32_t id; };
 struct Segment { float a[3]; float b[3]; std::uint32_t id; };
@@ -29,6 +32,8 @@ struct Mesh {
     std::vector<TriVertex> areas; // sketches; first those that no later step uses
     int freeAreas = 0;            // so many of these corners
     std::vector<Segment> curves;
+    std::vector<TriVertex> planes; // construction planes,
+    std::vector<Segment> frames;   // their borders, and the axes
     std::vector<PointMark> points;
     std::vector<MeshBody> bodies; // in the order of the solids
     float min[3] = {0, 0, 0};

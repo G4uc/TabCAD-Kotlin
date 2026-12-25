@@ -18,6 +18,7 @@ object Native {
     const val AREA_BIT = 0x400000
     const val CURVE_BIT = 0x200000
     const val POINT_BIT = 0x100000
+    const val PLANE_BIT = 0x080000 // construction planes; their axes are curves
 
     // What a tap may find, as Pickable in C++
     const val FACES = 1
@@ -26,6 +27,8 @@ object Native {
     const val CURVES = 8
     const val ALL = 15
     const val POINTS = 32 // corners
+    const val PLANES = 64 // construction planes
+    const val ANYTHING = ALL or PLANES // what a tap finds without a command
     const val USED = 16 // also areas that already became a body
 
     // Kinds of files for write()

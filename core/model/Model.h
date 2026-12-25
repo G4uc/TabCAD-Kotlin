@@ -1,6 +1,7 @@
 #pragma once
 #include "Operations.h"
 #include "core/params/Expression.h"
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -8,7 +9,7 @@ namespace tabcad {
 
 // Something that a step uses, by a name that survives changes of earlier steps:
 //   f:<face>  e:<edge>  r:<sketch step>:<region key>  c:<sketch step>:<curve>
-//   p:XY p:XZ p:YZ  a:X a:Y a:Z
+//   p:XY p:XZ p:YZ  a:X a:Y a:Z  w:<step of a construction plane>:  x:<step of a construction axis>:
 struct Item {
     std::string role, name;
     gp_Pnt near; // decides when the name fits several; for regions in the plane of the sketch
@@ -19,6 +20,7 @@ struct Projection { int id = 0; Item edge; }; // the curve or point of the sketc
 struct Feature {
     int id = 0;
     std::string kind; // new body box sketch extrude revolve sweep loft shell fillet chamfer move thread mirror rectangular circular combine split
+                      // offsetplane angleplane midplane tangentplane axis crossaxis normalaxis
     std::map<std::string, std::string> values; // expressions and choices
     std::vector<Item> items;
     bool suppressed = false;
@@ -36,11 +38,18 @@ struct Step {
     std::vector<Solids> bodies;                     // and its bodies
     std::string label, error;                       // with an error the step changes nothing
     std::vector<double> numbers;                    // what its expressions gave
-    gp_Ax3 plane;                                   // sketches: where it lies,
+    gp_Ax3 plane;                                   // construction planes and sketches: where it lies,
     std::shared_ptr<const Sketch> sketch;           // the drawing with the current sizes,
     std::shared_ptr<const std::vector<Region>> regions; // and its areas
     std::vector<gp_Ax1> pulls;                      // where the arrows to pull start, and their directions
+    gp_Ax1 axis;                                    // construction axes
     bool isSketch() const { return feature->kind == "sketch"; }
+    bool isPlane() const { return ends("plane"); }
+    bool isAxis() const { return ends("axis"); }
+    bool isConstruction() const { return isPlane() || isAxis(); } // the body stays as it was
+    bool stands() const { return error.empty() && !feature->suppressed; }
+private:
+    bool ends(const char* with) const { const std::string& k = feature->kind; const std::string w = with; return k.size() >= w.size() && k.compare(k.size() - w.size(), w.size(), w) == 0; }
 };
 using StepPtr = std::shared_ptr<const Step>;
 
@@ -54,7 +63,7 @@ struct Model {
     Step compute(std::shared_ptr<const Feature> feature, size_t count) const;
     void computeFrom(size_t first, bool changed); // later steps; `changed` = something before them did
     void restore(); // sketches and numbers after reading a file; the bodies are kept
-    bool uses(size_t step, int sketchId) const;
+    bool uses(size_t step, int id) const; // the sketch, construction plane or axis
     // A new name in every expression that uses the parameter
     void rename(const std::string& from, const std::string& to);
     bool mentions(const std::string& name) const;
@@ -63,7 +72,11 @@ private:
     std::vector<double> numbers(const Feature& f) const;
     std::string label(const Feature& f, size_t count, const std::map<std::string, double>& numbers) const;
     std::string planeOf(const Item& item, const Body& body, size_t count, gp_Ax3& plane) const; // of a plane, a flat face or a line of a sketch
-    std::string locate(const Feature& f, const Body& body, Step& out) const;
+    const Step* construction(const std::string& name, size_t count) const; // null when it is gone
+    std::string locate(const Feature& f, const Body& body, size_t count, Step& out) const;
+    using AxisOf = std::function<std::string(const char* role, gp_Ax1& axis)>;
+    using Number = std::function<double(const char* key, double low, double high)>;
+    std::string construct(const Feature& f, const Body& before, size_t count, const AxisOf& axisOf, const Number& number, const std::string& problem, Step& out) const;
     std::string profiles(const Feature& f, const Body& body, size_t count, bool separate, std::vector<ProfileFace>& out) const;
 };
 

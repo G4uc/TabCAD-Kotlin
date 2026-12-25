@@ -129,7 +129,7 @@ class Scene3D {
     fun clearSelection() = perform(Native.viewClearSelection(handle))
     fun select(ids: List<Int>, others: List<Int> = emptyList()) = perform(Native.viewSelect(handle, ids.toIntArray(), others.toIntArray()))
     /** A command that takes areas may take one a second time. */
-    fun pickable(kinds: Int, adding: Boolean = false) = Native.viewPickable(handle, if (kinds != Native.ALL && kinds and Native.AREAS != 0) kinds or Native.USED else kinds, adding)
+    fun pickable(kinds: Int, adding: Boolean = false) = Native.viewPickable(handle, if (kinds != Native.ANYTHING && kinds and Native.AREAS != 0) kinds or Native.USED else kinds, adding)
     fun setLeftHanded(left: Boolean) = Native.viewHand(handle, left)
     fun touched() { turn?.cancel() }
     fun firstSize() { if (!sized) { sized = true; fit() } }
@@ -231,7 +231,7 @@ class Scene3D {
         if (on) { Native.sketchTool(handle, 0, 0); updateSketch() }
         hint = if (on) "Tap edges of the body" else Native.sketchHint(handle)
         Native.viewPicking(handle, on)
-        pickable(if (on) Native.EDGES else Native.ALL)
+        pickable(if (on) Native.EDGES else Native.ANYTHING)
         select(emptyList())
     }
     private fun updateSketch() {
@@ -255,6 +255,7 @@ class Scene3D {
     }
 
     companion object {
+        private const val ABOVE = Native.EDGE_BIT or Native.AREA_BIT or Native.CURVE_BIT or Native.POINT_BIT or Native.PLANE_BIT
         fun describe(ids: List<Int>): String {
             if (ids.isEmpty()) return "Nothing selected"
             val kinds = listOf(
@@ -262,8 +263,9 @@ class Scene3D {
                 "area" to ids.count { it and Native.AREA_BIT != 0 },
                 "curve" to ids.count { it and Native.CURVE_BIT != 0 },
                 "point" to ids.count { it and Native.POINT_BIT != 0 },
-                "face" to ids.count { it and (Native.EDGE_BIT or Native.AREA_BIT or Native.CURVE_BIT or Native.POINT_BIT) == 0 })
-            if (ids.size == 1) return kinds.first { it.second == 1 }.first.replaceFirstChar(Char::uppercase) + " ${ids[0] and 0xFFFFF}"
+                "plane" to ids.count { it and ABOVE == Native.PLANE_BIT },
+                "face" to ids.count { it and ABOVE == 0 })
+            if (ids.size == 1) return kinds.first { it.second == 1 }.first.replaceFirstChar(Char::uppercase) + " ${ids[0] and 0x7FFFF}"
             return kinds.filter { it.second > 0 }.joinToString(", ") { (name, n) -> if (n == 1) "1 $name" else "$n ${name}s" }
         }
     }

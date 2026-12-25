@@ -53,7 +53,11 @@ unsigned View::contentChanged() {
 
 // Grows the visible depth, so that nothing is cut off after the model grew or the camera moved.
 void View::include(const Mesh& mesh) {
-    const Vec3 lo{mesh.min[0], mesh.min[1], mesh.min[2]}, hi{mesh.max[0], mesh.max[1], mesh.max[2]};
+    Vec3 lo{mesh.min[0], mesh.min[1], mesh.min[2]}, hi{mesh.max[0], mesh.max[1], mesh.max[2]};
+    for (const auto& f : mesh.frames) for (const auto* p : {f.a, f.b}) {
+        lo = {std::min(lo.x, p[0]), std::min(lo.y, p[1]), std::min(lo.z, p[2])};
+        hi = {std::max(hi.x, p[0]), std::max(hi.y, p[1]), std::max(hi.z, p[2])};
+    }
     m_camera.sceneRadius = std::max(m_camera.sceneRadius, std::max(length(hi - lo) / 2, length((lo + hi) * 0.5f - m_camera.target) / 4));
 }
 
@@ -518,7 +522,7 @@ unsigned View::pick() {
         const auto look = [&](unsigned what) { return m_renderer.pick(camera, m_px, r.at * m_density, int(std::lround(r.radius * m_density)), m_density, style, what); };
         const std::uint32_t id = look(kinds);
         Request asked = r;
-        if (r.assumed && r.kind == PickKind::Select && !id && !look(PickAll)) { // beside everything: this is the end of selecting several
+        if (r.assumed && r.kind == PickKind::Select && !id && !look(PickAll | PickPlanes)) { // beside everything: this is the end of selecting several
             asked.add = false;
             Lock l(m_mutex);
             m_heldUntil = kLongAgo;

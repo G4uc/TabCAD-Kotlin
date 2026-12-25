@@ -121,7 +121,7 @@ private:
     int m_marksRevision = -1; // the model that m_marks belong to
     Request m_pick;               // where the pen hovers
     std::vector<Request> m_taps;  // each one counts, also when they come faster than the graphics chip answers
-    unsigned m_pickable = PickAll;
+    unsigned m_pickable = PickAll | PickPlanes;
     bool m_adding = false;
     Vec2 m_size{1, 1}; // dp
 

@@ -21,6 +21,7 @@ struct GridPlane { Vec3 origin, x{1, 0, 0}, y{0, 1, 0}; bool sketch = false; }; 
 // What a tap may find
 enum Pickable : unsigned { PickFaces = 1, PickEdges = 2, PickAreas = 4, PickCurves = 8, PickAll = 15,
     PickUsed = 16, // also areas that already became a body; otherwise they are neither shown nor found
+    PickPlanes = 64, // construction planes; where edges can be picked as well, a face in front of or behind one is meant
     PickPoints = 32 }; // corners, when one of their edges can be seen there
 // Highlighted items of the model, which stay visible above the preview of a command.
 struct Marks {
@@ -65,7 +66,8 @@ private:
     static void uploadLines(Buffer& b, const std::vector<Segment>& segments);
     static void pointLines(int first);
     void drawFaces(const Frame& f, Vec3 color, const Buffer& b, Range r, float alpha = 1, float bias = 0);
-    void drawAreas(const Frame& f, Vec3 color, Range r, float alpha);
+    void drawAreas(const Frame& f, Vec3 color, Range r, float alpha) { drawFlat(f, color, m_areaBuffer, r, alpha); }
+    void drawFlat(const Frame& f, Vec3 color, const Buffer& b, Range r, float alpha);
     void drawLines(const Frame& f, Vec3 color, float width, float bias, const Buffer& b, Range r);
     void drawWalls(const Camera& cam, const Frame& f, Vec3 color, const Buffer& faces, const std::vector<MeshBody>& bodies);
     Studio::View studioView(const Camera& cam, Vec2 px, const StudioLook& look) const;
@@ -76,9 +78,9 @@ private:
     static void begin(const Frame& f);
     static Frame whole(Frame f);
     Program m_faces, m_lines, m_grid, m_cutFaces, m_cutLines, m_fill; // the last three are made when they are needed
-    Buffer m_faceBuffer, m_lineBuffer, m_gridBuffer, m_previewFaces, m_previewLines, m_areaBuffer, m_curveBuffer, m_pointBuffer;
+    Buffer m_faceBuffer, m_lineBuffer, m_gridBuffer, m_previewFaces, m_previewLines, m_areaBuffer, m_curveBuffer, m_pointBuffer, m_planeBuffer, m_frameBuffer, m_previewPlanes, m_previewFrames;
     GLuint m_emptyVao = 0;
-    Ranges m_faceRanges, m_edgeRanges, m_areaRanges, m_curveRanges;
+    Ranges m_faceRanges, m_edgeRanges, m_areaRanges, m_curveRanges, m_planeRanges, m_frameRanges;
     bool m_preview = false;
     std::vector<MeshBody> m_bodies, m_previewBodies;
     Vec3 m_min, m_max;

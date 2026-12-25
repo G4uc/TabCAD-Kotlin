@@ -27,6 +27,13 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     MirrorBody("Mirror", "mirror", kind = Kind.Mirror),
     Combine("Combine", "combine", kind = Kind.Combine),
     SplitBody("Split Body", "split", kind = Kind.Split),
+    OffsetPlane("Offset Plane", "offsetplane", kind = Kind.OffsetPlane),
+    AnglePlane("Plane at Angle", "angleplane", kind = Kind.AnglePlane),
+    Midplane("Midplane", "midplane", kind = Kind.Midplane),
+    TangentPlane("Tangent Plane", "tangentplane", kind = Kind.TangentPlane),
+    AxisAlong("Axis Along Edge or Cylinder", "axis", kind = Kind.Axis),
+    CrossAxis("Axis of Two Planes", "crossaxis", kind = Kind.CrossAxis),
+    NormalAxis("Upright Axis on a Face", "normalaxis", kind = Kind.NormalAxis),
     Measure("Measure", "measure"),
     Section("Section Analysis", "section", Place.Both),
     Parameters("Parameters", "fx"),
@@ -91,7 +98,8 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
             None -> false
             Box -> part.canEdit && !part.hasBody
             Combine -> part.canEdit && part.browser.count { it.kind == "body" } > 1
-            Fillet, Chamfer, Shell, Move, Thread, RectangularPattern, CircularPattern, MirrorBody, SplitBody -> part.canEdit && part.hasBody
+            Fillet, Chamfer, Shell, Move, Thread, RectangularPattern, CircularPattern, MirrorBody, SplitBody, TangentPlane -> part.canEdit && part.hasBody
+            OffsetPlane, AnglePlane, Midplane, CrossAxis, NormalAxis, AxisAlong -> part.canEdit
             Extrude, Revolve, Sweep, Loft -> part.canEdit && (part.hasBody || part.areas > 0)
             Sketch, Parameters, Save -> part.canEdit
             Drawing -> part.canEdit && part.hasBody

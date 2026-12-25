@@ -98,6 +98,13 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
                     form.kind == Kind.Rectangular && form.picks["axis2"].isNullOrEmpty() -> Label("Direction 2 is square to the first one unless you select another.", note, 11, c.dim, lines = 2)
                     form.kind == Kind.Split -> Label("A line of a sketch cuts straight through, upright on its sketch.", note, 11, c.dim, lines = 2)
                     form.kind == Kind.Thread -> Label("Standard fits ordinary bolts and nuts. For printing use a clearance of 0.1 to 0.2 mm.", note, 11, c.dim, lines = 3)
+                    form.kind == Kind.OffsetPlane -> Label("Pull the arrow or enter the distance.", note, 11, c.dim, lines = 2)
+                    form.kind == Kind.AnglePlane -> Label("The angle is measured from level, or from the plane that you select.", note, 11, c.dim, lines = 2)
+                    form.kind == Kind.Midplane -> Label("Halfway between two parallel planes, or between two sides of a corner.", note, 11, c.dim, lines = 2)
+                    form.kind == Kind.TangentPlane -> Label("The angle turns the plane around the cylinder.", note, 11, c.dim, lines = 2)
+                    form.kind == Kind.Axis -> Label("A round face or a circle gives the axis through its center.", note, 11, c.dim, lines = 2)
+                    form.kind == Kind.CrossAxis -> Label("The line where both planes meet.", note, 11, c.dim, lines = 2)
+                    form.kind == Kind.NormalAxis -> Label("It stands on the middle of the face.", note, 11, c.dim, lines = 2)
                     form.active?.adds == true -> Label("Tap the sections one after the other.", note, 11, c.dim, lines = 2)
                     form.kind.roles.isNotEmpty() -> Label("Hold a finger on the screen to select more.", note, 11, c.dim, lines = 2)
                 }

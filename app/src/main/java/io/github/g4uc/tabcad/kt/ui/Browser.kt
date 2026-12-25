@@ -114,6 +114,7 @@ private fun ItemEntry(work: Workspace, item: BrowserItem, all: List<BrowserItem>
             }
             MenuItem("Rename…") { open = false; onRename() }
             if (item.kind != "component") MenuItem("Move to…", all.any { it.id != item.id && (it.kind == "component" || it.kind == "folder" && item.kind != "folder") }) { moving = true }
+            if (item.kind == "plane" || item.kind == "axis") MenuItem("Edit…", work.studio == null) { open = false; work.editStep(item.step) }
             if (item.kind == "sketch") MenuItem("Edit Sketch", work.studio == null) { open = false; work.editSketch(item.step) }
             if (item.kind == "folder" || item.kind == "component") MenuItem("Remove, Keep What Is Inside") { act("delete ${item.id}", "${item.name} removed") }
         }

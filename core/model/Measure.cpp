@@ -41,6 +41,12 @@ double lengthOf(const TopoDS_Edge& e) {
     const BRepAdaptor_Curve c(e);
     return GCPnts_AbscissaPoint::Length(c, 1e-6);
 }
+bool endless(const TopoDS_Shape& s) {
+    if (s.ShapeType() == TopAbs_EDGE) { const BRepAdaptor_Curve c(TopoDS::Edge(s)); return c.GetType() == GeomAbs_Line && c.LastParameter() - c.FirstParameter() > 1.9 * kEndless; }
+    if (s.ShapeType() != TopAbs_FACE) return false;
+    const BRepAdaptor_Surface f(TopoDS::Face(s));
+    return f.GetType() == GeomAbs_Plane && f.LastUParameter() - f.FirstUParameter() > 1.9 * kEndless;
+}
 double areaOf(const TopoDS_Face& f) {
     GProp_GProps p;
     BRepGProp::SurfaceProperties(f, p);
@@ -66,7 +72,7 @@ Traits look(const TopoDS_Shape& s) {
     if (s.ShapeType() == TopAbs_VERTEX) t.point = BRep_Tool::Pnt(TopoDS::Vertex(s));
     else if (s.ShapeType() == TopAbs_EDGE) {
         const BRepAdaptor_Curve c(TopoDS::Edge(s));
-        if (c.GetType() == GeomAbs_Line) t.line = gp_Lin(c.Value(c.FirstParameter()), c.Line().Direction());
+        if (c.GetType() == GeomAbs_Line) t.line = endless(s) ? c.Line() : gp_Lin(c.Value(c.FirstParameter()), c.Line().Direction());
         if (c.GetType() == GeomAbs_Circle) { t.axis = gp_Lin(c.Circle().Location(), c.Circle().Axis().Direction()); t.round = true; }
     } else {
         const BRepAdaptor_Surface f(TopoDS::Face(s));
@@ -88,6 +94,7 @@ void describe(const TopoDS_Shape& s, const std::string& number, Measured& out) {
     }
     if (s.ShapeType() == TopAbs_EDGE) {
         const BRepAdaptor_Curve c(TopoDS::Edge(s));
+        if (endless(s)) return title("Axis");
         const double angle = (c.LastParameter() - c.FirstParameter()) * kDegrees;
         const bool circle = c.GetType() == GeomAbs_Circle, whole = circle && angle > 360 - 1e-6;
         title(c.GetType() == GeomAbs_Line ? "Straight edge" : whole ? "Circle" : circle ? "Arc" : "Edge");
@@ -99,6 +106,7 @@ void describe(const TopoDS_Shape& s, const std::string& number, Measured& out) {
     const TopoDS_Face face = TopoDS::Face(s);
     const BRepAdaptor_Surface f(face);
     const auto kind = f.GetType();
+    if (endless(s)) return title("Plane");
     title(kind == GeomAbs_Plane ? "Flat face" : kind == GeomAbs_Cylinder ? "Round face" : kind == GeomAbs_Cone ? "Conical face" : kind == GeomAbs_Sphere ? "Spherical face" : "Face");
     out.rows.insert(out.rows.end(), {{"Area", text(areaOf(face), " mm²")}, {"Perimeter", mm(outlineOf(face))}});
     const double r = kind == GeomAbs_Cylinder ? f.Cylinder().Radius() : kind == GeomAbs_Sphere ? f.Sphere().Radius() : kind == GeomAbs_Torus ? f.Torus().MinorRadius() : 0;
@@ -110,11 +118,18 @@ void describe(const TopoDS_Shape& s, const std::string& number, Measured& out) {
 void between(const TopoDS_Shape& a, const TopoDS_Shape& b, Measured& out) {
     const Traits s = look(a), t = look(b);
     out.rows.push_back({"Between them", ""});
+    const auto foot = [](const gp_Lin& l, const gp_Pnt& p) { return l.Location().Translated(gp_Vec(l.Direction()) * gp_Vec(l.Location(), p).Dot(gp_Vec(l.Direction()))); };
+    const auto down = [](const gp_Pln& l, const gp_Pnt& p) { return p.Translated(gp_Vec(l.Axis().Direction()) * -gp_Vec(l.Location(), p).Dot(gp_Vec(l.Axis().Direction()))); };
     const BRepExtrema_DistShapeShape gap(a, b);
     double distance = -1;
     if (gap.IsDone() && gap.NbSolution() > 0) {
-        const gp_Pnt p = gap.PointOnShape1(1), q = gap.PointOnShape2(1);
+        gp_Pnt p = gap.PointOnShape1(1), q = gap.PointOnShape2(1);
         distance = gap.Value();
+        if (endless(a) && endless(b) && distance > 1e-6) { // parallel, or lines that pass each other: show it where the part is
+            if (s.plane && t.plane) { p = s.plane->Location(); q = down(*t.plane, p); }
+            else if (s.plane || t.plane) { const auto &l = s.plane ? t : s; const gp_Pnt on = l.line->Location(); p = on; q = down(s.plane ? *s.plane : *t.plane, on); }
+            else if (s.line->Direction().IsParallel(t.line->Direction(), 1e-7)) { p = s.line->Location(); q = foot(*t.line, p); }
+        }
         out.rows.push_back({"Distance", mm(distance)});
         if (distance > 1e-6) {
             out.lines.push_back({p, q});
@@ -128,8 +143,6 @@ void between(const TopoDS_Shape& a, const TopoDS_Shape& b, Measured& out) {
         out.rows.push_back({label, mm(v)});
         if (v > 1e-6) out.lines.push_back({p, q});
     };
-    const auto foot = [](const gp_Lin& l, const gp_Pnt& p) { return l.Location().Translated(gp_Vec(l.Direction()) * gp_Vec(l.Location(), p).Dot(gp_Vec(l.Direction()))); };
-    const auto down = [](const gp_Pln& l, const gp_Pnt& p) { return p.Translated(gp_Vec(l.Axis().Direction()) * -gp_Vec(l.Location(), p).Dot(gp_Vec(l.Axis().Direction()))); };
     const double tiny = 1e-7;
     if (s.plane && t.plane && s.plane->Axis().Direction().IsParallel(t.plane->Axis().Direction(), tiny)) {
         const gp_Pnt p = gap.IsDone() && gap.NbSolution() ? gap.PointOnShape1(1) : s.plane->Location(), q = down(*t.plane, p);
@@ -166,6 +179,7 @@ Measured measure(const std::vector<TopoDS_Shape>& items) {
             double length = 0, area = 0;
             int edges = 0, faces = 0;
             for (const auto& s : items) {
+                if (endless(s)) continue;
                 if (s.ShapeType() == TopAbs_EDGE) { length += lengthOf(TopoDS::Edge(s)); ++edges; }
                 if (s.ShapeType() == TopAbs_FACE) { area += areaOf(TopoDS::Face(s)); ++faces; }
             }

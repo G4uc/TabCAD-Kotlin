@@ -298,7 +298,7 @@ void SceneRenderer::init() {
     m_faces = build(kFaceVert, kFaceFrag);
     m_lines = build(kLineVert, kLineFrag);
     m_grid = build(kGridVert, kGridFrag);
-    for (Buffer* b : {&m_faceBuffer, &m_lineBuffer, &m_gridBuffer, &m_previewFaces, &m_previewLines, &m_areaBuffer, &m_curveBuffer, &m_pointBuffer}) {
+    for (Buffer* b : {&m_faceBuffer, &m_lineBuffer, &m_gridBuffer, &m_previewFaces, &m_previewLines, &m_areaBuffer, &m_curveBuffer, &m_pointBuffer, &m_planeBuffer, &m_frameBuffer, &m_previewPlanes, &m_previewFrames}) {
         glGenVertexArrays(1, &b->vao);
         glGenBuffers(1, &b->vbo);
     }
@@ -311,6 +311,8 @@ void SceneRenderer::setMesh(const Mesh& mesh) {
     uploadFaces(m_areaBuffer, mesh.areas);
     m_freeAreas = mesh.freeAreas;
     uploadLines(m_curveBuffer, mesh.curves);
+    uploadFaces(m_planeBuffer, mesh.planes);
+    uploadLines(m_frameBuffer, mesh.frames);
     m_points = mesh.points;
     setBodies(mesh.bodies);
     m_min = {mesh.min[0], mesh.min[1], mesh.min[2]};
@@ -330,6 +332,8 @@ void SceneRenderer::setMesh(const Mesh& mesh) {
     index(mesh.segments, m_edgeRanges);
     index(mesh.areas, m_areaRanges);
     index(mesh.curves, m_curveRanges);
+    index(mesh.planes, m_planeRanges);
+    index(mesh.frames, m_frameRanges);
 
     // Ground grid on the XY plane, about ten times the size of the part.
     const float size = std::max({std::abs(mesh.min[0]), std::abs(mesh.max[0]), std::abs(mesh.min[1]), std::abs(mesh.max[1])});
@@ -355,6 +359,8 @@ void SceneRenderer::setPreview(const Mesh* mesh) {
     m_previewBodies = mesh ? mesh->bodies : std::vector<MeshBody>();
     uploadFaces(m_previewFaces, mesh ? mesh->triangles : std::vector<TriVertex>());
     uploadLines(m_previewLines, mesh ? mesh->segments : std::vector<Segment>());
+    uploadFaces(m_previewPlanes, mesh ? mesh->planes : std::vector<TriVertex>());
+    uploadLines(m_previewFrames, mesh ? mesh->frames : std::vector<Segment>());
 }
 
 void SceneRenderer::uploadFaces(Buffer& b, const std::vector<TriVertex>& triangles) {
@@ -408,12 +414,12 @@ void SceneRenderer::drawFaces(const Frame& f, Vec3 color, const Buffer& b, Range
 SceneRenderer::Frame SceneRenderer::whole(Frame f) { f.section.on = false; return f; }
 
 // Areas of sketches: see-through, and in front of a face that they lie on
-void SceneRenderer::drawAreas(const Frame& f, Vec3 color, Range r, float alpha) {
-    if (f.ids) { drawFaces(whole(f), color, m_areaBuffer, r, 1, 0.0006f); return; }
+void SceneRenderer::drawFlat(const Frame& f, Vec3 color, const Buffer& b, Range r, float alpha) {
+    if (f.ids) { drawFaces(whole(f), color, b, r, 1, 0.0006f); return; }
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
     glDepthMask(GL_FALSE);
-    drawFaces(whole(f), color, m_areaBuffer, r, alpha, 0.0006f);
+    drawFaces(whole(f), color, b, r, alpha, 0.0006f);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 }
@@ -469,10 +475,12 @@ void SceneRenderer::drawMarks(const Frame& f, float density, const Marks& marks,
     const Look& l = look(style);
     const auto range = [](const Ranges& r, std::uint32_t id) { const auto i = r.find(id); return i == r.end() ? Range() : i->second; };
     const auto mark = [&](std::uint32_t id, Vec3 face, Vec3 edge, float width, float bias) {
+        if (id & (kCurveBit | kPlaneBit)) drawLines(whole(f), edge, width * density, bias, m_frameBuffer, range(m_frameRanges, id));
         if (id & kEdgeBit) drawLines(f, edge, width * density, bias, m_lineBuffer, range(m_edgeRanges, id));
         else if (id & kCurveBit) drawLines(whole(f), edge, width * density, bias, m_curveBuffer, range(m_curveRanges, id));
         else if (id & kAreaBit) drawAreas(f, edge, range(m_areaRanges, id), 0.45f);
         else if (id & kPointBit) { if (const int i = int(id & 0xFFFFF); i >= 1 && i <= m_pointBuffer.count) drawLines(f, edge, 9 * density, bias + 0.001f, m_pointBuffer, {i - 1, 1}); }
+        else if (isPlaneId(id)) drawFlat(f, edge, m_planeBuffer, range(m_planeRanges, id), 0.35f);
         else if (id && !m_preview) drawFaces(f, face, m_faceBuffer, range(m_faceRanges, id)); // the previewed body has other faces
     };
     const float thick = l.width * 2.4f;
@@ -529,6 +537,13 @@ void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks&
     }
     drawAreas(f, l.selected, {0, usedAreas ? m_areaBuffer.count : m_freeAreas}, 0.16f);
     drawLines(whole(f), l.selected, l.width * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
+    if (!plane.sketch) { // construction planes and axes
+        const Vec3 color = style.dark ? Vec3{0.95f, 0.68f, 0.25f} : Vec3{0.80f, 0.48f, 0.05f};
+        drawFlat(f, color, m_planeBuffer, {0, m_planeBuffer.count}, 0.14f);
+        drawLines(whole(f), color, l.width * density, 0.001f, m_frameBuffer, {0, m_frameBuffer.count});
+        drawFlat(f, l.selected, m_previewPlanes, {0, m_previewPlanes.count}, 0.3f);
+        drawLines(whole(f), l.selected, l.width * 1.4f * density, 0.0012f, m_previewFrames, {0, m_previewFrames.count});
+    }
     if (style.body) drawMarks(f, density, marks, style);
     if (plane.sketch || (style.grid && style.endless)) drawEndlessGrid(cam, f, density, l.grid, plane);
     else if (style.grid) drawLines(whole(f), l.grid, 0.7f * density, -0.0004f, m_gridBuffer, {0, m_gridBuffer.count});
@@ -612,16 +627,20 @@ std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radiu
     std::uint32_t face = 0;
     begin(f);
     drawWalls(cam, f, {}, m_faceBuffer, m_bodies); // always: they hide what is behind them
-    if (kinds & (PickAreas | PickFaces)) {
+    if (kinds & (PickAreas | PickFaces | PickPlanes)) {
         if (kinds & PickAreas) drawAreas(f, {}, {0, kinds & PickUsed ? m_areaBuffer.count : m_freeAreas}, 1);
-        unsigned char middle[4];
-        glReadPixels(radius, radius, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, middle);
-        face = idAt(middle);
+        const auto middle = [&] { unsigned char p[4]; glReadPixels(radius, radius, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p); return idAt(p); };
+        face = middle();
         if (!(face & kAreaBit) && !(kinds & PickFaces)) face = 0;
-        if (kinds & PickAreas) { begin(f); drawWalls(cam, f, {}, m_faceBuffer, m_bodies); }
+        if (kinds & PickPlanes && !(face && kinds & PickEdges)) {
+            drawFlat(f, {}, m_planeBuffer, {0, m_planeBuffer.count}, 1);
+            if (const auto id = middle(); isPlaneId(id)) face = id;
+        }
+        if (kinds & (PickAreas | PickPlanes)) { begin(f); drawWalls(cam, f, {}, m_faceBuffer, m_bodies); }
     }
     if (kinds & PickEdges) drawLines(f, {}, 2.f * density, 0.0008f, m_lineBuffer, {0, m_lineBuffer.count});
     if (kinds & PickCurves) drawLines(whole(f), {}, 2.f * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
+    if (kinds & (PickCurves | PickPlanes)) drawLines(whole(f), {}, 2.f * density, 0.001f, m_frameBuffer, {0, m_frameBuffer.count});
     std::vector<unsigned char> buf(size_t(n) * n * 4);
     glReadPixels(0, 0, n, n, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
     glEnable(GL_DITHER);
@@ -648,16 +667,18 @@ std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radiu
 
     struct Near { std::uint32_t id; int d, dx, dy; };
     std::vector<Near> lines; // the nearest point of each
+    Near border{0, radius * radius + 1, 0, 0}; // of a plane: only when there is nothing else
     for (int y = 0; y < n; ++y)
         for (int x = 0; x < n; ++x) {
             const std::uint32_t id = idAt(&buf[(size_t(y) * n + x) * 4]);
             const int dx = x - radius, dy = y - radius, d = dx * dx + dy * dy;
-            if (!(id & (kEdgeBit | kCurveBit)) || d > radius * radius) continue;
+            if (isPlaneId(id) && kinds & PickPlanes && d < border.d) border = {id, d, dx, dy};
+            if (!(id & (kEdgeBit | kCurveBit)) || d > radius * radius || (id & kCurveBit && !(kinds & PickCurves))) continue;
             const auto known = std::find_if(lines.begin(), lines.end(), [&](const Near& l) { return l.id == id; });
             if (known == lines.end()) lines.push_back({id, d, dx, dy});
             else if (d < known->d) *known = {id, d, dx, dy};
         }
-    if (lines.empty()) return face;
+    if (lines.empty()) return face ? face : border.id;
     const Near best = *std::min_element(lines.begin(), lines.end(), [](const Near& a, const Near& b) { return a.d < b.d; });
     const float sure = kSureDistance * density;
     if (face && float(best.d) > sure * sure) // between two edges the face is meant

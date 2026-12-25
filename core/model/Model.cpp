@@ -18,6 +18,7 @@
 #include <gp_Ax2.hxx>
 #include <gp_Circ.hxx>
 #include <cstdlib>
+#include <gp_Cone.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
 
@@ -133,7 +134,7 @@ int Model::nextId() const {
 }
 bool Model::uses(size_t step, int sketchId) const {
     const auto& f = *steps[step]->feature;
-    return !f.suppressed && std::any_of(f.items.begin(), f.items.end(), [&](const Item& i) { int id = 0; std::string rest; return (i.name[0] == 'r' || i.name[0] == 'c') && split(i.name, id, rest) && id == sketchId; });
+    return !f.suppressed && std::any_of(f.items.begin(), f.items.end(), [&](const Item& i) { int id = 0; std::string rest; return (i.name[0] == 'r' || i.name[0] == 'c' || i.name[0] == 'w' || i.name[0] == 'x') && split(i.name, id, rest) && id == sketchId; });
 }
 
 gp_Ax3 facePlane(const gp_Pnt& on, const gp_Dir& up) {
@@ -147,16 +148,23 @@ bool project(Sketch& s, const gp_Ax3& plane, const TopoDS_Edge& edge, int& id) {
     return lay(s, plane, edge, id);
 }
 
-std::string Model::locate(const Feature& f, const Body& body, Step& out) const {
+std::string Model::locate(const Feature& f, const Body& body, size_t count, Step& out) const {
     const auto on = f.with("plane");
     if (on.empty()) return "Select a plane or a flat face.";
     gp_Ax3 plane;
-    if (const auto e = planeOf(*on[0], body, steps.size(), plane); !e.empty()) return e == kNoFace ? "The face of this sketch does not exist any more." : e;
+    if (const auto e = planeOf(*on[0], body, count, plane); !e.empty()) return e == kNoFace ? "The face of this sketch does not exist any more." : e;
     const Value offset = parameters.value(f.value("offset", "0"));
     if (!offset.ok()) return offset.error;
     plane.SetLocation(plane.Location().Translated(gp_Vec(plane.Direction()) * offset.number));
     out.plane = plane;
     return {};
+}
+
+const Step* Model::construction(const std::string& name, size_t count) const {
+    const int at = find(std::atoi(name.c_str() + 2));
+    if (at < 0 || size_t(at) >= count) return nullptr;
+    const Step& s = *steps[size_t(at)];
+    return s.stands() && (name[0] == 'w' ? s.isPlane() : s.isAxis()) ? &s : nullptr;
 }
 
 std::string Model::planeOf(const Item& item, const Body& body, size_t count, gp_Ax3& plane) const {
@@ -165,6 +173,12 @@ std::string Model::planeOf(const Item& item, const Body& body, size_t count, gp_
     else if (name == "p:XZ") plane = gp_Ax3(gp_Pnt(), gp_Dir(0, -1, 0), gp_Dir(1, 0, 0));
     else if (name == "p:YZ") plane = gp_Ax3(gp_Pnt(), gp_Dir(1, 0, 0), gp_Dir(0, 1, 0));
     else {
+        if (name[0] == 'w') {
+            const Step* s = construction(name, count);
+            if (!s) return "The plane that this step used does not exist any more.";
+            plane = s->plane;
+            return {};
+        }
         if (name[0] == 'c') { // upright on the sketch, through a line of it
             int id = 0;
             std::string rest;
@@ -178,7 +192,8 @@ std::string Model::planeOf(const Item& item, const Body& body, size_t count, gp_
             plane = gp_Ax3(a, gp_Dir(gp_Vec(s.plane.Direction()).Crossed(gp_Vec(a, b))), gp_Dir(gp_Vec(a, b)));
             return {};
         }
-        const TopoDS_Face face = name[0] == 'f' ? findFace(body, name.substr(2), item.near) : TopoDS_Face();
+        if (name[0] != 'f') return "Select a plane, a flat face or a line of a sketch.";
+        const TopoDS_Face face = findFace(body, name.substr(2), item.near);
         ProfileFace p;
         if (face.IsNull()) return kNoFace;
         if (!profileFace(body, face, p)) return "A flat face is needed here.";
@@ -248,10 +263,120 @@ std::string Model::label(const Feature& f, size_t count, const std::map<std::str
     if (f.kind == "rectangular") return "Rectangular Pattern";
     if (f.kind == "circular") return "Circular Pattern";
     if (f.kind == "loft") return "Loft";
+    if (Step s; s.feature = std::make_shared<const Feature>(f), s.isConstruction()) {
+        int k = 1;
+        for (size_t i = 0; i < std::min(count, steps.size()); ++i) k += s.isPlane() ? steps[i]->isPlane() : steps[i]->isAxis();
+        return (s.isPlane() ? "Plane " : "Axis ") + std::to_string(k);
+    }
     if (f.kind == "shell") return format("Shell %g mm", number("thickness"));
     if (f.kind == "fillet") return format("Fillet %g mm", number("radius"));
     if (f.kind == "chamfer") return format("Chamfer %g mm", number("distance"));
     return "Unknown step";
+}
+
+// An edge can run either way; an angle around it must not depend on that
+static gp_Ax1 upwards(gp_Ax1 a) {
+    const gp_Dir d = a.Direction();
+    for (const double v : {d.Z(), d.Y(), d.X()}) if (std::abs(v) > 1e-9) { if (v < 0) a.Reverse(); break; }
+    return a;
+}
+// Planes and axes that only help to build
+std::string Model::construct(const Feature& f, const Body& before, size_t count, const AxisOf& axisOf, const Number& number, const std::string& problem, Step& out) const {
+    const auto planeAt = [&](const char* role, gp_Ax3& plane) -> std::string {
+        const auto on = f.with(role);
+        return on.empty() ? "Select a plane or a flat face." : planeOf(*on[0], before, count, plane);
+    };
+    if (f.kind == "offsetplane") {
+        gp_Ax3 plane;
+        if (const auto why = planeAt("plane", plane); !why.empty()) return why;
+        const double d = number("distance", -kMaxSize, kMaxSize);
+        if (!problem.empty()) return problem;
+        gp_Pnt start = plane.Location();
+        if (const auto on = f.with("plane"); on[0]->name[0] == 'f') start = on[0]->near.Translated(gp_Vec(plane.Direction()) * gp_Vec(on[0]->near, plane.Location()).Dot(gp_Vec(plane.Direction())));
+        out.pulls = {gp_Ax1(start, plane.Direction())};
+        plane.SetLocation(plane.Location().Translated(gp_Vec(plane.Direction()) * d));
+        out.plane = plane;
+        return {};
+    }
+    if (f.kind == "angleplane") {
+        gp_Ax1 axis;
+        if (const auto why = axisOf("axis", axis); !why.empty()) return why;
+        const double a = number("angle", -360, 360);
+        if (!problem.empty()) return problem;
+        axis = upwards(axis);
+        const gp_Dir along = axis.Direction();
+        gp_Dir from; // without an angle the plane is level, or as level as the axis allows
+        if (!f.with("plane").empty()) {
+            gp_Ax3 plane;
+            if (const auto why = planeAt("plane", plane); !why.empty()) return why;
+            const gp_Vec n = gp_Vec(plane.Direction()), flat = n - gp_Vec(along) * n.Dot(gp_Vec(along));
+            if (flat.Magnitude() < 1e-6) return "The axis must not be perpendicular to the plane.";
+            from = gp_Dir(flat);
+        } else {
+            const gp_Vec n = along.IsParallel(gp::DZ(), 1e-6) ? gp_Vec(0, -1, 0) : gp_Vec(0, 0, 1);
+            from = gp_Dir(n - gp_Vec(along) * n.Dot(gp_Vec(along)));
+        }
+        from.Rotate(axis, a * kPi / 180);
+        out.plane = gp_Ax3(axis.Location(), from, along);
+        return {};
+    }
+    if (f.kind == "tangentplane") {
+        const auto on = f.with("face");
+        if (on.empty() || on[0]->name[0] != 'f') return "Select a round face.";
+        const TopoDS_Face face = findFace(before, on[0]->name.substr(2), on[0]->near);
+        if (face.IsNull()) return kNoFace;
+        const BRepAdaptor_Surface s(face);
+        if (s.GetType() != GeomAbs_Cylinder && s.GetType() != GeomAbs_Cone) return "Select a cylinder or a cone.";
+        const double a = number("angle", -360, 360);
+        if (!problem.empty()) return problem;
+        const bool cone = s.GetType() == GeomAbs_Cone;
+        const gp_Ax3 own = cone ? s.Cone().Position() : s.Cylinder().Position();
+        const gp_Vec along(own.Direction()), x = along.IsParallel(gp_Vec(1, 0, 0), 1e-6) ? gp_Vec(0, 1, 0) : gp_Vec(1, 0, 0);
+        gp_Dir out0(x - along * x.Dot(along)); // from the axis to where the plane touches
+        out0.Rotate(upwards(gp_Ax1(gp_Pnt(), own.Direction())), a * kPi / 180);
+        const double v = (s.FirstVParameter() + s.LastVParameter()) / 2, slope = cone ? s.Cone().SemiAngle() : 0;
+        const double radius = cone ? s.Cone().RefRadius() + v * std::sin(slope) : s.Cylinder().Radius();
+        const gp_Pnt touch = own.Location().Translated(along * (v * std::cos(slope)) + gp_Vec(out0) * radius);
+        const gp_Dir up(gp_Vec(out0) * std::cos(slope) - along * std::sin(slope));
+        out.plane = facePlane(touch, radius < 0 ? up.Reversed() : up);
+        return {};
+    }
+    if (f.kind == "midplane" || f.kind == "crossaxis") {
+        gp_Ax3 a, b;
+        if (const auto why = planeAt("plane", a); !why.empty()) return why;
+        if (const auto why = planeAt("plane2", b); !why.empty()) return why;
+        const gp_Vec n(a.Direction()), m(b.Direction());
+        const bool parallel = a.Direction().IsParallel(b.Direction(), 1e-6);
+        const double low = n.Dot(gp_Vec(a.Location(), b.Location()));
+        if (parallel && std::abs(low) < 1e-7) return "Both planes are at the same place.";
+        if (parallel) {
+            if (f.kind == "crossaxis") return "These planes are parallel, so they have no line in common.";
+            a.SetLocation(a.Location().Translated(n * (low / 2)));
+            out.plane = a;
+            return {};
+        }
+        // The line that both share: from the first origin along its plane to the second plane
+        const gp_Vec line = n.Crossed(m), way = line.Crossed(n);
+        const gp_Pnt on = a.Location().Translated(way * (m.Dot(gp_Vec(a.Location(), b.Location())) / m.Dot(way)));
+        const gp_Ax1 axis(on, gp_Dir(line));
+        if (f.kind == "crossaxis") { out.axis = axis; return {}; }
+        out.plane = gp_Ax3(on, gp_Dir(n - m), axis.Direction()); // both faces look outwards, so it lies between them
+        return {};
+    }
+    if (f.kind == "normalaxis") {
+        gp_Ax3 plane;
+        if (const auto why = planeAt("plane", plane); !why.empty()) return why;
+        gp_Pnt at = plane.Location();
+        if (const auto on = f.with("plane"); on[0]->name[0] == 'f') {
+            GProp_GProps middleOfFace;
+            BRepGProp::SurfaceProperties(findFace(before, on[0]->name.substr(2), on[0]->near), middleOfFace);
+            at = middleOfFace.CentreOfMass();
+        }
+        out.axis = gp_Ax1(at, plane.Direction());
+        return {};
+    }
+    if (f.kind == "axis") return axisOf("axis", out.axis);
+    return "This step was made by a newer version.";
 }
 
 Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const {
@@ -302,6 +427,8 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
                     if (face.IsNull()) return "A face that this step used does not exist any more.";
                     for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) // no poles and seams
                         if (const auto& edge = TopoDS::Edge(e.Current()); !BRep_Tool::Degenerated(edge) && !BRep_Tool::IsClosed(edge, face)) add(edge);
+                } else if (i->name[0] == 'x') {
+                    return "Select lines, arcs or edges, not an axis.";
                 } else {
                     const TopoDS_Edge e = i->name[0] == 'e' ? findEdge(before, i->name.substr(2), i->near) : TopoDS_Edge();
                     if (e.IsNull()) return "An edge that this step used does not exist any more.";
@@ -315,7 +442,11 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             if (picked.empty()) return "Select an axis.";
             const std::string& name = picked[0]->name;
             if (name[0] == 'a') axis = gp_Ax1(gp_Pnt(), name == "a:X" ? gp_Dir(1, 0, 0) : name == "a:Y" ? gp_Dir(0, 1, 0) : gp_Dir(0, 0, 1));
-            else if (name[0] == 'f') {
+            else if (name[0] == 'x') {
+                const Step* s = construction(name, count);
+                if (!s) return "The axis that this step used does not exist any more.";
+                axis = s->axis;
+            } else if (name[0] == 'f') {
                 const TopoDS_Face face = findFace(before, name.substr(2), picked[0]->near);
                 if (face.IsNull()) return "The axis of this step does not exist any more.";
                 const BRepAdaptor_Surface s(face);
@@ -340,8 +471,12 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             if (!before.empty()) return stop("This file already has a body.");
             return {baseBody(BRepPrimAPI_MakeBox(l, w, h).Shape(), step), {}};
         }
+        if (out.isConstruction()) {
+            if (const auto why = construct(f, before, count, axisOf, number, problem, out); !why.empty()) return stop(why);
+            return {before, {}};
+        }
         if (f.kind == "sketch") {
-            if (const auto e = locate(f, before, out); !e.empty()) return stop(e);
+            if (const auto e = locate(f, before, count, out); !e.empty()) return stop(e);
             Sketch s = f.sketch;
             for (const auto& p : f.projections) {
                 int id = p.id;
@@ -534,7 +669,7 @@ void Model::computeFrom(size_t first, bool changed) {
         if (old.feature->kind == "body") continue; // its shape came from a file
         if (!changed && old.numbers == numbers(*old.feature)) continue;
         auto next = std::make_shared<const Step>(compute(old.feature, i));
-        changed = changed || !next->body.shape.IsSame(old.body.shape) || next->isSketch();
+        changed = changed || !next->body.shape.IsSame(old.body.shape) || next->isSketch() || next->isConstruction();
         steps[i] = next;
     }
 }
@@ -544,6 +679,12 @@ void Model::restore() {
         auto s = std::make_shared<Step>(*steps[i]);
         s->numbers = numbers(*s->feature);
         s->bodies = i && s->body.shape.IsSame(steps[i - 1]->body.shape) ? steps[i - 1]->bodies : solidsOf(s->body);
+        if (s->isConstruction()) {
+            const Step now = compute(s->feature, i);
+            s->plane = now.plane;
+            s->axis = now.axis;
+            s->error = now.error;
+        }
         if (s->isSketch()) {
             const Step now = compute(s->feature, i);
             s->plane = now.plane;

@@ -42,8 +42,9 @@ import kotlin.coroutines.resume
 /** One step of the timeline. */
 class StepInfo(val kind: String, val suppressed: Boolean, val visible: Boolean, val error: String, val label: String) {
     val isSketch get() = kind == Kind.Sketch.id
+    val isConstruction get() = Kind.of(kind)?.constructs == true
 }
-/** A line of the browser. [step] is where a sketch is in the timeline. */
+/** A line of the browser. [step] is where a sketch, plane or axis is in the timeline. */
 class BrowserItem(val kind: String, val id: String, val depth: Int, val visible: Boolean, val step: Int, val paint: String, val name: String)
 /** What Measure found: labels with their values, titles without one, and lines for the view. */
 class Measured(answer: Array<String>) {
@@ -333,7 +334,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     }
     fun delete(step: Int) = history(Native.DELETE, step, "Step deleted")
     fun suppress(step: Int, on: Boolean) = history(if (on) Native.SUPPRESS else Native.BRING_BACK, step, if (on) "Step suppressed" else "Step is back")
-    fun showSketch(step: Int, on: Boolean) = history(if (on) Native.SHOW else Native.HIDE, step, if (on) "Sketch shown" else "Sketch hidden")
+    fun showSketch(step: Int, on: Boolean) = history(if (on) Native.SHOW else Native.HIDE, step, (current?.steps?.getOrNull(step)?.label ?: "Sketch") + if (on) " shown" else " hidden")
 
     /** Folders, names and hidden bodies; see Document::arrange() in C++. */
     fun arrange(command: String, done: String) {
@@ -345,10 +346,10 @@ class Workspace(private val context: Context, private val settings: Settings) {
     /** A tap on an entry of the browser selects what belongs to it, for the open command as well. */
     fun browse(item: BrowserItem) {
         val part = current ?: return
-        if (sketch != null || sheet != null || measuring || sectioning || part.isMesh || studio != null && item.kind == "sketch") return
+        if (sketch != null || sheet != null || measuring || sectioning || part.isMesh || studio != null && item.step >= 0) return
         val at = part.browser.indexOf(item)
         val inside = part.browser.drop(at + 1).takeWhile { it.depth > item.depth }
-        val entries = (if (item.kind == "body" || item.kind == "sketch") listOf(item) else inside.filter { it.kind == "body" }).filter { it.visible }.map { it.id }
+        val entries = (if (item.kind == "body" || item.step >= 0) listOf(item) else inside.filter { it.kind == "body" }).filter { it.visible }.map { it.id }
         if (entries.isEmpty()) { part.say(if (item.visible) "${item.name} is empty" else "${item.name} is hidden"); return }
         launch {
             val ids = onKernel(part, null) { doc -> entries.flatMap { Native.idsOf(doc, it).toList() } } ?: return@launch
@@ -359,6 +360,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
                 f == null -> ids
                 role == null -> emptyList()
                 item.kind == "sketch" -> if (role.kinds and Native.AREAS != 0) ids.filter { it and Native.AREA_BIT != 0 } else if (role.key == "path") ids.filter { it and Native.CURVE_BIT != 0 } else emptyList()
+                item.kind == "plane" -> if (role.kinds and Native.PLANES != 0) ids else emptyList()
+                item.kind == "axis" -> if (role.key.startsWith("axis")) ids else emptyList()
                 role.key in WHOLE_BODIES -> ids
                 else -> emptyList() // it wants one face or line
             }
@@ -374,7 +377,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         }
     }
     fun showItem(item: BrowserItem) {
-        if (item.kind == "sketch") showSketch(item.step, !item.visible)
+        if (item.step >= 0) showSketch(item.step, !item.visible)
         else arrange("hide ${item.id} ${if (item.visible) 1 else 0}", if (item.visible) "${item.name} hidden" else "${item.name} shown")
     }
 
@@ -541,7 +544,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             measuring = true
             measured = null
             scene.watched = true
-            scene.pickable(Native.ALL or Native.POINTS, adding = true)
+            scene.pickable(Native.ANYTHING or Native.POINTS, adding = true)
             if (closing == null && picked.isNotEmpty()) measure(picked)
         }
     }
@@ -586,7 +589,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
                     if (part !== current || form != null || sketch != null) return@launch
                     if (part.section == null) cutAlong("XZ")
                     sectioning = true
-                    scene.pickable(Native.FACES)
+                    scene.pickable(Native.FACES or Native.PLANES)
                     scene.select(emptyList())
                 }
             }
@@ -655,6 +658,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
             if (fitting.isEmpty() && role.kinds and Native.AREAS != 0 && part.areas == 1) fitting = listOf(Native.AREA_BIT or 1) // there is no other
             if (fitting.isEmpty() && role.key == "body" && part.browser.count { it.kind == "body" } == 1) fitting = listOf(1) // any face stands for the only body
             next.picks[role.key] = fitting.map(Int::toString)
+            val other = kind.roles.getOrNull(1)
+            if (fitting.size == 2 && other?.key == "plane2") { next.picks[role.key] = listOf("${fitting[0]}"); next.picks[other.key] = listOf("${fitting[1]}") }
         }
         open(next)
         if (kind == Kind.Sketch) beginIfPicked() else advance()
@@ -703,6 +708,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         id and Native.EDGE_BIT != 0 -> Native.EDGES
         id and Native.AREA_BIT != 0 -> Native.AREAS
         id and Native.CURVE_BIT != 0 -> Native.CURVES
+        id and Native.PLANE_BIT != 0 -> Native.PLANES
         else -> Native.FACES
     }
     private fun picked(ids: List<Int>) {
@@ -765,7 +771,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             if (shown === part) { if (f.step >= 0) scene.contentChanged() else scene.previewChanged(emptyList()) }
         }
     }
-    private fun resetPicking() = scene.pickable(if (studio != null) Native.FACES else Native.ALL)
+    private fun resetPicking() = scene.pickable(if (studio != null) Native.FACES else Native.ANYTHING)
     private fun stopPreview() { wanted = false; onlySelection = false; previewJob?.cancel(); limitJob?.cancel(); waitJob?.cancel() }
 
     /**

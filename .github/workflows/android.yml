@@ -94,6 +94,7 @@ jobs:
           - { android: 14, api: '34', part: 6 }
           - { android: 14, api: '34', part: 7 }
           - { android: 14, api: '34', part: 8 }
+          - { android: 14, api: '34', part: 9 }
     name: emulator (Android ${{ matrix.android }}, part ${{ matrix.part }})
     steps:
       - name: Prepare test

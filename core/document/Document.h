@@ -167,6 +167,7 @@ private:
     std::string travel(int by);
     const Projector& projector();
     std::shared_ptr<const Mesh> mesh(const Body& body);
+    static void addConstruction(const Step& s, std::uint32_t id, const Mesh& around, Mesh& to); // as large as what is around it
     std::shared_ptr<const Mesh> printed(Quality quality);
     void refresh(bool changed = true);
 
@@ -177,7 +178,7 @@ private:
     std::string m_note;
     struct Seen { TopoDS_Shape of; std::vector<std::string> hidden; Body body; };
     mutable std::list<Seen> m_seen; // the last few
-    std::vector<Item> m_areas, m_curves; // of the sketches in the view, by id
+    std::vector<Item> m_areas, m_curves, m_planes; // of the sketches and the construction in the view, by id
     std::vector<gp_Pnt> m_points;
     Result m_last; // of the last command, so that OK after a preview costs nothing
     std::shared_ptr<Feature> m_draft; // the sketch that is open in the editor
