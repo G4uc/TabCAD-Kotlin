@@ -138,7 +138,7 @@ std::string Sketch::offset(const std::vector<int>& ids, double d, const std::str
         std::vector<double> known;
         if (!b.round()) for (double t = Bent::kSpan; t < b.end() - 1; t += Bent::kSpan) if (t > from + 1 && t < to - 1) known.push_back((t - from) / (to - from));
         const bool closed = !first;
-        const auto places = splineThrough([&](double f) { return off(from + (to - from) * f); }, known, closed, 1e-3);
+        const auto places = splineThrough([&](double f) { return off(from + (to - from) * f); }, known, closed, 3e-3); // mm
         if (places.empty()) return "This curve cannot be copied beside itself.";
         std::vector<int> p{closed ? next.addPoint(off(from)) : first};
         for (double f : places) if (f > 0 && f < 1) p.push_back(next.addPoint(off(from + (to - from) * f)));

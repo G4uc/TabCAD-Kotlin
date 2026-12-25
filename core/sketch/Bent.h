@@ -1,5 +1,6 @@
 #pragma once
 #include "Sketch.h"
+#include <cmath>
 #include <memory>
 
 namespace tabcad {
@@ -73,20 +74,37 @@ template <class F> std::vector<double> splineThrough(const F& at, std::vector<do
     std::sort(first.begin(), first.end());
     first.erase(std::unique(first.begin(), first.end(), [](double a, double b) { return b - a < 1e-9; }), first.end());
     if (closed && first.size() < 4) first = {0, 1. / 3, 2. / 3, 1};
-    for (int round = 0; round < 20; ++round) {
+    const auto missed = [&](const std::vector<double>& places) { // the middles of the pieces that are too far away
         std::vector<Dot> p;
-        for (double f : first) p.push_back(at(f));
+        for (double f : places) p.push_back(at(f));
         if (closed) p.back() = p.front();
         const Bent b(p, closed);
         std::vector<double> more;
-        for (size_t i = 0; i + 1 < first.size(); ++i) {
-            double off = 0;
-            for (double k : {.25, .5, .75}) { // the pieces do not run equally fast, so ask how far it is to the curve
-                const Dot q = at(first[i] + (first[i + 1] - first[i]) * k);
-                off = std::max(off, size(b.at(b.nearest(q)) - q));
-            }
-            if (off > tolerance) more.push_back((first[i] + first[i + 1]) / 2);
+        for (size_t i = 0; i + 1 < places.size(); ++i) for (double k : {.5, .25, .75, .125, .375, .625, .875}) { // the pieces do not run equally fast, so ask how far it is to the curve
+            const Dot q = at(places[i] + (places[i + 1] - places[i]) * k);
+            if (size(b.at(b.nearest(q)) - q) > tolerance) { more.push_back((places[i] + places[i + 1]) / 2); break; }
         }
+        return more;
+    };
+    // Evenly spread points follow a curve best, so far fewer of them do
+    std::vector<double> length;
+    double all = 0;
+    for (size_t i = 0; i + 1 < first.size(); ++i) {
+        double l = 0;
+        for (int k = 0; k < 16; ++k) l += size(at(first[i] + (first[i + 1] - first[i]) * (k + 1) / 16) - at(first[i] + (first[i + 1] - first[i]) * k / 16));
+        length.push_back(l);
+        all += l;
+    }
+    for (int n = 1; n <= 64 && all > 0; n += std::max(1, n / 4)) {
+        std::vector<double> places{first[0]};
+        for (size_t i = 0; i < length.size(); ++i) {
+            const int parts = std::max(1, int(std::ceil(length[i] * n / all - 1e-9)));
+            for (int k = 1; k <= parts; ++k) places.push_back(k == parts ? first[i + 1] : first[i] + (first[i + 1] - first[i]) * k / parts);
+        }
+        if (places.size() <= most && missed(places).empty()) return places;
+    }
+    for (int round = 0; round < 20; ++round) { // more of them only where they are needed
+        const auto more = missed(first);
         if (more.empty()) return first;
         first.insert(first.end(), more.begin(), more.end());
         std::sort(first.begin(), first.end());
