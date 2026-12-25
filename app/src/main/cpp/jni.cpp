@@ -581,6 +581,7 @@ FN(void, sketchDo)(JNIEnv*, jobject, jlong h, jint what, jdouble value) {
     case 10: e->setJoin(value != 0); break;
     case 11: e->setWay(int(value)); break;
     case 12: e->sizesDone(); break;
+    case 13: view(h).showBodies(value != 0); break;
     default: break;
     }
 }

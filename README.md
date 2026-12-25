@@ -49,6 +49,7 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 
 **Sketch**
 - Line, rectangle, circle, arc, polygon, slot, point; trim, fillet, mirror; edges of the body can be projected
+- Bodies are out of the way while you draw; *Show bodies* brings them back
 - A window with the ways to draw each shape, such as a circle by its centre, 2 or 3 points, and exact sizes to type in advance
 - Text in several fonts, to extrude or to engrave; it can be changed later
 - Construction shapes and centrelines; Revolve takes the centreline of a sketch as its axis

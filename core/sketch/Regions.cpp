@@ -196,10 +196,13 @@ std::vector<Region> findRegions(const Sketch& s) {
         std::sort(cuts.begin(), cuts.end());
         const double tiny = kJoin / (c.kind == CurveKind::Line ? std::max(size(real.at(c.b) - real.at(c.a)), 1e-9) : c.r * kPi / 180);
         cuts.erase(std::unique(cuts.begin(), cuts.end(), [&](double a, double b) { return b - a < tiny; }), cuts.end());
+        if (!closed) { if (cuts.front() < tiny) cuts.front() = 0; if (cuts.back() > end - tiny) cuts.back() = end; }
         if (closed && cuts.size() > 1 && cuts.front() + 360 - cuts.back() < tiny) cuts.pop_back();
         if (closed && cuts.empty()) cuts.push_back(0);
         if (closed) cuts.push_back(cuts.front() + 360);
-        for (size_t i = 0; i + 1 < cuts.size(); ++i) g.add({c.id, cuts[i], cuts[i + 1], along(real, c, cuts[i]), along(real, c, cuts[i + 1])});
+        // Curves that share a point meet there, even when rounding puts the end of an arc a little beside it.
+        const auto place = [&](double t) { return !closed && t == 0 ? real.at(c.a) : !closed && t == end ? real.at(c.b) : along(real, c, t); };
+        for (size_t i = 0; i + 1 < cuts.size(); ++i) g.add({c.id, cuts[i], cuts[i + 1], place(cuts[i]), place(cuts[i + 1])});
     }
     return build(g);
 }

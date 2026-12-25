@@ -15,6 +15,7 @@
 #include <TopoDS_Iterator.hxx>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <sstream>
@@ -106,6 +107,36 @@ private:
 // OpenCASCADE does not look at stream errors: after a damaged count it would keep
 // "reading" the rest of the file for hours. An exception ends that at once.
 void stopAtDamage(std::istream& in) { in.exceptions(std::ios::failbit | std::ios::badbit); }
+
+// In a BREP text every shape is made of shapes that stand before it, and refers to them with numbers that count from the
+// last one. OpenCASCADE takes a number that is not there yet as a shape without content, and crashes.
+bool refersBack(const std::string& text) {
+    std::istringstream in(text);
+    std::string line;
+    const auto next = [&] { if (!std::getline(in, line)) return false; if (!line.empty() && line.back() == '\r') line.pop_back(); return true; };
+    const auto count = [&](const char* name) { const size_t n = std::strlen(name); return line.compare(0, n, name) == 0 ? std::atoi(line.c_str() + n) : -1; };
+    int places = 0, shapes = -1;
+    while (shapes < 0) { if (!next()) return false; places = std::max(places, count("Locations ")); shapes = count("TShapes "); }
+    const auto fits = [&](const std::string& list, int before) { // pairs of a shape and its place
+        std::istringstream words(list);
+        std::string shape, place;
+        while (words >> shape && shape != "*") {
+            const int n = std::atoi(shape.c_str() + 1);
+            if (n > shapes || n < 1 || shapes - n + 1 > before) return false;
+            if (words >> place; std::atoi(place.c_str()) < 0 || std::atoi(place.c_str()) > places) return false;
+        }
+        return true;
+    };
+    for (int i = 0; i < shapes; ++i) {
+        do { if (!next()) return false; } while (line.size() != 7 || line.find_first_not_of("01") != std::string::npos); // seven switches end what the shape itself is
+        std::string list;
+        do { if (!next()) return false; list += line + " "; } while (line.find('*') == std::string::npos);
+        if (!fits(list, i)) return false;
+    }
+    std::string last;
+    while (next()) last += line + " ";
+    return fits(last, shapes);
+}
 }
 
 std::string shapeToBytes(const TopoDS_Shape& shape) {
@@ -128,6 +159,7 @@ TopoDS_Shape shapeFromBytes(const std::string& bytes) {
 }
 TopoDS_Shape shapeFromBrepText(const std::string& text) {
     try {
+        if (!refersBack(text)) return {};
         SafeSource source(text);
         std::istream in(&source);
         stopAtDamage(in);

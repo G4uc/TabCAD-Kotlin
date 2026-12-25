@@ -92,52 +92,71 @@ bool outlineOf(const Sketch& t, const Want& want, const Box& where, std::vector<
 // Puts the new outlines in place of the curves `old`. Curves that stay whole keep their ids. Curves of `t` that
 // are not in `old` are new ones. The first shape gets the number `ink`.
 void replace(Sketch& s, const Sketch& t, const std::vector<int>& old, const std::vector<Region>& shapes, int ink, std::vector<std::pair<int, int>>* made) {
-    struct Spot { Dot at; int id; };
-    std::vector<Spot> spots;
     std::map<int, int> centres;
-    std::vector<int> kept;
-    const auto pointAt = [&](Dot p, int own) {
-        for (const auto& x : spots) if (size(x.at - p) < 2 * kSame) return x.id;
-        spots.push_back({p, own ? own : s.addPoint(p)});
-        return spots.back().id;
-    };
+    std::vector<int> kept, taken;
     const auto isWhole = [&](const Piece& p) {
         const auto& c = *t.curve(p.curve);
         return has(old, p.curve) && std::abs(std::abs(p.to - p.from) - whole(t, c)) * perUnit(t, c) < kSame;
     };
+    const auto isRound = [&](const Piece& p) { return t.curve(p.curve)->kind == CurveKind::Circle && std::abs(p.to - p.from) > 360 - 1e-6; };
+    const auto isShort = [&](const Piece& p) { return std::abs(p.to - p.from) * perUnit(t, *t.curve(p.curve)) < 2 * kSame; }; // too short to be seen
+    // The point that a curve has at one end of its piece already
+    const auto own = [&](const Piece& p, bool start) {
+        const auto& c = *t.curve(p.curve);
+        if (!has(old, p.curve) || c.kind == CurveKind::Circle) return 0;
+        const double at = start ? p.from : p.to, tiny = kSame / perUnit(t, c);
+        return at < tiny ? c.a : at > whole(t, c) - tiny ? c.b : 0;
+    };
     int number = ink;
     std::vector<int> numbers;
     for (size_t i = 0; i < shapes.size(); ++i) { numbers.push_back(number); if (i && made) made->push_back({number, ink}); number = i ? number + 1 : std::max(nextInk(s), nextInk(t)); }
-    for (int pass = 0; pass < 2; ++pass) for (size_t i = 0; i < shapes.size(); ++i) { // the ends of whole curves are there already
-        std::vector<const Loop*> loops{&shapes[i].outer};
-        for (const auto& h : shapes[i].holes) loops.push_back(&h);
-        for (const Loop* l : loops) for (const auto& p : *l) {
-            if (isWhole(p) == bool(pass)) continue;
-            const SketchCurve c = *t.curve(p.curve);
-            const bool known = has(old, p.curve);
-            if (!pass) {
-                auto& k = *std::find_if(s.curves.begin(), s.curves.end(), [&](const SketchCurve& x) { return x.id == p.curve; });
-                k.ink = numbers[i];
-                if (k.kind != CurveKind::Circle) { const int a = pointAt(t.at(c.a), c.a), b = pointAt(t.at(c.b), c.b); k.a = a; k.b = b; }
-                kept.push_back(p.curve);
-                continue;
-            }
-            const auto centre = [&] {
-                if (known) return c.c;
-                int& id = centres[p.curve];
-                if (!id) id = s.addPoint(t.at(c.c));
-                return id;
-            };
-            if (c.kind == CurveKind::Circle && std::abs(p.to - p.from) > 360 - 1e-6) s.addCircle(centre(), c.r);
-            else {
-                const bool forward = p.to > p.from;
-                const double low = std::min(p.from, p.to), high = std::max(p.from, p.to), tiny = kSame / perUnit(t, c);
-                const int a = pointAt(forward ? p.a : p.b, known && c.a && low < tiny ? c.a : 0), b = pointAt(forward ? p.b : p.a, known && c.b && high > whole(t, c) - tiny ? c.b : 0);
-                if (a == b) continue; // too short to be seen
-                if (c.kind == CurveKind::Line) s.addLine(a, b); else s.addArc(centre(), a, b);
-            }
-            s.curves.back().ink = numbers[i];
+    struct Part { Piece p; int ink; int a = 0, b = 0; };
+    std::vector<Part> parts;
+    std::vector<std::pair<size_t, size_t>> rings;
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        const auto ring = [&](const Loop& l) {
+            const size_t first = parts.size();
+            for (const auto& p : l) if (isRound(p) || !isShort(p)) parts.push_back({p, numbers[i]});
+            if (parts.size() > first) rings.push_back({first, parts.size()});
+        };
+        ring(shapes[i].outer);
+        for (const auto& h : shapes[i].holes) ring(h);
+    }
+    // Every joint has a point of its own, also where an outline touches itself or another one: four ends at one point
+    // would leave open how they go on. First come the ends of whole curves, which are there already.
+    for (int pass = 0; pass < 3; ++pass) for (const auto& [from, to] : rings) for (size_t i = from; i < to; ++i) {
+        Part &u = parts[i], &v = parts[i + 1 < to ? i + 1 : from];
+        if (u.b || isRound(u.p)) continue;
+        int id = 0;
+        if (pass == 2) id = s.addPoint(u.p.b);
+        else for (const auto& [p, start] : {std::pair{&u.p, false}, std::pair{&v.p, true}})
+            if (const int k = pass || isWhole(*p) ? own(*p, start) : 0; !id && k && !has(taken, k)) id = k;
+        if (!id) continue;
+        taken.push_back(id);
+        u.b = v.a = id;
+    }
+    for (const auto& q : parts) {
+        const SketchCurve c = *t.curve(q.p.curve);
+        const bool known = has(old, c.id), forward = q.p.to > q.p.from;
+        const int a = forward ? q.a : q.b, b = forward ? q.b : q.a;
+        if (isWhole(q.p)) {
+            auto& k = *std::find_if(s.curves.begin(), s.curves.end(), [&](const SketchCurve& x) { return x.id == c.id; });
+            k.ink = q.ink;
+            if (k.kind != CurveKind::Circle) { k.a = a; k.b = b; }
+            kept.push_back(c.id);
+            continue;
         }
+        const auto centre = [&] {
+            if (known) return c.c;
+            int& id = centres[c.id];
+            if (!id) id = s.addPoint(t.at(c.c));
+            return id;
+        };
+        if (isRound(q.p)) s.addCircle(centre(), c.r);
+        else if (a == b) continue;
+        else if (c.kind == CurveKind::Line) s.addLine(a, b);
+        else s.addArc(centre(), a, b);
+        s.curves.back().ink = q.ink;
     }
     std::vector<int> gone;
     for (int id : old) if (!has(kept, id)) gone.push_back(id);
