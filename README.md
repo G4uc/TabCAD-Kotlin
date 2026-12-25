@@ -51,31 +51,33 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 - Line, rectangle, circle, arc, polygon, slot, point; trim, fillet, mirror; edges of the body can be projected
 - Bodies are out of the way while you draw; *Show bodies* brings them back
 - A window with the ways to draw each shape, such as a circle by its centre, 2 or 3 points, and exact sizes to type in advance
-- Text in several fonts, to extrude or to engrave; it can be changed later
+- Text in several fonts or your own ones, to extrude or to engrave; it stands in a frame that can be dimensioned, and can be changed later
 - Construction shapes and centrelines; Revolve takes the centreline of a sketch as its axis
 - Freehand with a thin or a thick pen: what you draw becomes smooth lines and arcs, thick lines that touch become one
-  shape that can be extruded, and an eraser takes any part of it away again
+  shape that can be extruded, and an eraser takes any part of it away again without touching the rest of the sketch
 - Constraints, and dimensions with numbers or expressions; closed areas are found automatically
 
 **Solid**
 - Extrude with taper, revolve, sweep, loft, box; join, cut, intersect or new body
 - Fillet, chamfer and shell, which also tell the largest value that still works
 - Rectangular and circular pattern, mirror, combine, split, move and copy
-- Metric threads as real geometry, standard or fine, with a clearance for printing
+- Metric threads as real geometry, standard or fine, or with your own number of turns and width of the groove; with a clearance for printing
 - Parameters such as `width / 2 + 3 mm`, usable in every value
 - Timeline: edit, suppress, delete or insert steps
 - Construction planes (offset, at an angle, in the middle, tangent) and axes, for sketches, mirrors and patterns
 - Assemblies: insert parts from other files and align them by their faces, edges and holes; a changed part can be replaced
-- Several bodies, with folders and components in the browser
-- Measure, and a section analysis that looks inside
+- Several bodies, with folders and components in the browser that bodies can be dragged into
+- Measure, and a section analysis that looks inside from either side, also along your own planes
 
 **Render**
-- Ten materials and any of the ready colours for each body
+- Ten materials for each body, with ready colours or your own from a colour wheel or a hex code
+- A section analysis stays in the picture
 - Soft light and shadows, six backgrounds, one of them transparent
 - Saves the picture to the gallery or shares it
 
 **Drawing and 3D print**
-- Aligned views and an isometric one, hidden and centre lines, dimensions, title block; PDF and DXF
+- Aligned views and an isometric one, hidden and centre lines, dimensions; PDF and DXF
+- A title block with the fields of EN ISO 7200, each of which can be added or taken away
 - 3MF, STL and OBJ, with a check that the model is closed
 
 **Parts from elsewhere**
@@ -84,6 +86,7 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 
 **Working with it**
 - Several parts open in tabs, automatic backup, autosave, folders for your files
+- A toolbar of your own: choose which tools it shows, the others are in menus
 - Light, dark and high contrast look, for right- and left-handed people
 
 ## Files

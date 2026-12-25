@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity(), Actions {
     override fun open() { work.files = FileWindow(null) }
     /** To save, only the folder is chosen in Android's window and ours goes on with it; a file to open is picked there. */
     override fun otherPlace(window: FileWindow) {
-        if (window.saves) { folderPicker.launch(null); return }
+        if (window.saves) { folderPicker.launch(window.place?.start ?: Place.DOCUMENTS); return }
         work.files = null
         inserting = window.takeIf { it.inserts }
         openPicker.launch(arrayOf("*/*"))

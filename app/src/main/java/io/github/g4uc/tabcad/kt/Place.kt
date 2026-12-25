@@ -20,6 +20,9 @@ class Place(private val resolver: ContentResolver, private val tree: Uri) {
 
     private fun uri(id: String): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
 
+    /** Where Android's window begins when another folder is chosen */
+    val start: Uri get() = uri(ids.getValue(""))
+
     /** What is in the [folder]; null when it is not there any more. */
     fun look(folder: String): Content? = runCatching {
         val id = ids[folder] ?: return null
@@ -46,6 +49,7 @@ class Place(private val resolver: ContentResolver, private val tree: Uri) {
     private fun make(folder: String, name: String, type: String) = runCatching { DocumentsContract.createDocument(resolver, uri(ids.getValue(folder)), type, name) }.getOrElse { trace("not made: $it"); null }
 
     companion object {
+        val DOCUMENTS: Uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents")
         /** Those that the user has given and that can still be written, the newest first */
         fun all(resolver: ContentResolver): List<Place> = resolver.persistedUriPermissions.filter { it.isWritePermission && DocumentsContract.isTreeUri(it.uri) }.sortedByDescending { it.persistedTime }.take(6).map { Place(resolver, it.uri) }
         fun drop(resolver: ContentResolver, file: Uri) { runCatching { DocumentsContract.deleteDocument(resolver, file) } }
