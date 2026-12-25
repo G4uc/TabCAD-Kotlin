@@ -19,6 +19,7 @@
 #include <gp_Pln.hxx>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <numeric>
 #include <unordered_map>
 
@@ -629,14 +630,14 @@ private:
         const Round* r = round(c.sides[0]) ? round(c.sides[0]) : round(c.sides[1]);
         const V a = P[c.points.front()], b = P[c.points.back()];
         const bool straight = !c.ring && (!r || (unit(b - a) ^ r->z).Modulus() < 0.1);
-        if (c.ring && !r) return false;
+        if (c.ring && !r) { std::printf("ring of %d points between flat %d and %d\n", int(c.points.size()), c.sides[0], c.sides[1]); return false; }
         if (straight) {
             c.from = c.points.front();
             c.to = c.points.back();
             c.ends[0] = a;
             c.ends[1] = b;
             c.top = (b - a).Modulus();
-            if (c.top < 1e-7) return false;
+            if (c.top < 1e-7) { std::printf("no length: %d points from %u to %u\n", int(c.points.size()), c.from, c.to); return false; }
             B.MakeEdge(c.edge, new Geom_Line(gp_Pnt(a), gp_Dir(b - a)), 1e-7);
         } else {
             double h = 0;
@@ -649,7 +650,7 @@ private:
             c.from = turn > 0 ? c.points.front() : c.points.back();
             c.to = turn > 0 ? c.points.back() : c.points.front();
             c.top = c.ring ? 2 * kPi : std::abs(turn);
-            if (c.top < 1e-6 || c.top > 2 * kPi + 1e-9) return false;
+            if (c.top < 1e-6 || c.top > 2 * kPi + 1e-9) { std::printf("turn %.9g with %d points\n", c.top, int(c.points.size())); return false; }
             const V x = c.ring ? r->x : unit(flat(P[c.from]));
             const Handle(Geom_Circle) circle = new Geom_Circle(gp_Ax2(gp_Pnt(centre), gp_Dir(r->z), gp_Dir(x)), r->r[end]);
             c.ends[0] = circle->Value(0).XYZ();
@@ -662,6 +663,12 @@ private:
         Standard_Real f, l;
         const Handle(Geom_Curve) curve = BRep_Tool::Curve(c.edge, f, l);
         for (const int s : c.sides) for (int k = 0; k <= (straight ? 4 : 16); ++k) c.tolerance = std::max(c.tolerance, distance(s, curve->Value(c.top * k / (straight ? 4 : 16)).XYZ()) * 1.05 + 1e-7);
+        if (!(c.tolerance < 4 * close)) {
+            std::printf("edge %d points, straight %d ring %d top %.9g tolerance %.9g close %.9g eps %.9g flats %zu rounds %zu sides %d %d f %.9g l %.9g\n", int(c.points.size()), int(straight), int(c.ring), c.top, c.tolerance, close, eps, flats.size(), rounds.size(), c.sides[0], c.sides[1], f, l);
+            std::printf("  a %.17g %.17g %.17g b %.17g %.17g %.17g\n", a.X(), a.Y(), a.Z(), b.X(), b.Y(), b.Z());
+            for (int k = 0; k <= 4; ++k) { const gp_Pnt q = curve->Value(c.top * k / 4); std::printf("  at %d: %.17g %.17g %.17g, off %.9g and %.9g\n", k, q.X(), q.Y(), q.Z(), distance(c.sides[0], q.XYZ()), distance(c.sides[1], q.XYZ())); }
+            for (const int s : c.sides) if (s < int(flats.size())) std::printf("  flat %d: n %.17g %.17g %.17g d %.17g\n", s, flats[size_t(s)].n.X(), flats[size_t(s)].n.Y(), flats[size_t(s)].n.Z(), flats[size_t(s)].d); else { const Round& q = rounds[size_t(s) - flats.size()]; std::printf("  round %d: z %.17g %.17g %.17g o %.17g %.17g %.17g h %.17g %.17g r %.17g %.17g closed %d\n", s, q.z.X(), q.z.Y(), q.z.Z(), q.o.X(), q.o.Y(), q.o.Z(), q.h[0], q.h[1], q.r[0], q.r[1], int(q.closed)); }
+        }
         return c.tolerance < 4 * close;
     }
     static TopoDS_Wire wire(BRep_Builder& B, const std::vector<std::pair<int, bool>>& loop, const std::vector<Chain>& chains, bool turned = false) {
