@@ -110,6 +110,13 @@ private class Icon {
             "line" -> { line(5f, 19f, 19f, 5f); ends(5f, 19f, 19f, 5f) }
             "rectangle" -> { shape(4f, 6f, 20f, 6f, 20f, 18f, 4f, 18f, filled = true); ends(4f, 18f, 20f, 6f) }
             "circle" -> { circle(12f, 12f, 8.5f, fill); circle(12f, 12f, 8.5f); ends(12f, 12f) }
+            "circle2" -> { circle(12f, 12f, 8.5f, fill); circle(12f, 12f, 8.5f); ends(3.5f, 12f, 20.5f, 12f) }
+            "circle3" -> { circle(12f, 12f, 8.5f, fill); circle(12f, 12f, 8.5f); ends(12f, 3.5f, 4.6f, 16.2f, 19.4f, 16.2f) }
+            "rectanglemiddle" -> { shape(4f, 6f, 20f, 6f, 20f, 18f, 4f, 18f, filled = true); ends(12f, 12f, 20f, 6f) }
+            "rectangleturned" -> { shape(8f, 3f, 21f, 10f, 16f, 21f, 3f, 14f, filled = true); ends(3f, 14f, 16f, 21f, 21f, 10f) }
+            "arcmiddle" -> { ink.arc(5f, 19f, 14f, 270f, 90f, true); ends(5f, 19f, 5f, 5f, 19f, 19f) }
+            "polygonside" -> { shape(7.5f, 4f, 16.5f, 4f, 21f, 12f, 16.5f, 20f, 7.5f, 20f, 3f, 12f, filled = true); circle(12f, 12f, 7.8f); ends(12f, 12f, 12f, 4f) }
+            "text" -> { line(4f, 7f, 4f, 4f, 20f, 4f, 20f, 7f); line(12f, 4f, 12f, 20f); line(8.5f, 20f, 15.5f, 20f) }
             "arc" -> { ink.arc(12f, 17f, 9f, 180f, 180f, true); ends(3f, 17f, 21f, 17f, 12f, 8f) }
             "polygon" -> { shape(7.5f, 4f, 16.5f, 4f, 21f, 12f, 16.5f, 20f, 7.5f, 20f, 3f, 12f, filled = true); ends(12f, 12f) }
             "slot" -> { for (p in listOf(ink, fill)) { p.moveTo(8f, 7f); p.lineTo(16f, 7f); p.arc(16f, 12f, 5f, -90f, 180f, false); p.lineTo(8f, 17f); p.arc(8f, 12f, 5f, 90f, 180f, false); p.close() }; ends(8f, 12f, 16f, 12f) }

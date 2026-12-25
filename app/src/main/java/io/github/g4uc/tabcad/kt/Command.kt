@@ -48,6 +48,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     Dimension("Dimension", "dimension", Place.Sketch, tool = 11),
     Freehand("Freehand", "freehand", Place.Sketch, tool = 13),
     Centerline("Centerline", "centerline", Place.Sketch, tool = 14),
+    Text("Text", "text", Place.Sketch, tool = 15),
     Project("Project", "project", Place.Sketch),
     Coincident("Coincident", "coincident", Place.Sketch, rule = 0),
     Horizontal("Horizontal", "horizontal", Place.Sketch, rule = 2),
@@ -100,7 +101,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
             Undo -> sketch?.canUndo ?: part.canUndo
             Redo -> sketch?.canRedo ?: part.canRedo
             Clear -> work.scene.selected.isNotEmpty()
-            Delete -> sketch != null && sketch.selected > 0
+            Delete -> sketch != null && (sketch.selected > 0 || sketch.text != 0)
             Project -> part.hasBody
             Finish -> !part.busy
             else -> true

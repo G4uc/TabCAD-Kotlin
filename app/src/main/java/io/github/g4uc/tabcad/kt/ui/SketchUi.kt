@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,12 +49,15 @@ import androidx.compose.ui.unit.sp
 import io.github.g4uc.tabcad.kt.Command
 import io.github.g4uc.tabcad.kt.Form
 import io.github.g4uc.tabcad.kt.Format
+import io.github.g4uc.tabcad.kt.Letters
 import io.github.g4uc.tabcad.kt.Native
 import io.github.g4uc.tabcad.kt.Scene3D
 import io.github.g4uc.tabcad.kt.Size
+import io.github.g4uc.tabcad.kt.SketchState
+import io.github.g4uc.tabcad.kt.Words
 import io.github.g4uc.tabcad.kt.Workspace
 
-private val DRAW = listOf(Command.Freehand, Command.Line, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Slot, Command.Point, Command.Project)
+private val DRAW = listOf(Command.Freehand, Command.Line, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Slot, Command.Point, Command.Text, Command.Project)
 private val LINES = listOf(Command.Construction, Command.Centerline)
 private val MODIFY = listOf(Command.Dimension, Command.Trim, Command.Corner, Command.Mirror, Command.Delete)
 private val CONSTRAIN = Command.entries.filter { it.rule >= 0 }
@@ -117,9 +121,14 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
     var snaps by rememberSaveable { mutableStateOf(true) }
     val focus = LocalFocusManager.current
     BackHandler { if (sketch.tool == 0 && sketch.selected == 0 && !scene.projecting) work.finishSketch() else { scene.project(false); scene.sketchDo(Native.SKETCH_ESCAPE) } }
-    Panel(modifier.width(214.dp)) {
-        Heading("SKETCH PALETTE")
-        Toggle("Construction", sketch.construction) { scene.sketchDo(Native.SKETCH_CONSTRUCTION) }
+    val shape = SHAPES[sketch.tool]
+    val writing = sketch.tool == Command.Text.tool || sketch.text != 0
+    Panel(modifier.width(224.dp)) {
+        Heading(if (writing) "TEXT" else if (shape != null) shape.name.uppercase() else "SKETCH PALETTE")
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+        if (writing) TextOptions(work, sketch.text)
+        else if (shape != null) key(sketch.tool, work.sketch) { ShapeOptions(work, shape, sketch) }
+        if (!writing) Toggle("Construction", sketch.construction) { scene.sketchDo(Native.SKETCH_CONSTRUCTION) }
         Toggle("Snap to grid", snaps) { snaps = !snaps; scene.sketchDo(Native.SKETCH_GRID, if (snaps) 1.0 else 0.0) }
         if (sketch.tool == Command.Polygon.tool) Option(SIDES, sides, { focus.clearFocus() }) { t ->
             sides = t
@@ -155,6 +164,7 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
             }
         }
         DialogButton("Look At", scene::lookAtSketch, Modifier.padding(10.dp).fillMaxWidth())
+        }
     }
     key(work.sketch) { // a new editor starts with its own values
         LaunchedEffect(Unit) {
@@ -166,6 +176,85 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
             scene.sketchDo(Native.SKETCH_GRID, if (snaps) 1.0 else 0.0)
         }
     }
+}
+
+/** What can be chosen while a shape is drawn. The order of [ways] and the meaning of [sizes] are the ones of SketchEditor::setWay() in C++. */
+private class Shape(val name: String, val ways: List<Pair<String, String>>, val sizes: (way: Int) -> List<String>)
+private val SHAPES = mapOf(
+    Command.Line.tool to Shape("Line", emptyList()) { listOf("Length", "Angle") },
+    Command.Centerline.tool to Shape("Centerline", emptyList()) { listOf("Length", "Angle") },
+    Command.Rectangle.tool to Shape("Rectangle", listOf("2 Points" to "rectangle", "Center" to "rectanglemiddle", "3 Points" to "rectangleturned")) { listOf("Width", "Height") },
+    Command.Circle.tool to Shape("Circle", listOf("Center" to "circle", "2 Points" to "circle2", "3 Points" to "circle3")) { if (it == 2) emptyList() else listOf("Diameter") },
+    Command.Arc.tool to Shape("Arc", listOf("3 Points" to "arc", "Center" to "arcmiddle")) { if (it == 1) listOf("Radius", "Angle") else listOf("Radius") },
+    Command.Polygon.tool to Shape("Polygon", listOf("To corner" to "polygon", "To side" to "polygonside")) { if (it == 1) listOf("Across") else listOf("Diameter") },
+    Command.Slot.tool to Shape("Slot", emptyList()) { listOf("Length", "Width") },
+)
+
+@Composable
+private fun ShapeOptions(work: Workspace, shape: Shape, sketch: SketchState) {
+    val c = LocalPalette.current
+    val scene = work.scene
+    val focus = LocalFocusManager.current
+    val way = if (shape.ways.isEmpty()) 0 else work.ways[sketch.tool] ?: 0
+    val fields = shape.sizes(way)
+    var typed by remember(way) { mutableStateOf(List(2) { "" }) }
+    var error by remember(way) { mutableStateOf<String?>(null) }
+    fun type(i: Int, text: String) { typed = typed.mapIndexed { k, t -> if (k == i) text else t }; error = scene.setSizes(typed[0], typed[1]) }
+    LaunchedEffect(way) { scene.sketchDo(Native.SKETCH_WAY, way.toDouble()); scene.setSizes(typed[0], typed[1]) }
+    LaunchedEffect(sketch.version) { if (shape.ways.isEmpty() && fields[1] == "Angle") { typed = List(2) { "" }; scene.setSizes("", "") } } // each line has its own length
+    if (shape.ways.isNotEmpty()) Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)) {
+        shape.ways.forEachIndexed { i, (name, glyph) ->
+            Pressable({ focus.clearFocus(); work.ways[sketch.tool] = i }, Modifier.weight(1f).height(52.dp), lit = way == i, hint = "${shape.name} $name", border = if (way == i) c.accent else Color.Transparent) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) { Glyph(glyph, c.text, c.accent, 24.dp); Label(name, size = 11) }
+            }
+        }
+    }
+    fields.forEachIndexed { i, name ->
+        Row(Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label(name, Modifier.width(66.dp))
+            ValueField(typed[i], { type(i, it) }, "$name of the shape", Modifier.weight(1f), if (name == "Angle") "°" else "mm", error != null && typed[i].isNotEmpty(), parameters = work.current?.parameters.orEmpty().map { it.name },
+                onDone = { focus.clearFocus(); scene.sketchDo(Native.SKETCH_SIZES_DONE) })
+            IconButton("close", "Leave the ${name.lowercase()} to the pen", { focus.clearFocus(); type(i, "") }, enabled = typed[i].isNotEmpty(), size = 34.dp)
+        }
+    }
+    error?.let { Label(it, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp), 12, c.warning, lines = 3) }
+    if (fields.isNotEmpty()) Label("Empty: as you draw it", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp), 11, c.dim)
+    Spacer(Modifier.padding(vertical = 4.dp).height(1.dp).fillMaxWidth().background(c.line))
+}
+
+/** The letters and sizes of the selected text, or of the next one */
+@Composable
+private fun TextOptions(work: Workspace, id: Int) {
+    val c = LocalPalette.current
+    val scene = work.scene
+    val focus = LocalFocusManager.current
+    var words by remember { mutableStateOf(work.words) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var choosing by remember { mutableStateOf(false) }
+    fun change(w: Words) { words = w; if (w.text.isNotBlank()) work.words = w; error = scene.setWords(w) }
+    LaunchedEffect(id) { if (id == 0) change(work.words) else scene.words()?.let { words = it; work.words = it } }
+    TextBox(words.text, { change(words.copy(text = it.take(100))) }, "Text of the sketch", Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp).fillMaxWidth(), "Text", { if (words.text.isBlank()) change(work.words) }, { focus.clearFocus() }, letters = true)
+    Row(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            val name = Letters.FONTS.firstOrNull { it.first == words.font }?.second ?: words.font
+            Pressable({ focus.clearFocus(); choosing = true }, Modifier.fillMaxWidth().height(34.dp), idle = c.raised, border = c.line, hint = "Font: $name") {
+                Label(name, Modifier.align(Alignment.CenterStart).padding(start = 10.dp, end = 30.dp))
+                Glyph("down", c.dim, c.dim, 18.dp, Modifier.align(Alignment.CenterEnd))
+            }
+            MenuPopup(choosing, { choosing = false }) { for ((font, title) in Letters.FONTS) MenuItem(title) { choosing = false; change(words.copy(font = font)) } }
+        }
+        for ((bit, name) in listOf(Letters.BOLD to "Bold", Letters.ITALIC to "Italic")) {
+            val on = words.style and bit != 0
+            Pressable({ focus.clearFocus(); change(words.copy(style = words.style xor bit)) }, Modifier.size(34.dp), lit = on, hint = name, border = if (on) c.accent else c.line) { Label(name.take(1), bold = bit == Letters.BOLD) }
+        }
+    }
+    for (high in listOf(true, false)) Row(Modifier.padding(start = 12.dp, end = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label(if (high) "Height" else "Angle", Modifier.width(66.dp))
+        ValueField(if (high) words.height else words.angle, { change(if (high) words.copy(height = it) else words.copy(angle = it)) }, if (high) "Height of the text" else "Angle of the text", Modifier.weight(1f), if (high) "mm" else "°", error != null,
+            parameters = work.current?.parameters.orEmpty().map { it.name }, onDone = { focus.clearFocus() })
+    }
+    error?.let { Label(it, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp), 12, c.warning, lines = 3) }
+    Toggle("Centered on its point", words.centred) { change(words.copy(centred = !words.centred)) }
 }
 private val SIDES = Size("sides", "Sides", "6", 1.0, "")
 private val CORNER = Size("radius", "Radius", "5", 1.0)

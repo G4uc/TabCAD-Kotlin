@@ -29,6 +29,8 @@ class SketchState(private val n: IntArray) {
     val news get() = n[11] != 0
     val selection get() = n[12]
     val pickedAreas get() = n[13]
+    /** The id of the text that is selected, or 0 */
+    val text get() = n[14]
     fun same(other: IntArray) = n.contentEquals(other)
 }
 /** Section Analysis: what lies above the plane is not shown; with [flipped] what lies below it. [base] is the place of the plane itself. */
@@ -89,6 +91,7 @@ class Scene3D {
     val selection: String get() = sketch?.let { s ->
         when {
             s.selected > 0 -> if (s.selected == 1) "1 item" else "${s.selected} items"
+            s.text != 0 -> "Text"
             s.items == 0 -> "Empty sketch"
             s.freedoms == 0 -> "Fully constrained"
             else -> "Under-constrained: ${s.freedoms}"
@@ -204,6 +207,17 @@ class Scene3D {
     fun useTool(tool: Int) { project(false); Native.sketchTool(handle, tool, 0); updateSketch() }
     fun constrain(rule: Int): String? { project(false); return Native.sketchConstrain(handle, rule).also { updateSketch() } }
     fun sketchDo(what: Int, value: Double = 0.0) { Native.sketchDo(handle, what, value); updateSketch() }
+    /** Sizes that the next shapes get; an empty one is left to the pen. */
+    fun setSizes(first: String, second: String): String? = Native.sketchSizes(handle, first, second).also { updateSketch() }
+    fun words(): Words? = Native.sketchWords(handle)?.split('\n', limit = 6)?.let { Words(it[5], it[0], it[1].toInt(), it[2] == "1", it[3], it[4]) }
+    /** Changes the selected text, or the one that is drawn next. */
+    fun setWords(w: Words): String? {
+        if (w.text.isBlank()) return null
+        val error = Native.sketchSetWords(handle, w.text, w.font, w.style, w.centred, w.height, w.angle, Letters.outline(w.text, w.font, w.style))
+        updateSketch()
+        trace("text ${w.text.length} ${w.font} ${w.style} ${w.height} ${w.angle}: ${error ?: "fine"}")
+        return error
+    }
     fun setDimension(text: String): String? {
         val id = asking?.id ?: return null
         val error = Native.sketchSetDimension(handle, id, text)
@@ -237,7 +251,7 @@ class Scene3D {
             if (id != 0) asking = Asking(id, text[0].orEmpty())
         }
         onSketch(before != null && s.version != before.version, message)
-        trace("sketch tool ${s.tool} items ${s.items} areas ${s.areas} freedoms ${s.freedoms} selected ${s.selected} picked ${s.pickedAreas}")
+        trace("sketch tool ${s.tool} items ${s.items} areas ${s.areas} freedoms ${s.freedoms} selected ${s.selected} picked ${s.pickedAreas} text ${s.text}")
     }
 
     companion object {

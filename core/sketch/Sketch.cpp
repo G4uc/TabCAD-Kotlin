@@ -64,6 +64,7 @@ int Sketch::pointIndex(int id) const { return findIndex(points, id); }
 int Sketch::curveIndex(int id) const { return findIndex(curves, id); }
 const SketchPoint* Sketch::point(int id) const { const int i = pointIndex(id); return i < 0 ? nullptr : &points[size_t(i)]; }
 const SketchCurve* Sketch::curve(int id) const { const int i = curveIndex(id); return i < 0 ? nullptr : &curves[size_t(i)]; }
+const SketchText* Sketch::words(int id) const { const int i = findIndex(texts, id); return i < 0 ? nullptr : &texts[size_t(i)]; }
 const SketchRule* Sketch::rule(int id) const { const int i = findIndex(rules, id); return i < 0 ? nullptr : &rules[size_t(i)]; }
 
 // ---- drawing --------------------------------------------------------------------
@@ -121,6 +122,11 @@ void Sketch::erase(const std::vector<int>& ids) {
     std::vector<int> gone = ids;
     gone.erase(std::remove(gone.begin(), gone.end(), kOrigin), gone.end());
     const auto missing = [&](int id) { return has(gone, id); };
+    texts.erase(std::remove_if(texts.begin(), texts.end(), [&](const SketchText& t) { // with the point it hangs on
+        const bool go = missing(t.id) || missing(t.at);
+        if (go && t.at != kOrigin && !missing(t.at) && std::none_of(curves.begin(), curves.end(), [&](const SketchCurve& c) { return uses(c, t.at); })) gone.push_back(t.at);
+        return go;
+    }), texts.end());
     curves.erase(std::remove_if(curves.begin(), curves.end(), [&](const SketchCurve& c) {
         const bool go = missing(c.id) || missing(c.a) || missing(c.b) || missing(c.c);
         if (go && !missing(c.id)) gone.push_back(c.id);
@@ -408,9 +414,12 @@ std::string Sketch::update(const Parameters& parameters) {
         changed = changed || std::abs(v.number - r.value) > 1e-12;
         r.value = v.number;
     }
-    if (!changed) return {};
+    for (auto& t : next.texts) if (const auto e = next.setText(t, &parameters); !e.empty()) return e;
+    if (!changed) { texts = std::move(next.texts); return {}; }
     if (!next.solve()) { // in small steps, all together
+        auto written = std::move(next.texts);
         next = *this;
+        next.texts = std::move(written);
         for (int k = 1; k <= 20; ++k) {
             for (size_t i = 0; i < rules.size(); ++i) if (isDimension(rules[i].kind) && !rules[i].driven && !rules[i].text.empty())
                 next.rules[i].value = rules[i].value + (parameters.value(rules[i].text).number - rules[i].value) * k / 20;
@@ -531,13 +540,14 @@ Box boxOf(const Sketch& s, const SketchCurve& c) {
     return {box.low - Dot{kMore, kMore}, box.high + Dot{kMore, kMore}};
 }
 
-std::vector<Crossing> crossings(const Sketch& s, int curveId) {
+std::vector<Crossing> crossings(const Sketch& s, int curveId, const std::vector<Box>* boxes) {
     std::vector<Crossing> out;
     const auto* c = s.curve(curveId);
     if (!c) return out;
     const Box box = boxOf(s, *c);
-    for (const auto& o : s.curves) {
-        if (o.id == c->id || !box.meets(boxOf(s, o))) continue;
+    for (size_t i = 0; i < s.curves.size(); ++i) {
+        const auto& o = s.curves[i];
+        if (o.id == c->id || !box.meets(boxes ? (*boxes)[i] : boxOf(s, o))) continue;
         std::vector<Dot> hits;
         const auto lineCircle = [&](Dot a, Dot b, Dot m, double r) {
             const Dot d = b - a, f = a - m;
@@ -742,17 +752,39 @@ std::string Sketch::text() const {
     o.imbue(std::locale::classic());
     o.precision(17);
     const bool inked = std::any_of(curves.begin(), curves.end(), [](const SketchCurve& c) { return c.ink != 0; }); // older versions of the app can read all others
-    o << "sketch " << (inked ? 2 : 1) << ' ' << m_next << ' ' << points.size() << ' ' << curves.size() << ' ' << rules.size() << '\n';
-    for (const auto& p : points) o << p.id << ' ' << p.at.x << ' ' << p.at.y << ' ' << p.fixed << ' ' << p.own << '\n';
+    const auto drawn = [](const auto& v) { return size_t(std::count_if(v.begin(), v.end(), [](const auto& i) { return i.id < kTextIds; })); }; // not what full() has added
+    o << "sketch " << (!texts.empty() ? 3 : inked ? 2 : 1) << ' ' << m_next << ' ' << drawn(points) << ' ' << drawn(curves) << ' ' << rules.size() << '\n';
+    for (const auto& p : points) if (p.id < kTextIds) o << p.id << ' ' << p.at.x << ' ' << p.at.y << ' ' << p.fixed << ' ' << p.own << '\n';
     for (const auto& c : curves) { // a line has no radius; older versions show a centreline as a construction line
+        if (c.id >= kTextIds) continue;
         const double r = c.kind != CurveKind::Line ? c.r : c.centre ? 1 : 0;
-        o << c.id << ' ' << int(c.kind) << ' ' << c.a << ' ' << c.b << ' ' << c.c << ' ' << r << ' ' << c.construction << ' ' << c.fixed; if (inked) o << ' ' << c.ink;
+        o << c.id << ' ' << int(c.kind) << ' ' << c.a << ' ' << c.b << ' ' << c.c << ' ' << r << ' ' << c.construction << ' ' << c.fixed; if (inked || !texts.empty()) o << ' ' << c.ink;
         o << '\n';
     }
     for (const auto& r : rules) {
         o << r.id << ' ' << int(r.kind) << ' ' << r.value << ' ' << r.driven << ' ' << r.label.x << ' ' << r.label.y << ' ' << r.items.size();
         for (int i : r.items) o << ' ' << i;
         o << ' ' << r.text.size() << ' ' << r.text << '\n';
+    }
+    if (texts.empty()) return o.str();
+    o << texts.size() << '\n';
+    for (const auto& t : texts) {
+        o << t.id << ' ' << t.at << ' ' << t.style << ' ' << t.centred << ' ' << t.h << ' ' << t.turn;
+        for (const auto* w : {&t.text, &t.font, &t.height, &t.angle}) o << ' ' << w->size() << ' ' << *w;
+        o << ' ' << t.outline.size() << '\n';
+        o.precision(9);
+        for (const auto& path : t.outline) { // each piece starts where the one before it ends
+            const auto& first = path.pieces[0];
+            o << path.pieces.size() << ' ' << first.a.x << ' ' << first.a.y;
+            for (const auto& q : path.pieces) {
+                o << ' ' << (q.kind == CurveKind::Line ? 0 : q.kind == CurveKind::Circle ? 3 : 1) + (q.kind != CurveKind::Line && q.left);
+                if (q.kind != CurveKind::Circle) o << ' ' << q.b.x << ' ' << q.b.y;
+                if (q.kind != CurveKind::Line) o << ' ' << q.c.x << ' ' << q.c.y;
+                if (q.kind == CurveKind::Circle) o << ' ' << q.r;
+            }
+            o << '\n';
+        }
+        o.precision(17);
     }
     return o.str();
 }
@@ -764,7 +796,7 @@ bool Sketch::read(const std::string& text, Sketch& out) {
     size_t np = 0, nc = 0, nr = 0;
     Sketch s;
     s.points.clear();
-    if (!(in >> word >> version >> s.m_next >> np >> nc >> nr) || word != "sketch" || (version != 1 && version != 2) || np > kMaxItems || nc > kMaxItems || nr > kMaxItems) return false;
+    if (!(in >> word >> version >> s.m_next >> np >> nc >> nr) || word != "sketch" || version < 1 || version > 3 || np > kMaxItems || nc > kMaxItems || nr > kMaxItems) return false;
     std::vector<int> ids;
     const auto fine = [](double v) { return std::isfinite(v) && std::abs(v) < 1e7; };
     const auto fresh = [&](int id) { if (id < 1 || id >= s.m_next) return false; ids.push_back(id); return true; };
@@ -799,6 +831,46 @@ bool Sketch::read(const std::string& text, Sketch& out) {
         if (length && !in.read(&r.text[0], std::streamsize(length))) return false;
         if (!s.valid(r.kind, r.items)) return false;
         s.rules.push_back(std::move(r));
+    }
+    size_t nt = 0;
+    if (version > 2 && (!(in >> nt) || nt > 1000)) return false;
+    for (size_t i = 0; i < nt; ++i) {
+        SketchText t;
+        size_t paths = 0, all = 0;
+        if (!(in >> t.id >> t.at >> t.style >> t.centred >> t.h >> t.turn) || !fresh(t.id) || !s.point(t.at) || !(t.h > 0) || !fine(t.h) || !fine(t.turn)) return false;
+        for (auto* w : {&t.text, &t.font, &t.height, &t.angle}) {
+            size_t length = 0;
+            if (!(in >> length) || length > 2000 || in.get() != ' ') return false;
+            w->resize(length);
+            if (length && !in.read(&(*w)[0], std::streamsize(length))) return false;
+        }
+        if (!(in >> paths) || !paths || paths > 5000) return false;
+        for (size_t k = 0; k < paths; ++k) {
+            FreePath path;
+            path.closed = true;
+            size_t pieces = 0;
+            Dot last;
+            if (!(in >> pieces >> last.x >> last.y) || !pieces || (all += pieces) > 5000) return false;
+            const Dot first = last;
+            for (size_t j = 0; j < pieces; ++j) {
+                FreePiece q;
+                int what = 0;
+                if (!(in >> what) || what < 0 || what > 4 || (what > 2 && pieces != 1)) return false;
+                q.kind = what == 0 ? CurveKind::Line : what > 2 ? CurveKind::Circle : CurveKind::Arc;
+                q.left = what == 2 || what == 4;
+                q.a = last;
+                if (what < 3 && !(in >> q.b.x >> q.b.y)) return false;
+                if (what > 0 && !(in >> q.c.x >> q.c.y)) return false;
+                if (what > 2) { if (!(in >> q.r)) return false; q.a = q.b = q.c; }
+                else if (what > 0) q.r = size(q.a - q.c);
+                if (what < 3 && j + 1 == pieces) q.b = first;
+                if (!fine(q.a.x) || !fine(q.a.y) || !fine(q.b.x) || !fine(q.b.y) || !fine(q.c.x) || !fine(q.c.y) || (what > 0 && !(q.r > 0 && fine(q.r)))) return false;
+                last = q.b;
+                path.pieces.push_back(q);
+            }
+            t.outline.push_back(std::move(path));
+        }
+        s.texts.push_back(std::move(t));
     }
     std::sort(ids.begin(), ids.end());
     if (std::adjacent_find(ids.begin(), ids.end()) != ids.end()) return false;

@@ -34,6 +34,26 @@ struct SketchCurve {
     bool fixed = false; // follows an edge of the body and cannot be changed here
     bool centre = false; // a construction line that is an axis
     int ink = 0;        // the same number: one shape of the thick pen, see InkShapes.h
+    int text = 0;       // it is part of this text, see Sketch::full()
+    bool back = false;  // the letter is on its right side, not on the left one
+};
+// Outlines that are not drawn curve by curve: strokes of the pen and letters.
+struct FreePiece {
+    CurveKind kind = CurveKind::Line;
+    Dot a, b, c;       // ends and centre
+    double r = 0;
+    bool left = false; // an arc that runs counter-clockwise from a to b
+};
+struct FreePath { std::vector<FreePiece> pieces; bool closed = false; };
+struct SketchText {
+    int id = 0;
+    int at = 0;                              // the point it hangs on
+    std::string text, font = "sans";         // the app knows the fonts
+    int style = 0;                           // 1 bold, 2 italic
+    bool centred = true;                     // the point is its middle, not the start of its line
+    std::string height = "10", angle = "0";  // expressions; the height of a capital letter
+    double h = 10, turn = 0;                 // and their results, mm and degrees
+    std::vector<FreePath> outline;           // for the height 1, with the letters on the left side
 };
 struct SketchRule {
     int id = 0;
@@ -55,10 +75,12 @@ public:
     std::vector<SketchPoint> points;
     std::vector<SketchCurve> curves;
     std::vector<SketchRule> rules;
+    std::vector<SketchText> texts;
 
     const SketchPoint* point(int id) const;
     const SketchCurve* curve(int id) const;
     const SketchRule* rule(int id) const;
+    const SketchText* words(int id) const; // a text
     Dot at(int pointId) const { const auto* p = point(pointId); return p ? p->at : Dot(); }
 
     // ---- drawing; every call returns the id of what it made. `from` and `to` are points.
@@ -70,6 +92,12 @@ public:
     std::vector<int> addRectangle(int corner, Dot opposite);
     std::vector<int> addPolygon(int centre, Dot corner, int sides);
     std::vector<int> addSlot(int from, int to, double r);
+    // A new text when its id is 0, otherwise the changed one. Returns what is wrong with it.
+    std::string setText(SketchText t, const Parameters* parameters = nullptr, int* made = nullptr);
+    // The same sketch with the outlines of its texts as fixed curves, whose ids start at kTextIds.
+    static constexpr int kTextIds = 0x40000000;
+    Sketch full() const;
+    Dot inText(const SketchText& t, Dot p) const; // from the plane to the outline of a text
 
     // Adds a rule and moves the drawing so that it holds. Returns an empty text, or why not;
     // the sketch is unchanged then. Dimensions that add nothing new become driven.
@@ -119,7 +147,7 @@ struct Box { // around a curve, a little too large
 };
 Box boxOf(const Sketch& s, const SketchCurve& c);
 struct Crossing { Dot at; double t; int with; }; // t: 0..1 along a line, degrees from the start along a circle or arc
-std::vector<Crossing> crossings(const Sketch& s, int curveId);
+std::vector<Crossing> crossings(const Sketch& s, int curveId, const std::vector<Box>* boxes = nullptr); // `boxes` around all curves save time
 Dot along(const Sketch& s, const SketchCurve& c, double t); // the same t
 double sweep(const Sketch& s, const SketchCurve& c);        // degrees of a circle or arc
 double distanceTo(const Sketch& s, const SketchCurve& c, Dot p, double* t = nullptr);

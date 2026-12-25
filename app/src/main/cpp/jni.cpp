@@ -466,16 +466,16 @@ FN(jfloatArray, sketchMarks)(JNIEnv* env, jobject, jlong h, jobjectArray texts) 
     return a;
 }
 // tool, rule, selected items, freedoms, areas, undo, redo, construction, version, curves and points,
-// placed points, news, a number that is different for every selection, and selected areas
+// placed points, news, a number that is different for every selection, selected areas, and the selected text
 FN(jintArray, sketchState)(JNIEnv* env, jobject, jlong h) {
     const SketchEditor* e = view(h).editor();
-    if (!e) return ints(env, std::vector<jint>(14));
+    if (!e) return ints(env, std::vector<jint>(15));
     std::uint32_t key = 0;
     for (int id : e->selection()) key = key * 31 + std::uint32_t(id);
     const auto areas = e->pickedAreas();
     for (const auto& r : areas) key = key * 31 + std::uint32_t(std::hash<std::string>()(r.key));
     return ints(env, std::vector<jint>{jint(e->tool()), jint(e->rule()), jint(e->selection().size()), e->freedoms(), e->areas(), e->canUndo(), e->canRedo(),
-                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key), jint(areas.size())});
+                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key), jint(areas.size()), e->pickedText() ? e->pickedText()->id : 0});
 }
 FN(jintArray, sketchPossible)(JNIEnv* env, jobject, jlong h) {
     std::vector<jint> v;
@@ -513,6 +513,39 @@ FN(jstring, sketchSetDimension)(JNIEnv* env, jobject, jlong h, jint id, jstring 
     auto* e = view(h).editor();
     return message(env, e ? e->setDimension(id, str(env, expression)) : "No sketch is open.");
 }
+// Sizes of the next shapes, empty ones are left to the pen
+FN(jstring, sketchSizes)(JNIEnv* env, jobject, jlong h, jstring first, jstring second) { auto* e = view(h).editor(); return message(env, e ? e->setSizes(str(env, first), str(env, second)) : ""); }
+// The selected text: font, style, centred, height, angle and the letters, one in a line
+FN(jstring, sketchWords)(JNIEnv* env, jobject, jlong h) {
+    const auto* e = view(h).editor();
+    const auto* t = e ? e->pickedText() : nullptr;
+    return t ? text(env, t->font + "\n" + std::to_string(t->style) + "\n" + (t->centred ? "1" : "0") + "\n" + t->height + "\n" + t->angle + "\n" + t->text) : nullptr;
+}
+// Changes the selected text, or the next one. `outline`: how many points, x, y, ... for every closed line
+FN(jstring, sketchSetWords)(JNIEnv* env, jobject, jlong h, jstring words, jstring font, jint style, jboolean centred, jstring height, jstring angle, jfloatArray outline) {
+    auto* e = view(h).editor();
+    if (!e) return nullptr;
+    std::vector<jfloat> v(size_t(env->GetArrayLength(outline)));
+    env->GetFloatArrayRegion(outline, 0, jsize(v.size()), v.data());
+    std::vector<std::vector<Dot>> rows;
+    for (size_t i = 0; i < v.size();) {
+        const size_t n = size_t(std::max(v[i++], 0.f));
+        if (n > (v.size() - i) / 2) break;
+        std::vector<Dot> row;
+        for (size_t k = 0; k < n; ++k) row.push_back({v[i + 2 * k], v[i + 2 * k + 1]});
+        rows.push_back(std::move(row));
+        i += 2 * n;
+    }
+    SketchText t;
+    t.text = str(env, words);
+    t.font = str(env, font);
+    t.style = style;
+    t.centred = centred;
+    t.height = str(env, height);
+    t.angle = str(env, angle);
+    t.outline = textOutline(rows);
+    return message(env, e->setText(std::move(t)));
+}
 FN(void, sketchTool)(JNIEnv*, jobject, jlong h, jint tool, jint rule) { if (auto* e = view(h).editor()) e->setTool(SketchTool(tool), Rule(rule)); }
 FN(jstring, sketchConstrain)(JNIEnv* env, jobject, jlong h, jint rule) { auto* e = view(h).editor(); return message(env, e ? e->constrain(Rule(rule)) : ""); }
 // what: 0 undo, 1 redo, 2 delete, 3 construction, 4 escape, 5 sides, 6 corner radius, 7 snap to the grid
@@ -531,6 +564,8 @@ FN(void, sketchDo)(JNIEnv*, jobject, jlong h, jint what, jdouble value) {
     case 8: e->setWidth(value); break;
     case 9: e->setEraser(value); break;
     case 10: e->setJoin(value != 0); break;
+    case 11: e->setWay(int(value)); break;
+    case 12: e->sizesDone(); break;
     default: break;
     }
 }

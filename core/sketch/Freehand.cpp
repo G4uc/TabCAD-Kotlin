@@ -16,6 +16,7 @@ double offLine(Dot p, Dot a, Dot b) {
     const double l = dot(w, w), t = l > 0 ? std::clamp(dot(p - a, w) / l, 0., 1.) : 0;
     return size(a + w * t - p);
 }
+double signedTurn(const std::vector<Dot>& p) { double a = 0; for (size_t i = 0; i < p.size(); ++i) a += cross(p[i] - p[0], p[(i + 1) % p.size()] - p[0]); return a; } // more than 0: counter-clockwise
 double lengthOf(const std::vector<Dot>& p) { double l = 0; for (size_t i = 1; i < p.size(); ++i) l += size(p[i] - p[i - 1]); return l; }
 
 // `n` equal steps along the points
@@ -36,6 +37,7 @@ std::vector<Dot> even(const std::vector<Dot>& p, size_t n) {
 struct Stretch {
     std::vector<Dot> p;
     bool loop = false; // the last point is the first one again
+    Dot first, last;   // the directions at the ends, when they are known
     Dot at(int i) const {
         const int n = int(p.size()) - 1;
         if (loop) return p[size_t(((i % n) + n) % n)];
@@ -61,7 +63,10 @@ struct Stretch {
         blur(sigma);
         for (size_t i = 0; i < p.size(); ++i) p[i] = once[i] * 2 - p[i];
     }
-    Dot way(int i, int k) const { return unit(at(i + k) - at(i - k)); }
+    Dot way(int i, int k) const {
+        const bool known = first.x != 0 || first.y != 0 || last.x != 0 || last.y != 0;
+        return known && i == 0 ? first : known && i == int(p.size()) - 1 ? last : unit(at(i + k) - at(i - k));
+    }
 };
 
 FreePiece line(Dot a, Dot b) { return {CurveKind::Line, a, b, {}, 0, false}; }
@@ -151,7 +156,7 @@ FreePath pieces(const std::vector<Dot>& p, bool closed, double tolerance, double
     FreePath path;
     path.closed = closed;
     const size_t n = size_t(std::clamp(std::lround(lengthOf(p) / step), closed ? 8l : 2l, 6000l));
-    Stretch all{even(p, n), closed};
+    Stretch all{even(p, n), closed, {}, {}};
     const Stretch raw = all;
     all.smooth(0.7);
     const int count = int(n), wide = 6, narrow = 3;
@@ -174,7 +179,7 @@ FreePath pieces(const std::vector<Dot>& p, bool closed, double tolerance, double
     }
     if (FreePiece circle; closed && corners.size() <= 1 && roundLoop(raw.p, 0.07, circle)) { path.pieces = {circle}; return path; }
     const auto stretch = [&](std::vector<Dot> q) {
-        Stretch s{std::move(q), false};
+        Stretch s{std::move(q), false, {}, {}};
         const Dot a = s.p.front(), b = s.p.back();
         const double straight = std::max(1.5 * tolerance, 0.02 * size(b - a));
         if (size(b - a) > 1e-9 && std::all_of(s.p.begin(), s.p.end(), [&](Dot d) { return offLine(d, a, b) <= straight; })) { path.pieces.push_back(line(a, b)); return; }
@@ -236,6 +241,50 @@ FreePath smoothStroke(const std::vector<Dot>& points, double tolerance, double c
         p.back() = p.front();
     }
     return pieces(p, closed, tolerance, 2 * tolerance);
+}
+
+FreePath traced(const std::vector<Dot>& ring, double tolerance, double straight, double corner) {
+    FreePath path;
+    path.closed = true;
+    const int n = int(ring.size());
+    if (n < 3) return path;
+    const auto at = [&](int i) { return ring[size_t((i % n + n) % n)]; };
+    std::vector<Dot> closed = ring;
+    closed.push_back(ring[0]);
+    if (FreePiece circle; roundLoop(even(closed, 64), 0.006, circle)) { circle.left = signedTurn(ring) > 0; path.pieces = {circle}; return path; }
+    // Where something ends: at corners and at both ends of long lines
+    std::vector<char> stop(static_cast<size_t>(n)), hard(static_cast<size_t>(n));
+    const auto isLong = [&](int i) { return size(at(i + 1) - at(i)) > straight; }; // from i to the next one
+    for (int i = 0; i < n; ++i) {
+        hard[size_t(i)] = turn(at(i) - at(i - 1), at(i + 1) - at(i)) > corner;
+        stop[size_t(i)] = hard[size_t(i)] || isLong(i) || isLong((i + n - 1) % n);
+    }
+    const auto begin = std::find(stop.begin(), stop.end(), 1);
+    const double length = lengthOf(closed);
+    const auto steps = [&](const std::vector<Dot>& p) { return size_t(std::clamp(std::lround(lengthOf(p) / std::max(tolerance * 2, length / 4000)), 8l, 4000l)); };
+    if (begin == stop.end()) {
+        Stretch s{even(closed, steps(closed)), true, {}, {}};
+        s.p.back() = s.p.front();
+        fit(s, tolerance, path.pieces);
+        return path;
+    }
+    const int from = int(begin - stop.begin());
+    for (int i = from; i < from + n;) {
+        int j = i + 1;
+        while (!stop[size_t(j % n)]) ++j;
+        if (j == i + 1) { path.pieces.push_back(line(at(i), at(j))); i = j; continue; }
+        std::vector<Dot> p;
+        for (int k = i; k <= j; ++k) p.push_back(at(k));
+        Stretch s{even(p, steps(p)), false, {}, {}};
+        s.p.back() = p.back();
+        // Next to a long line without a corner the curve goes on in its direction, otherwise as its first points tell.
+        const auto bent = [&](Dot a, Dot b, Dot c) { const Dot u = unit(b - a), v = unit(c - b); return unit(u * 2 - unit(u + v)); };
+        s.first = !hard[size_t(i % n)] && isLong(((i - 1) % n + n) % n) ? unit(at(i) - at(i - 1)) : bent(p[0], p[1], p[2]);
+        s.last = !hard[size_t(j % n)] && isLong(j % n) ? unit(at(j + 1) - at(j)) : bent(p[p.size() - 1], p[p.size() - 2], p[p.size() - 3]) * -1;
+        fit(s, tolerance, path.pieces);
+        i = j;
+    }
+    return path;
 }
 
 FreePath roundDot(Dot at, double width) { return {{{CurveKind::Circle, at, at, at, width / 2, true}}, true}; }

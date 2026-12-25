@@ -1,11 +1,12 @@
 #pragma once
 #include "InkShapes.h"
 #include "Regions.h"
+#include <functional>
 #include <memory>
 
 namespace tabcad {
 
-enum class SketchTool { Select, Line, Rectangle, Circle, Arc, Polygon, Slot, Point, Trim, Corner, Mirror, Dimension, Constrain, Freehand, Centreline };
+enum class SketchTool { Select, Line, Rectangle, Circle, Arc, Polygon, Slot, Point, Trim, Corner, Mirror, Dimension, Constrain, Freehand, Centreline, Text };
 
 // How something in the sketch is drawn; the app has a colour for each.
 enum class Ink { Free, Fixed, Reference, Construction, Selected, Hover, Draft, Dimension, Driven, Area, Snap, Remove, Axis, Glyph, PickedArea, HoverArea, Centre };
@@ -31,6 +32,17 @@ public:
     void setEraser(double w) { m_eraser = w > 0 ? w : 0; } // the freehand pen rubs out as wide as this; 0: it draws
     void setJoin(bool joins) { m_join = joins; } // thick strokes that touch become one shape
     void setGrid(bool snaps) { m_grid = snaps; }
+    // How the tool draws. Circle: 0 from the centre, 1 through two points, 2 through three. Rectangle: 0 from corner to
+    // corner, 1 from the middle, 2 along any direction. Arc: 0 through three points, 1 from the centre. Polygon: 0 up to
+    // a corner, 1 up to the middle of a side.
+    void setWay(int way);
+    // Typed sizes of the next shapes; an empty text leaves it to the pointer. Circle and polygon: diameter. Rectangle:
+    // width, height. Line: length, angle. Slot: length, width. Arc: radius, angle. Returns what is wrong with them.
+    std::string setSizes(const std::string& first, const std::string& second);
+    void sizesDone(); // draws the shape that has been begun, when the sizes say all about it
+    // The text that is selected gets these letters and sizes, or the next one that is drawn.
+    std::string setText(SketchText t);
+    const SketchText* pickedText() const; // when only a text is selected
     void setReach(double dp) { m_reach = dp; } // of a tap: larger for a finger than for a pen
 
     // One pointer that draws. `add` keeps what is selected.
@@ -70,14 +82,22 @@ public:
     std::vector<Mark> marks(double mm) const;
 
 private:
+    const Sketch& full() const { return m_sketch.texts.empty() ? m_sketch : m_full; }
+    const SketchText* textAt(Dot p) const;
     struct Snap { Dot at; int point = 0, curve = 0, middle = 0; bool level = false, upright = false; };
     Snap snap(Dot p, double mm, const Dot* from = nullptr) const;
     int hit(Dot p, double mm) const;      // a dimension, constraint, point or curve
-    bool follows() const { return m_tool == SketchTool::Line || m_tool == SketchTool::Centreline || m_tool == SketchTool::Slot || m_tool == SketchTool::Arc; } // the next point likes to be level with the last one
+    bool follows() const { return m_tool == SketchTool::Line || m_tool == SketchTool::Centreline || m_tool == SketchTool::Slot || m_tool == SketchTool::Arc || (m_tool == SketchTool::Rectangle && m_way == 2); } // the next point likes to be level with the last one
     std::string areaAt(Dot p) const;      // the key of the area there
     int pointFor(const Snap& s);          // an existing point, or a new one tied to what it snapped to
     void attach(int point, const Snap& s);
-    size_t needed() const;
+    size_t needed() const; // points to tap
+    size_t corners() const; // points that make the shape; typed sizes stand for the missing ones
+    std::vector<Dot> fitted(std::vector<Dot> p) const; // to the typed sizes
+    // Draws the shape through these points. `spot` gives the point of the sketch for one of them. `sizes` gets the dimensions.
+    struct Typed { Rule kind; std::vector<int> items; int size; };
+    std::string build(Sketch& s, const std::vector<Dot>& p, const std::function<int(size_t)>& spot, std::vector<int>& made, std::vector<Typed>& sizes) const;
+    std::vector<Dot> pointsNow(double mm) const; // of the shape that is being drawn, with the pointer
     void place(const Snap& s);
     void create();
     void createStroke(double mm);
@@ -91,6 +111,7 @@ private:
     void changed();
     std::vector<Dot> outline(const SketchCurve& c, double from, double to) const;
     void draft(std::vector<Mark>& out, double mm) const;
+    static void wordMarks(const Sketch& full, const SketchText& t, Ink ink, std::vector<Mark>& out);
     void dimension(std::vector<Mark>& out, Rule kind, const std::vector<int>& items, Dot label, const std::string& text, Ink ink, double mm) const;
     Dot glyphAt(size_t rule, double mm) const;
     std::string sizeText(const SketchRule& r) const;
@@ -101,6 +122,12 @@ private:
     Rule m_rule = Rule::Coincident;
     int m_sides = 6;
     double m_radius = 5, m_reach = 8, m_width = 0, m_eraser = 0;
+    int m_way = 0;
+    std::string m_sizeText[2];
+    double m_size[2] = {0, 0};   // 0: not typed; the angle of a line has 360 added
+    SketchText m_text;           // for the next text
+    int m_typing = 0, m_typed = 0; // the text that was changed last, and the version it made
+    Sketch m_full;               // with the curves of the texts
     bool m_join = true, m_grid = true, m_construction = false;
 
     struct Stroke { std::vector<int> curves; std::vector<Dot> line; }; // without a width; `line` when it is closed
@@ -115,6 +142,7 @@ private:
     double m_mm = 0.1;
     bool m_hovering = false;
     int m_hoverId = 0, m_dragId = 0;
+    bool m_dragText = false;
     Sketch m_before;             // the drawing when the drag began
     std::vector<int> m_selected; // or the items picked for a dimension or constraint
     std::vector<std::string> m_areas; // the selected ones, by key

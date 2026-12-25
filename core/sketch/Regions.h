@@ -17,7 +17,7 @@ struct Region {
     std::vector<Loop> holes;
     double area = 0;
     Dot inside;      // some point in it
-    std::string key; // the curves around it with their directions, stays the same when sizes change
+    std::string key; // the curves around it with their directions, stays the same when sizes change; all parts of a text have the same one
 };
 
 // The smallest areas that the curves close. Construction curves do not count.

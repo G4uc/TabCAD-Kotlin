@@ -58,6 +58,8 @@ object Native {
     const val SKETCH_WIDTH = 8
     const val SKETCH_ERASER = 9
     const val SKETCH_JOIN = 10
+    const val SKETCH_WAY = 11
+    const val SKETCH_SIZES_DONE = 12
 
     init { System.loadLibrary("tabcad") }
 
@@ -150,6 +152,9 @@ object Native {
     external fun sketchDimension(view: Long, text: Array<String?>): Int
     external fun sketchSetDimension(view: Long, id: Int, expression: String): String?
     external fun sketchTool(view: Long, tool: Int, rule: Int)
+    external fun sketchSizes(view: Long, first: String, second: String): String?
+    external fun sketchWords(view: Long): String?
+    external fun sketchSetWords(view: Long, text: String, font: String, style: Int, centred: Boolean, height: String, angle: String, outline: FloatArray): String?
     external fun sketchConstrain(view: Long, rule: Int): String?
     external fun sketchDo(view: Long, what: Int, value: Double)
 

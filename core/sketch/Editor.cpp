@@ -29,7 +29,8 @@ void SketchEditor::changed() {
     m_freedoms = m_sketch.freedoms();
     m_free = m_sketch.movable();
     std::sort(m_free.begin(), m_free.end());
-    m_regions = findRegions(m_sketch);
+    if (!m_sketch.texts.empty()) m_full = m_sketch.full();
+    m_regions = findRegions(full());
     m_selected.erase(std::remove_if(m_selected.begin(), m_selected.end(), [&](int id) { return !m_sketch.point(id) && !m_sketch.curve(id) && !m_sketch.rule(id); }), m_selected.end());
     m_areas.erase(std::remove_if(m_areas.begin(), m_areas.end(), [&](const std::string& k) { return std::none_of(m_regions.begin(), m_regions.end(), [&](const Region& r) { return r.key == k; }); }), m_areas.end());
     m_hoverId = 0;
@@ -90,7 +91,30 @@ std::vector<Region> SketchEditor::pickedAreas() const {
     return v;
 }
 std::string SketchEditor::areaAt(Dot p) const {
-    for (const auto& r : m_regions) if (contains(m_sketch, r, p)) return r.key;
+    if (const auto* t = textAt(p)) return "t" + std::to_string(t->id);
+    for (const auto& r : m_regions) if (contains(full(), r, p)) return r.key;
+    return {};
+}
+const SketchText* SketchEditor::textAt(Dot p) const { // also between its letters
+    for (auto t = m_sketch.texts.rbegin(); t != m_sketch.texts.rend(); ++t) if (textBox(*t).holds(m_sketch.inText(*t, p))) return &*t;
+    return nullptr;
+}
+const SketchText* SketchEditor::pickedText() const {
+    return m_selected.empty() && m_areas.size() == 1 && m_areas[0][0] == 't' ? m_sketch.words(std::atoi(m_areas[0].c_str() + 1)) : nullptr;
+}
+std::string SketchEditor::setText(SketchText t) {
+    Sketch next = m_sketch;
+    const auto* old = pickedText();
+    t.id = old ? old->id : 0;
+    t.at = old ? old->at : Sketch::kOrigin;
+    if (const auto e = next.setText(t, &m_parameters); !e.empty()) return e;
+    m_text = std::move(t);
+    if (!old) return {};
+    if (m_typing == m_text.id && m_typed == m_version) m_redo.clear(); else remember(); // typing a word is one step
+    m_sketch = std::move(next);
+    changed();
+    m_typing = m_text.id;
+    m_typed = m_version;
     return {};
 }
 void SketchEditor::remember() {
@@ -128,10 +152,39 @@ void SketchEditor::setTool(SketchTool tool, Rule rule) {
     m_areas.clear();
     m_strokes.clear();
     m_inked.clear();
+    if (tool != m_tool) { m_way = 0; setSizes("", ""); }
     m_tool = tool;
     m_rule = rule;
     cancelStroke();
     m_placed.clear();
+}
+void SketchEditor::setWay(int way) { if (m_way == way) return; m_way = way; cancelStroke(); m_placed.clear(); setSizes("", ""); }
+std::string SketchEditor::setSizes(const std::string& first, const std::string& second) {
+    std::string wrong;
+    for (int i : {0, 1}) {
+        const std::string& text = i ? second : first;
+        m_sizeText[i].clear();
+        m_size[i] = 0;
+        if (text.empty()) continue;
+        const Value v = m_parameters.value(text);
+        const bool angle = i == 1 && (m_tool == SketchTool::Line || m_tool == SketchTool::Centreline || m_tool == SketchTool::Arc);
+        const bool line = angle && m_tool != SketchTool::Arc;
+        const bool fine = v.ok() && (line ? std::abs(v.number) <= 360 : angle ? v.number > 0 && v.number < 360 : v.number >= 0.001 && v.number <= 1e5);
+        if (!fine) { if (wrong.empty()) wrong = v.ok() ? "This size is not possible." : v.error; continue; }
+        m_sizeText[i] = text;
+        m_size[i] = v.number + (line ? 720 : 0);
+    }
+    return wrong;
+}
+void SketchEditor::sizesDone() {
+    if (m_placed.empty() || !needed()) return;
+    if (m_placed.size() < needed()) {
+        if (m_tool != SketchTool::Rectangle || m_way == 2 || !m_size[0] || !m_size[1]) return;
+        const Dot a = m_placed[0].at; // to the side where the pointer is
+        m_placed.push_back({{a.x + (m_hovering && m_at.x < a.x - kSlop * m_mm ? -1 : 1), a.y + (m_hovering && m_at.y < a.y - kSlop * m_mm ? -1 : 1)}, 0, 0, 0, false, false});
+    }
+    m_moved = false; // lines go on from the end, as with taps
+    create();
 }
 void SketchEditor::escape() {
     if (!m_placed.empty()) m_placed.clear();
@@ -141,6 +194,7 @@ void SketchEditor::escape() {
 }
 void SketchEditor::cancelStroke() {
     if (m_dragId) { m_sketch = m_before; changed(); }
+    m_dragText = false;
     if (m_pressed && m_first && !m_placed.empty()) m_placed.pop_back();
     m_pressed = m_moved = m_first = false;
     m_dragId = 0;
@@ -223,13 +277,155 @@ int SketchEditor::pointFor(const Snap& s) {
 
 // ---- drawing ------------------------------------------------------------------------
 
-size_t SketchEditor::needed() const {
+size_t SketchEditor::corners() const {
     switch (m_tool) {
-    case SketchTool::Line: case SketchTool::Centreline: case SketchTool::Rectangle: case SketchTool::Circle: case SketchTool::Polygon: return 2;
+    case SketchTool::Line: case SketchTool::Centreline: case SketchTool::Polygon: return 2;
+    case SketchTool::Rectangle: case SketchTool::Circle: return m_way == 2 ? 3 : 2;
     case SketchTool::Arc: case SketchTool::Slot: return 3;
-    case SketchTool::Point: return 1;
+    case SketchTool::Point: case SketchTool::Text: return 1;
     default: return 0;
     }
+}
+size_t SketchEditor::needed() const {
+    const bool one = m_size[0] > 0, both = one && m_size[1] > 0;
+    if ((m_tool == SketchTool::Circle && m_way == 0 && one) || (m_tool == SketchTool::Rectangle && m_way == 1 && both) || ((m_tool == SketchTool::Line || m_tool == SketchTool::Centreline) && both)) return 1;
+    return m_tool == SketchTool::Slot && m_size[1] > 0 ? 2 : corners();
+}
+
+std::vector<Dot> SketchEditor::fitted(std::vector<Dot> p) const {
+    if (p.empty() || corners() < 2) return p;
+    const double s = m_size[0], t = m_size[1];
+    const Dot a = p[0];
+    if (p.size() < 2 && needed() < 2) p.push_back(a + Dot{1, 1}); // the sizes tell the rest
+    if (p.size() < 2) return p;
+    const Dot d = p[1] - a, u = unit(d);
+    const auto like = [](double size, double by) { return size > 0 ? std::copysign(size, by) : by; };
+    switch (m_tool) {
+    case SketchTool::Line: case SketchTool::Centreline:
+        if (t > 0) { const Dot w = around({}, 1, t * kPi / 180); p[1] = a + w * (s > 0 ? s : std::max(dot(d, w), 1e-3)); }
+        else if (s > 0) p[1] = a + u * s;
+        break;
+    case SketchTool::Rectangle:
+        if (m_way == 0) p[1] = a + Dot{like(s, d.x), like(t, d.y)};
+        else if (m_way == 1) p[1] = a + Dot{like(s / 2, d.x), like(t / 2, d.y)};
+        else {
+            if (s > 0) p[1] = a + u * s;
+            if (p.size() > 2) p[2] = p[1] + normal(u) * like(t, dot(p[2] - a, normal(u)));
+        }
+        break;
+    case SketchTool::Circle: if (s > 0 && m_way < 2) p[1] = a + u * (m_way ? s : s / 2); break;
+    case SketchTool::Polygon: if (s > 0) p[1] = a + u * (s / 2); break;
+    case SketchTool::Slot:
+        if (s > 0) p[1] = a + u * s;
+        if (t > 0) { p.resize(3); p[2] = p[1] + normal(u) * (t / 2); }
+        break;
+    case SketchTool::Arc:
+        if (m_way == 0) break;
+        if (s > 0) p[1] = a + u * s;
+        if (p.size() > 2) {
+            const Dot v = p[1] - a, w = p[2] - a;
+            const double side = cross(v, w) < 0 ? -1 : 1;
+            p[2] = t > 0 ? around(a, size(v), std::atan2(v.y, v.x) + side * (t == 180 ? t - 1e-9 : t) * kPi / 180) : a + unit(w) * size(v); // the side still shows at 180
+        }
+        break;
+    default: break;
+    }
+    return p;
+}
+
+std::string SketchEditor::build(Sketch& s, const std::vector<Dot>& p, const std::function<int(size_t)>& spot, std::vector<int>& made, std::vector<Typed>& sizes) const {
+    const Dot a = p[0], b = p[1];
+    const double far = size(b - a);
+    if (far < 1e-6) return "";
+    const auto tell = [&](Rule kind, std::vector<int> items, int which) { sizes.push_back({kind, std::move(items), which}); };
+    switch (m_tool) {
+    case SketchTool::Line: case SketchTool::Centreline: {
+        const int first = spot(0), last = spot(1);
+        if (first == last) return "";
+        made = {s.addLine(first, last)};
+        // also when it ends on something and happens to be level
+        if (std::abs(a.y - b.y) < 1e-9) s.addRule(Rule::Horizontal, {made[0]});
+        if (std::abs(a.x - b.x) < 1e-9) s.addRule(Rule::Vertical, {made[0]});
+        tell(Rule::Distance, {made[0]}, 0);
+        break;
+    }
+    case SketchTool::Rectangle: {
+        const bool turned = m_way == 2;
+        if (!turned && (std::abs(a.x - b.x) < 1e-6 || std::abs(a.y - b.y) < 1e-6)) return "";
+        if (turned && size(p[2] - b) < 1e-6) return "";
+        if (m_way == 0) made = s.addRectangle(spot(0), b);
+        else if (m_way == 1) {
+            const int middle = spot(0);
+            made = s.addRectangle(s.addPoint(a * 2 - b), b);
+            const int across = s.addLine(s.curve(made[0])->a, s.curve(made[1])->b, true);
+            s.addRule(Rule::Midpoint, {middle, across});
+        } else {
+            const int q[4] = {spot(0), spot(1), s.addPoint(p[2]), s.addPoint(a + p[2] - b)};
+            for (int i = 0; i < 4; ++i) made.push_back(s.addLine(q[i], q[(i + 1) % 4]));
+            if (std::abs(a.y - b.y) < 1e-9) s.addRule(Rule::Horizontal, {made[0]});
+            if (std::abs(a.x - b.x) < 1e-9) s.addRule(Rule::Vertical, {made[0]});
+            s.addRule(Rule::Perpendicular, {made[0], made[1]});
+            s.addRule(Rule::Parallel, {made[0], made[2]});
+            s.addRule(Rule::Parallel, {made[1], made[3]});
+        }
+        tell(Rule::Distance, {made[0]}, 0);
+        tell(Rule::Distance, {made[1]}, 1);
+        break;
+    }
+    case SketchTool::Circle:
+        if (m_way == 0) made = {s.addCircle(spot(0), far)};
+        else if (m_way == 1) made = {s.addCircle(s.addPoint((a + b) * 0.5), far / 2)};
+        else {
+            const Dot u = b - a, v = p[2] - a;
+            const double d = 2 * cross(u, v);
+            if (std::abs(d) < 1e-9 * (dot(u, u) + dot(v, v))) return "The three points are on one line.";
+            const Dot c = a + Dot{(v.y * dot(u, u) - u.y * dot(v, v)) / d, (u.x * dot(v, v) - v.x * dot(u, u)) / d};
+            made = {s.addCircle(s.addPoint(c), size(c - a))};
+        }
+        if (m_way < 2) tell(Rule::Diameter, {made[0]}, 0);
+        break;
+    case SketchTool::Polygon: {
+        const int middle = spot(0);
+        const double half = kPi / m_sides;
+        made = s.addPolygon(middle, m_way ? around(a, far / std::cos(half), std::atan2(b.y - a.y, b.x - a.x) - half) : b, m_sides);
+        if (m_way) { // the circle inside touches the sides
+            made.push_back(s.addCircle(middle, far, true));
+            s.addRule(Rule::Tangent, {made[0], made.back()});
+        }
+        tell(Rule::Diameter, {made.back()}, 0);
+        break;
+    }
+    case SketchTool::Arc:
+        if (m_way == 1) {
+            const Dot u = b - a, v = p[2] - a;
+            if (size(p[2] - b) < 1e-6) return "";
+            const int c = spot(0), from = spot(1), to = s.addPoint(p[2]);
+            const double t = m_size[1];
+            made = {(cross(u, v) > 0) != (t > 180) ? s.addArc(c, from, to) : s.addArc(c, to, from)};
+        } else if (const double r = m_size[0]; r > 0) { // to the side of the pointer
+            if (2 * r < far - 1e-9) return "The radius is too small for these ends.";
+            const Dot n = normal(unit(b - a)) * (cross(b - a, p[2] - a) < 0 ? 1 : -1);
+            const Dot c = (a + b) * 0.5 + n * std::sqrt(std::max(r * r - far * far / 4, 0.));
+            const int from = spot(0), to = spot(1);
+            made = {cross(b - a, n) > 0 ? s.addArc(s.addPoint(c), from, to) : s.addArc(s.addPoint(c), to, from)};
+        } else {
+            const int from = spot(0), to = spot(1);
+            if (const int id = s.addArc3(from, to, p[2])) made = {id}; else return "The three points are on one line.";
+        }
+        tell(Rule::Radius, {made[0]}, 0);
+        break;
+    case SketchTool::Slot: {
+        const double r = std::abs(dot(p[2] - a, normal(unit(b - a))));
+        if (r < 1e-6) return "";
+        const int first = spot(0), last = spot(1);
+        made = s.addSlot(first, last, r);
+        tell(Rule::Distance, {first, last}, 0);
+        if (!made.empty()) tell(Rule::Diameter, {made[0]}, 1);
+        break;
+    }
+    default: break;
+    }
+    return "";
 }
 
 void SketchEditor::press(Dot p, double mm, bool add) {
@@ -255,6 +451,8 @@ void SketchEditor::move(Dot p, double mm) {
         m_moved = true;
         if (m_tool == SketchTool::Select || m_tool == SketchTool::Dimension) {
             m_dragId = hit(m_pressAt, mm);
+            m_dragText = false;
+            if (const auto* t = !m_dragId && m_tool == SketchTool::Select && !m_add ? textAt(m_pressAt) : nullptr) { m_dragId = t->at; m_dragText = true; }
             const auto* label = m_sketch.rule(m_dragId);
             if (label && !isDimension(label->kind)) label = nullptr;
             if (label) m_grab = label->label;
@@ -266,8 +464,10 @@ void SketchEditor::move(Dot p, double mm) {
     if (!m_moved || !m_dragId) return;
     m_sketch = m_before; // always from the start, so that the way there does not matter
     for (auto& r : m_sketch.rules) if (r.id == m_dragId) { r.label = m_grab + (p - m_pressAt); return; }
-    const Snap s = m_sketch.point(m_dragId) && m_grid ? Snap{{std::round(p.x / gridStep(mm)) * gridStep(mm), std::round(p.y / gridStep(mm)) * gridStep(mm)}, 0, 0, 0, false, false} : Snap{p, 0, 0, 0, false, false};
-    m_sketch.drag(m_dragId, m_pressAt, s.at);
+    if (m_dragText) p = m_sketch.at(m_dragId) + (p - m_pressAt);
+    const Dot to = m_sketch.point(m_dragId) && m_grid ? Dot{std::round(p.x / gridStep(mm)) * gridStep(mm), std::round(p.y / gridStep(mm)) * gridStep(mm)} : p;
+    m_sketch.drag(m_dragId, m_pressAt, to);
+    if (!m_sketch.texts.empty()) m_full = m_sketch.full();
 }
 
 void SketchEditor::release(Dot p, double mm) {
@@ -276,6 +476,7 @@ void SketchEditor::release(Dot p, double mm) {
     m_pressed = false;
     if (m_dragId) {
         m_dragId = 0;
+        m_dragText = false;
         std::swap(m_sketch, m_before);
         remember();
         m_sketch = std::move(m_before);
@@ -317,60 +518,64 @@ void SketchEditor::place(const Snap& s) {
 
 void SketchEditor::create() {
     const Sketch before = m_sketch;
-    const auto placed = m_placed;
+    auto placed = m_placed;
     m_placed.clear();
     std::vector<int> made;
-    const Dot a = placed[0].at, b = placed.size() > 1 ? placed[1].at : a;
+    int text = 0;
     if (m_tool == SketchTool::Point) { const int p = pointFor(placed[0]); for (auto& q : m_sketch.points) if (q.id == p) q.own = true; }
-    else {
-        const int first = pointFor(placed[0]);
-        switch (m_tool) {
-        case SketchTool::Line: case SketchTool::Centreline: {
-            const int last = pointFor(placed[1]);
-            if (first == last) break;
-            made.push_back(m_sketch.addLine(first, last));
-            // also when it ends on something and happens to be level
-            if (std::abs(a.y - b.y) < 1e-9) m_sketch.addRule(Rule::Horizontal, {made[0]});
-            if (std::abs(a.x - b.x) < 1e-9) m_sketch.addRule(Rule::Vertical, {made[0]});
-            if (m_tool == SketchTool::Line && !m_moved && !placed[1].point) m_placed.push_back({m_sketch.at(last), last, 0, 0, false, false}); // taps go on from here
-            break;
-        }
-        case SketchTool::Rectangle:
-            if (std::abs(a.x - b.x) < 1e-6 || std::abs(a.y - b.y) < 1e-6) break;
-            made = m_sketch.addRectangle(first, b);
-            attach(m_sketch.curve(made[1])->b, placed[1]);
-            break;
-        case SketchTool::Circle:
-            made.push_back(m_sketch.addCircle(first, size(b - a)));
-            if (placed[1].point) m_sketch.addRule(Rule::PointOn, {placed[1].point, made[0]});
-            break;
-        case SketchTool::Polygon: made = m_sketch.addPolygon(first, b, m_sides); break;
-        case SketchTool::Arc: {
-            const int last = pointFor(placed[1]);
-            if (const int id = m_sketch.addArc3(first, last, placed[2].at)) made.push_back(id); else m_message = "The three points are on one line.";
-            break;
-        }
-        case SketchTool::Slot: {
-            const Dot n = normal(unit(b - a));
-            const double r = std::abs(dot(placed[2].at - a, n));
-            if (r < 1e-6) break;
-            const int last = pointFor(placed[1]);
-            made = m_sketch.addSlot(first, last, r);
-            if (placed[1].level) m_sketch.addRule(Rule::Horizontal, {first, last});
-            if (placed[1].upright) m_sketch.addRule(Rule::Vertical, {first, last});
-            break;
-        }
-        default: break;
-        }
+    else if (m_tool == SketchTool::Text) { // it has a point of its own, so that it can come off again
+        SketchText t = m_text;
+        t.id = 0;
+        t.at = m_sketch.addPoint(placed[0].at, true);
+        attach(t.at, placed[0]);
+        m_message = m_sketch.setText(std::move(t), &m_parameters, &text);
+        if (!m_message.empty()) { m_sketch = before; return; }
+    } else {
+        std::vector<Dot> p;
+        for (const auto& s : placed) p.push_back(s.at);
+        p = fitted(std::move(p));
+        placed.resize(p.size());
+        for (size_t i = 0; i < p.size(); ++i) if (size(placed[i].at - p[i]) > 1e-9) placed[i] = {p[i], 0, 0, 0, placed[i].level, placed[i].upright};
+        std::vector<int> known(p.size());
+        std::vector<Typed> sizes;
+        m_message = build(m_sketch, p, [&](size_t i) { if (!known[i]) known[i] = pointFor(placed[i]); return known[i]; }, made, sizes);
         if (made.empty()) { m_sketch = before; return; }
+        const auto end = [&](size_t i, int point) { if (i < placed.size() && !known[i]) attach(point, placed[i]); };
+        const auto touch = [&](size_t i) { if (placed[i].point) m_sketch.addRule(Rule::PointOn, {placed[i].point, made[0]}); };
+        if (m_tool == SketchTool::Rectangle && m_way != 1) end(m_way ? 2 : 1, m_sketch.curve(made[1])->b);
+        if (m_tool == SketchTool::Circle) for (size_t i = m_way ? 0 : 1; i < p.size(); ++i) touch(i);
+        if (m_tool == SketchTool::Slot) {
+            if (placed[1].level) m_sketch.addRule(Rule::Horizontal, {known[0], known[1]});
+            if (placed[1].upright) m_sketch.addRule(Rule::Vertical, {known[0], known[1]});
+        }
         const bool centre = m_tool == SketchTool::Centreline;
         if (m_construction || centre) for (auto& c : m_sketch.curves) if (has(made, c.id)) { c.construction = true; c.centre = centre; }
+        // The typed sizes become dimensions beside the shape.
+        Dot middle;
+        for (const Dot& q : p) middle = middle + q * (1. / double(p.size()));
+        for (const auto& s : sizes) {
+            const std::string& typed = m_sizeText[s.size];
+            if (typed.empty()) continue;
+            Dot label;
+            if (s.kind == Rule::Distance) {
+                const auto* c = m_sketch.curve(s.items[0]);
+                const Dot from = m_sketch.at(c ? c->a : s.items[0]), to = m_sketch.at(c ? c->b : s.items[1]), n = normal(unit(to - from)), half = (from + to) * 0.5;
+                label = half + n * ((dot(middle - half, n) > 1e-6 ? -1 : 1) * (22 * m_mm + (c ? 0 : m_size[1] / 2)));
+            } else {
+                const auto* c = m_sketch.curve(s.items[0]);
+                label = around(m_sketch.at(c->c), c->r + 26 * m_mm, m_tool == SketchTool::Slot ? std::atan2(p[0].y - p[1].y, p[0].x - p[1].x) : kPi / 4);
+            }
+            m_sketch.addRule(s.kind, s.items, typed, label, &m_parameters);
+        }
+        if (m_tool == SketchTool::Line && !m_moved && !placed[1].point) m_placed.push_back({m_sketch.at(known[1]), known[1], 0, 0, false, false}); // taps go on from here
+        if (m_tool == SketchTool::Line || centre) setSizes("", ""); // the next one is another one
     }
     std::swap(m_sketch, m_before);
     m_sketch = before;
     remember();
     m_sketch = std::move(m_before);
     changed();
+    if (text) { setTool(SketchTool::Select); m_areas = {"t" + std::to_string(text)}; } // and can be changed at once
 }
 
 void SketchEditor::createStroke(double mm) {
@@ -591,9 +796,11 @@ std::vector<Rule> SketchEditor::possible() const {
 }
 
 void SketchEditor::erase() {
-    if (m_selected.empty()) return;
+    auto ids = m_selected;
+    for (const auto& k : m_areas) if (k[0] == 't') ids.push_back(std::atoi(k.c_str() + 1));
+    if (ids.empty()) return;
     remember();
-    m_sketch.erase(m_selected);
+    m_sketch.erase(ids);
     m_selected.clear();
     changed();
 }
@@ -607,14 +814,23 @@ void SketchEditor::toggleConstruction() {
 std::string SketchEditor::hint() const {
     const size_t n = m_placed.size();
     switch (m_tool) {
-    case SketchTool::Select: return m_areas.empty() ? "" : "Tap Extrude to pull the selected area";
+    case SketchTool::Select: return m_areas.empty() ? "" : pickedText() ? "Drag the text, or tap Extrude to pull it" : "Tap Extrude to pull the selected area";
     case SketchTool::Line: return n ? "Tap the end of the line; tap the same point again to stop" : "Tap or drag to draw a line";
     case SketchTool::Centreline: return n ? "Tap the end of the axis" : "Draw an axis for Revolve, Mirror or Symmetry";
-    case SketchTool::Rectangle: return n ? "Tap the opposite corner" : "Tap or drag from corner to corner";
-    case SketchTool::Circle: return n ? "Tap a point on the circle" : "Tap the centre, or drag from it";
-    case SketchTool::Arc: return n == 0 ? "Tap the start of the arc" : n == 1 ? "Tap its end" : "Tap a point on the arc";
-    case SketchTool::Polygon: return n ? "Tap a corner" : "Tap the centre, or drag from it";
+    case SketchTool::Rectangle:
+        if (needed() < 2) return "Tap the middle of the rectangle";
+        if (m_way == 2) return n == 0 ? "Tap a corner" : n == 1 ? "Tap the next corner" : "Tap to set the height";
+        return n ? m_size[0] > 0 && m_size[1] > 0 ? "Tap the side where the rectangle should be" : m_way ? "Tap a corner" : "Tap the opposite corner" : m_way ? "Tap the middle, or drag from it" : "Tap or drag from corner to corner";
+    case SketchTool::Circle:
+        if (needed() < 2) return "Tap the centre of the circle";
+        if (m_way) return n == 0 ? "Tap a point on the circle" : n == 1 && m_way == 1 ? "Tap the opposite point" : n == 1 ? "Tap a second point" : "Tap a third point";
+        return n ? "Tap a point on the circle" : "Tap the centre, or drag from it";
+    case SketchTool::Arc:
+        if (m_way) return n == 0 ? "Tap the centre" : n == 1 ? "Tap the start of the arc" : "Tap where it ends";
+        return n == 0 ? "Tap the start of the arc" : n == 1 ? "Tap its end" : m_size[0] > 0 ? "Tap the side to which it bends" : "Tap a point on the arc";
+    case SketchTool::Polygon: return n ? m_way ? "Tap the middle of a side" : "Tap a corner" : "Tap the centre, or drag from it";
     case SketchTool::Slot: return n == 0 ? "Tap the centre of one end" : n == 1 ? "Tap the centre of the other end" : "Tap to set the width";
+    case SketchTool::Text: return "Tap where the text should stand";
     case SketchTool::Point: return "Tap to add points";
     case SketchTool::Trim: return "Tap the pieces to remove";
     case SketchTool::Corner: return "Tap a corner between two lines";
@@ -629,10 +845,10 @@ std::string SketchEditor::hint() const {
 // ---- how it looks ----------------------------------------------------------------------
 
 std::vector<Dot> SketchEditor::outline(const SketchCurve& c, double from, double to) const {
-    if (c.kind == CurveKind::Line) return {along(m_sketch, c, from), along(m_sketch, c, to)};
+    if (c.kind == CurveKind::Line) return {along(full(), c, from), along(full(), c, to)};
     const int parts = std::max(2, int(std::ceil(std::abs(to - from) / 4)));
     std::vector<Dot> v;
-    for (int i = 0; i <= parts; ++i) v.push_back(along(m_sketch, c, from + (to - from) * i / parts));
+    for (int i = 0; i <= parts; ++i) v.push_back(along(full(), c, from + (to - from) * i / parts));
     return v;
 }
 
@@ -726,31 +942,69 @@ void SketchEditor::draft(std::vector<Mark>& out, double mm) const {
         if (!m_eraser) out.push_back({Mark::Line, color, m_ink, {}});
         return;
     }
-    if (m_placed.empty()) return;
-    const Dot a = m_placed[0].at;
-    const Dot q = snap(m_at, mm, follows() ? &m_placed.back().at : nullptr).at, b = m_placed.size() > 1 ? m_placed[1].at : q;
-    if (!m_hovering || size(q - a) < 1e-9) { out.push_back({Mark::Spot, Ink::Draft, {a}, {}}); return; }
+    const auto letters = [&](const SketchText& t, Ink ink) { // hung on the point of its own small sketch
+        Sketch s;
+        SketchText u = t;
+        u.id = 0;
+        u.at = s.addPoint(snap(m_at, mm).at);
+        if (s.setText(std::move(u), &m_parameters).empty()) wordMarks(s.full(), s.texts[0], ink, out);
+    };
+    if (m_tool == SketchTool::Text) { if (m_hovering && !m_text.outline.empty()) letters(m_text, Ink::Draft); return; }
+    const bool ready = m_placed.empty() && needed() == 1 && corners() > 1 && m_hovering; // a tap draws it
+    if (m_placed.empty() && !ready) return;
+    std::vector<Dot> p = pointsNow(mm);
+    const Dot a = p[0];
+    if (p.size() < 2 || (!m_hovering && m_placed.size() < needed())) { out.push_back({Mark::Spot, Ink::Draft, {a}, {}}); return; }
     Sketch s; // the shape on its own, only to draw it
-    const int first = s.addPoint(a);
+    std::vector<int> made, known(p.size());
+    std::vector<Typed> sizes;
+    const auto spot = [&](size_t i) { if (!known[i]) known[i] = s.addPoint(p[i]); return known[i]; };
     char text[60];
-    std::snprintf(text, sizeof text, "%.4g", size(b - a));
-    switch (m_tool) {
-    case SketchTool::Line: case SketchTool::Centreline: s.addLine(first, s.addPoint(q)); break;
-    case SketchTool::Rectangle: s.addRectangle(first, q); std::snprintf(text, sizeof text, "%.4g x %.4g", std::abs(q.x - a.x), std::abs(q.y - a.y)); break;
-    case SketchTool::Circle: s.addCircle(first, size(q - a)); std::snprintf(text, sizeof text, "\u00D8%.4g", 2 * size(q - a)); break;
-    case SketchTool::Polygon: s.addPolygon(first, q, m_sides); break;
-    case SketchTool::Arc: if (m_placed.size() < 2 || !s.addArc3(first, s.addPoint(b), q)) s.addLine(first, s.addPoint(b)); else std::snprintf(text, sizeof text, "R%.4g", s.curves.back().r); break;
-    case SketchTool::Slot: if (const double r = m_placed.size() > 1 ? std::abs(dot(q - a, normal(unit(b - a)))) : 0; r > 1e-6) { s.addSlot(first, s.addPoint(b), r); std::snprintf(text, sizeof text, "%.4g", 2 * r); } else s.addLine(first, s.addPoint(b)); break;
-    default: return;
+    const double far = size(p[1] - a);
+    std::snprintf(text, sizeof text, "%.4g", far);
+    if (p.size() >= corners()) build(s, p, spot, made, sizes);
+    if (made.empty()) s.addLine(spot(0), spot(1));
+    else switch (m_tool) {
+        case SketchTool::Rectangle: {
+            const double k = m_way == 1 ? 2 : 1;
+            std::snprintf(text, sizeof text, "%.4g x %.4g", m_way == 2 ? far : std::abs(p[1].x - a.x) * k, m_way == 2 ? size(p[2] - p[1]) : std::abs(p[1].y - a.y) * k);
+            break;
+        }
+        case SketchTool::Circle: std::snprintf(text, sizeof text, "\u00D8%.4g", 2 * s.curve(made[0])->r); break;
+        case SketchTool::Polygon: std::snprintf(text, sizeof text, "\u00D8%.4g", 2 * far); break;
+        case SketchTool::Arc: std::snprintf(text, sizeof text, "R%.4g", s.curve(made[0])->r); break;
+        case SketchTool::Slot: std::snprintf(text, sizeof text, "%.4g", 2 * std::abs(dot(p[2] - a, normal(unit(p[1] - a))))); break;
+        default: break;
     }
     for (const auto& c : s.curves) {
         std::vector<Dot> v;
         const double end = c.kind == CurveKind::Line ? 1 : sweep(s, c);
         const int parts = c.kind == CurveKind::Line ? 1 : 60;
         for (int i = 0; i <= parts; ++i) v.push_back(along(s, c, end * i / parts));
-        out.push_back({Mark::Line, m_tool == SketchTool::Centreline ? Ink::Centre : m_construction ? Ink::Construction : Ink::Draft, std::move(v), {}});
+        out.push_back({Mark::Line, m_tool == SketchTool::Centreline ? Ink::Centre : m_construction || c.construction ? Ink::Construction : Ink::Draft, std::move(v), {}});
     }
-    out.push_back({Mark::Text, Ink::Draft, {q + Dot{0, 26 * mm}}, text});
+    out.push_back({Mark::Text, Ink::Draft, {p.back() + Dot{0, 26 * mm}}, text});
+}
+std::vector<Dot> SketchEditor::pointsNow(double mm) const {
+    std::vector<Dot> p;
+    for (const auto& s : m_placed) p.push_back(s.at);
+    if (p.size() < needed()) {
+        const Dot q = snap(m_at, mm, follows() && !m_placed.empty() ? &m_placed.back().at : nullptr).at;
+        if (p.empty() || size(q - p.back()) > 1e-9) p.push_back(q);
+    }
+    return fitted(std::move(p));
+}
+void SketchEditor::wordMarks(const Sketch& f, const SketchText& t, Ink ink, std::vector<Mark>& out) { // the curves of a loop follow each other
+    std::vector<Dot> row;
+    int first = 0;
+    for (const auto& c : f.curves) if (c.text == t.id) {
+        const double end = c.kind == CurveKind::Line ? 1 : sweep(f, c);
+        const int parts = c.kind == CurveKind::Line ? 1 : std::max(1, int(std::ceil(end / 12)));
+        const int from = c.back ? c.b : c.a, to = c.back ? c.a : c.b;
+        if (!first) first = from;
+        for (int i = 0; i <= parts; ++i) row.push_back(along(f, c, end * (c.back ? parts - i : i) / parts));
+        if (to == first) { out.push_back({Mark::Line, ink, std::move(row), {}}); row.clear(); first = 0; }
+    }
 }
 
 std::vector<Mark> SketchEditor::marks(double mm) const {
@@ -759,7 +1013,7 @@ std::vector<Mark> SketchEditor::marks(double mm) const {
         Mark m{Mark::Area, std::find(m_areas.begin(), m_areas.end(), r.key) != m_areas.end() ? Ink::PickedArea : r.key == m_hoverArea ? Ink::HoverArea : Ink::Area, {}, {}};
         const auto add = [&](const Loop& l) {
             const Dot start = l[0].a;
-            for (const auto& p : l) { const auto o = outline(*m_sketch.curve(p.curve), p.from, p.to); m.points.insert(m.points.end(), o.begin(), o.end()); }
+            for (const auto& p : l) { const auto o = outline(*full().curve(p.curve), p.from, p.to); m.points.insert(m.points.end(), o.begin(), o.end()); }
             m.points.push_back(start);
         };
         add(r.outer); // even-odd filling: the way to a hole and back cancels out
@@ -774,6 +1028,7 @@ std::vector<Mark> SketchEditor::marks(double mm) const {
         const Ink ink = has(m_selected, c.id) ? Ink::Selected : c.id == m_hoverId && m_tool != SketchTool::Trim ? Ink::Hover : c.centre ? Ink::Centre : c.construction ? Ink::Construction : c.fixed ? Ink::Reference : free(c.id) ? Ink::Free : Ink::Fixed;
         out.push_back({Mark::Line, ink, outline(c, 0, c.kind == CurveKind::Line ? 1 : sweep(m_sketch, c)), {}});
     }
+    for (const auto& t : m_sketch.texts) wordMarks(full(), t, std::find(m_areas.begin(), m_areas.end(), "t" + std::to_string(t.id)) != m_areas.end() ? Ink::Selected : free(t.at) ? Ink::Free : Ink::Fixed, out);
     if (const auto* c = m_tool == SketchTool::Trim ? m_sketch.curve(m_hoverId) : nullptr) { // what a tap would remove
         double t = 0, from = 0, to = c->kind == CurveKind::Line ? 1 : sweep(m_sketch, *c);
         distanceTo(m_sketch, *c, m_at, &t);

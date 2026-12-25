@@ -107,7 +107,15 @@ struct Graph {
     }
 };
 
-std::string keyOf(const Region& r) {
+// The side of the outline tells whether it is a part of a letter: "t5" for all parts of text 5.
+std::string textOf(const Sketch& s, const Region& r) {
+    const auto look = [&](const Loop& l) { for (const auto& p : l) if (const auto& c = *s.curve(p.curve); c.text && (p.to > p.from) != c.back) return c.text; return 0; };
+    int id = look(r.outer);
+    for (const auto& h : r.holes) if (!id) id = look(h);
+    return id ? "t" + std::to_string(id) : "";
+}
+std::string keyOf(const Sketch& s, const Region& r) {
+    if (const auto t = textOf(s, r); !t.empty()) return t;
     std::set<int> ids;
     for (const auto& p : r.outer) ids.insert(p.to > p.from ? p.curve : -p.curve);
     std::string k;
@@ -156,7 +164,7 @@ std::vector<Region> build(Graph& g) {
         }
         if (best >= 0) { regions[size_t(best)].area += signedArea(s, o); regions[size_t(best)].holes.push_back(std::move(o)); }
     }
-    for (auto& r : regions) { r.key = keyOf(r); if (!pointInside(s, r, r.outer.size() / 24 + 1) && !pointInside(s, r, 1)) r.area = 0; }
+    for (auto& r : regions) { r.key = keyOf(s, r); if (!pointInside(s, r, r.outer.size() / 24 + 1) && !pointInside(s, r, 1)) r.area = 0; }
     regions.erase(std::remove_if(regions.begin(), regions.end(), [](const Region& r) { return r.area <= 0; }), regions.end());
     return regions;
 }
@@ -171,13 +179,16 @@ std::vector<Region> findRegions(const Sketch& s) {
     Graph g{s, {}, {}, {}, {}};
     Sketch real = s; // only what can close an area
     real.curves.erase(std::remove_if(real.curves.begin(), real.curves.end(), [](const SketchCurve& c) { return c.construction; }), real.curves.end());
-    for (const auto& c : real.curves) {
+    std::vector<Box> boxes;
+    for (const auto& c : real.curves) boxes.push_back(boxOf(real, c));
+    for (size_t k = 0; k < real.curves.size(); ++k) {
+        const auto& c = real.curves[k];
         const double end = c.kind == CurveKind::Line ? 1 : sweep(real, c);
         const bool closed = c.kind == CurveKind::Circle;
-        const Box box = boxOf(real, c);
+        const Box& box = boxes[k];
         std::vector<double> cuts;
-        for (const auto& x : crossings(real, c.id)) cuts.push_back(x.t);
-        for (const auto& o : real.curves) if (o.id != c.id) for (int p : {o.a, o.b}) { // also ends that only touch it
+        for (const auto& x : crossings(real, c.id, &boxes)) cuts.push_back(x.t);
+        for (size_t o = 0; o < real.curves.size(); ++o) if (o != k && box.meets(boxes[o])) for (int p : {real.curves[o].a, real.curves[o].b}) { // also ends that only touch it
             double t = 0;
             if (p && box.holds(real.at(p)) && distanceTo(real, c, real.at(p), &t) < kJoin) cuts.push_back(t);
         }

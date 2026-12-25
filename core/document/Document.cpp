@@ -263,13 +263,31 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
         if (!s.sketch || !visible(int(i)) || int(i) == m_draftStep || folded("s" + std::to_string(s.feature->id))) continue;
         const std::string id = std::to_string(s.feature->id);
         try {
+            std::map<std::string, std::uint32_t> texts; // all parts of a text are one area
             for (const auto& r : *s.regions) {
-                m_areas.push_back({{}, "r:" + id + ":" + r.key, gp_Pnt(r.inside.x, r.inside.y, 0)});
+                const bool text = r.key[0] == 't';
+                const auto known = text ? texts.find(r.key) : texts.end();
+                if (known == texts.end()) m_areas.push_back({{}, "r:" + id + ":" + r.key, gp_Pnt(r.inside.x, r.inside.y, 0)});
+                const std::uint32_t area = kAreaBit | (known == texts.end() ? std::uint32_t(m_areas.size()) : known->second);
+                if (text) texts[r.key] = area & ~kAreaBit;
                 const auto flatMesh = buildMesh(profileFace(*s.sketch, r, s.plane).face);
-                auto& to = isUsed(i + 1, m_areas.back().name) ? used : all->areas;
-                for (auto v : flatMesh->triangles) { v.id = kAreaBit | std::uint32_t(m_areas.size()); to.push_back(v); }
+                auto& to = isUsed(i + 1, m_areas[(area & ~kAreaBit) - 1].name) ? used : all->areas;
+                for (auto v : flatMesh->triangles) { v.id = area; to.push_back(v); }
             }
             for (const auto& c : s.sketch->curves) {
+                if (c.text) { // it cannot be picked alone
+                    const auto area = texts.find("t" + std::to_string(c.text));
+                    if (area == texts.end()) continue;
+                    const double end = c.kind == CurveKind::Line ? 1 : sweep(*s.sketch, c);
+                    const int parts = c.kind == CurveKind::Line ? 1 : std::max(1, int(std::ceil(end / 15)));
+                    gp_Pnt a = place(s.plane, along(*s.sketch, c, 0));
+                    for (int k = 1; k <= parts; ++k) {
+                        const gp_Pnt b = place(s.plane, along(*s.sketch, c, end * k / parts));
+                        all->curves.push_back({{float(a.X()), float(a.Y()), float(a.Z())}, {float(b.X()), float(b.Y()), float(b.Z())}, kAreaBit | area->second});
+                        a = b;
+                    }
+                    continue;
+                }
                 m_curves.push_back({{}, "c:" + id + ":" + std::to_string(c.id), {}});
                 const double end = c.kind == CurveKind::Line ? 1 : sweep(*s.sketch, c);
                 const double length = c.kind == CurveKind::Line ? size(s.sketch->at(c.b) - s.sketch->at(c.a)) : c.r * end * M_PI / 180;
@@ -351,6 +369,13 @@ TopoDS_Shape Document::shapeOf(std::uint32_t id) const {
         const Step& s = *steps()[size_t(at)];
         const std::string rest = item.name.substr(colon + 1);
         if (id & kCurveBit) { const auto* c = s.sketch->curve(std::atoi(rest.c_str())); return c ? TopoDS_Shape(curveEdge(*s.sketch, *c, s.plane)) : TopoDS_Shape(); }
+        if (rest[0] == 't') {
+            TopoDS_Compound parts;
+            BRep_Builder builder;
+            builder.MakeCompound(parts);
+            for (const auto& r : *s.regions) if (r.key == rest) builder.Add(parts, profileFace(*s.sketch, r, s.plane).face);
+            return parts;
+        }
         for (const auto& r : *s.regions) if (r.key == rest && item.near.Distance({r.inside.x, r.inside.y, 0}) < 1e-9) return profileFace(*s.sketch, r, s.plane).face;
         return {};
     }

@@ -204,6 +204,16 @@ std::string Model::profiles(const Feature& f, const Body& body, size_t count, bo
         const int at = find(id);
         if (at < 0 || size_t(at) >= count || !steps[size_t(at)]->sketch) return "The sketch that this step used does not exist any more.";
         const Step& s = *steps[size_t(at)];
+        if (key[0] == 't') { // all parts of a text
+            std::vector<int> parts;
+            for (size_t k = 0; k < s.regions->size(); ++k) if ((*s.regions)[k].key == key) parts.push_back(int(k));
+            if (parts.empty()) return "The text that this step used does not exist any more.";
+            if (separate) return "A text cannot be used here.";
+            const auto known = std::find_if(chosen.begin(), chosen.end(), [&](const auto& c) { return c.first == at; });
+            auto& to = known == chosen.end() ? chosen.emplace_back(at, std::vector<int>()).second : known->second;
+            for (int k : parts) if (std::find(to.begin(), to.end(), k) == to.end()) to.push_back(k);
+            continue;
+        }
         const int region = findRegion(*s.sketch, *s.regions, key, {i->near.X(), i->near.Y()});
         if (region < 0) return "The area that this step used is not closed any more.";
         const auto group = std::find_if(chosen.begin(), chosen.end(), [&](const auto& c) { return c.first == at; });
@@ -341,6 +351,7 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             }
             if (!f.projections.empty() && !s.solve()) return stop("The sketch does not fit the changed body.");
             if (const auto e = s.update(parameters); !e.empty()) return stop(e);
+            if (!s.texts.empty()) s = s.full();
             out.regions = std::make_shared<const std::vector<Region>>(findRegions(s));
             out.sketch = std::make_shared<const Sketch>(std::move(s));
             return {before, {}};
@@ -513,6 +524,7 @@ std::vector<double> Model::numbers(const Feature& f) const {
     const auto add = [&](const std::string& t) { const Value v = parameters.value(t); n.push_back(v.ok() ? v.number : -1e300); };
     for (const char* k : kExpressions) if (const auto v = f.values.find(k); v != f.values.end()) add(v->second);
     for (const auto& r : f.sketch.rules) if (!r.text.empty()) add(r.text);
+    for (const auto& t : f.sketch.texts) { add(t.height); add(t.angle); }
     return n;
 }
 
@@ -549,10 +561,16 @@ void Model::rename(const std::string& from, const std::string& to) {
         auto f = std::make_shared<Feature>(*s->feature);
         bool any = false;
         for (const char* k : kExpressions) if (const auto v = f->values.find(k); v != f->values.end()) any = replaceWord(v->second, from, to) || any;
-        for (auto& r : f->sketch.rules) any = replaceWord(r.text, from, to) || any;
+        const auto within = [&](Sketch& k) {
+            bool found = false;
+            for (auto& r : k.rules) found = replaceWord(r.text, from, to) || found;
+            for (auto& t : k.texts) for (auto* e : {&t.height, &t.angle}) found = replaceWord(*e, from, to) || found;
+            return found;
+        };
+        any = within(f->sketch) || any;
         if (!any) continue;
         auto next = std::make_shared<Step>(*s);
-        if (s->sketch) { auto k = std::make_shared<Sketch>(*s->sketch); for (auto& r : k->rules) replaceWord(r.text, from, to); next->sketch = k; }
+        if (s->sketch) { auto k = std::make_shared<Sketch>(*s->sketch); within(*k); next->sketch = k; }
         next->feature = f;
         s = next;
     }
@@ -563,7 +581,8 @@ bool Model::mentions(const std::string& name) const {
     return std::any_of(steps.begin(), steps.end(), [&](const StepPtr& s) {
         const Feature& f = *s->feature;
         return std::any_of(std::begin(kExpressions), std::end(kExpressions), [&](const char* k) { return in(f.value(k)); }) ||
-               std::any_of(f.sketch.rules.begin(), f.sketch.rules.end(), [&](const SketchRule& r) { return in(r.text); });
+               std::any_of(f.sketch.rules.begin(), f.sketch.rules.end(), [&](const SketchRule& r) { return in(r.text); }) ||
+               std::any_of(f.sketch.texts.begin(), f.sketch.texts.end(), [&](const SketchText& t) { return in(t.height) || in(t.angle); });
     });
 }
 

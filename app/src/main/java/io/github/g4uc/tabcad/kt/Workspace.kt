@@ -13,6 +13,7 @@ import android.system.OsConstants
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CompletableDeferred
@@ -168,6 +169,10 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private val backupLock = Mutex()
     private var backupJob: Job? = null
     val freePen = FreePen()
+    /** The type of each shape in the sketch that was used last */
+    val ways = mutableStateMapOf<Int, Int>()
+    /** The next text of a sketch */
+    var words by mutableStateOf(Words())
     private var previewJob: Job? = null
     private var limitJob: Job? = null
     private var waitJob: Job? = null
