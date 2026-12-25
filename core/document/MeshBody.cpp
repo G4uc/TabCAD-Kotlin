@@ -9,6 +9,7 @@
 #include <Geom_Line.hxx>
 #include <Geom_Plane.hxx>
 #include <Standard_Failure.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Iterator.hxx>
@@ -75,7 +76,7 @@ public:
             rounds.clear();
             if (faces() <= kMostFaces) s = build();
         }
-        if (s.IsNull()) why = "Its triangles do not make a proper body.";
+        if (s.IsNull()) why = "Its triangles do not make a proper body (" + fault + ").";
         return s;
     }
 
@@ -90,6 +91,7 @@ private:
     std::vector<int> part;           // of a triangle: a flat face, or flats.size() + a round one
     std::vector<std::array<int, 3>> around; // up to three parts that meet in a point
     double least = 0, eps = 0, close = 0;
+    mutable std::string fault; // where build() gave up, for reports of problems
 
     static std::uint32_t after(std::uint32_t h) { return h % 3 == 2 ? h - 2 : h + 1; }
     std::uint32_t from(std::uint32_t h) const { return T[h / 3][h % 3]; }
@@ -576,7 +578,7 @@ private:
                             for (size_t k = i; k < e; ++k) { const auto g = l[(start + k) % n]; c.points.push_back(from(g)); chainOf[g] = chainOf[twin[g]] = int(chains.size()); }
                             c.points.push_back(to(l[(start + e - 1) % n]));
                             c.ring = ringed;
-                            if (!curve(B, c, vertexAt)) return {};
+                            if (!curve(B, c, vertexAt)) { fault = "edge"; return {}; }
                             chains.push_back(std::move(c));
                             loop.emplace_back(int(chains.size()) - 1, along(chains.back(), h));
                         } else loop.emplace_back(chainOf[h], along(chains[size_t(chainOf[h])], h));
@@ -588,7 +590,7 @@ private:
                     sizes.push_back(a.Modulus());
                 }
                 TopoDS_Face& face = made[id];
-                if (r) { if (!roundFace(B, *r, loops, chains, face)) return {}; continue; }
+                if (r) { if (!roundFace(B, *r, loops, chains, face)) { fault = "round face"; return {}; } continue; }
                 const Flat& f = flats[id];
                 B.MakeFace(face, new Geom_Plane(gp_Pln(gp_Pnt(f.n * f.d), gp_Dir(f.n))), 1e-7);
                 std::vector<size_t> order(loops.size()); // the border around it comes first
@@ -603,7 +605,17 @@ private:
             }
             for (size_t p = 0; p < P.size(); ++p) if (!vertex[p].IsNull()) B.UpdateVertex(vertex[p], loose[p]);
             return solids(B, made);
-        } catch (const Standard_Failure&) { return {}; }
+        } catch (const Standard_Failure& e) { fault = e.DynamicType()->Name(); return {}; }
+    }
+    // The first thing that OpenCASCADE does not like: type of the shape and number of the problem
+    static std::string firstFault(const BRepCheck_Analyzer& check, const TopoDS_Shape& all) {
+        for (const auto type : {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_WIRE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID}) for (TopExp_Explorer i(all, type); i.More(); i.Next()) {
+            const auto result = check.Result(i.Current());
+            if (result.IsNull()) continue;
+            for (const auto s : result->Status()) if (s != BRepCheck_NoError) return "check " + std::to_string(int(type)) + "." + std::to_string(int(s));
+            for (result->InitContextIterator(); result->MoreShapeInContext(); result->NextShapeInContext()) for (const auto s : result->StatusOnShape()) if (s != BRepCheck_NoError) return "check " + std::to_string(int(type)) + "." + std::to_string(int(s)) + " in " + std::to_string(int(result->ContextualShape().ShapeType()));
+        }
+        return "check";
     }
     // Does the side of the mesh run in the direction of the curve?
     bool along(const Chain& c, std::uint32_t h) const {
@@ -752,6 +764,7 @@ private:
             if (shell[size_t(r)].IsNull()) { B.MakeShell(shell[size_t(r)]); if (std::abs(size[size_t(r)]) > 1e-9) (size[size_t(r)] > 0 ? outer : inner).push_back(r); }
             B.Add(shell[size_t(r)], made[i]);
         }
+        fault = "pieces";
         if (outer.empty() || outer.size() > 200 || inner.size() > 200) return {};
         std::vector<TopoDS_Solid> all(outer.size());
         for (size_t i = 0; i < outer.size(); ++i) { shell[size_t(outer[i])].Closed(Standard_True); B.MakeSolid(all[i]); B.Add(all[i], shell[size_t(outer[i])]); }
@@ -766,10 +779,11 @@ private:
         }
         TopoDS_Shape result = all[0];
         if (all.size() > 1) { TopoDS_Compound k; B.MakeCompound(k); for (const auto& s : all) B.Add(k, s); result = k; }
-        if (!BRepCheck_Analyzer(result).IsValid()) return {};
+        if (const BRepCheck_Analyzer check(result); !check.IsValid()) { fault = firstFault(check, result); return {}; }
         double want = 0;
         for (const double v : size) want += v;
         const double got = volumeOf(result);
+        fault = "volume";
         return got > 0.9 * want && got < 1.12 * want ? result : TopoDS_Shape();
     }
     template <class R> bool inside(const V& p, int id, const R& root) const {

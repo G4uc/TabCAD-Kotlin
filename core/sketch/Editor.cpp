@@ -651,6 +651,11 @@ void SketchEditor::tap(Dot p, double mm, bool add) {
     switch (m_tool) {
     case SketchTool::Select:
         if (const auto* r = m_sketch.rule(id); r && isDimension(r->kind) && !add) { m_editDimension = id; m_selected = {id}; m_areas.clear(); break; }
+        if (const auto t = std::find_if(m_sketch.texts.begin(), m_sketch.texts.end(), [&](const SketchText& w) { return w.at == id; }); !add && t != m_sketch.texts.end() && pickedText() != &*t) {
+            m_selected.clear(); // the point of a text stands for the text; a second tap takes the point alone
+            m_areas = {"t" + std::to_string(t->id)};
+            break;
+        }
         if (!id) { // inside an area
             const std::string key = areaAt(p);
             const auto known = std::find(m_areas.begin(), m_areas.end(), key);
