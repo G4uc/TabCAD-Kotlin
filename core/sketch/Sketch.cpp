@@ -5,6 +5,7 @@
 #include <cmath>
 #include <locale>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace tabcad {
@@ -293,7 +294,7 @@ bool Sketch::valid(Rule kind, const std::vector<int>& items) const {
     if (kind == Rule::Offset) { // pairs: a curve and its copy
         for (size_t i = 0; i < items.size(); i += 2) {
             const auto *c = curve(items[i]), *d = i + 1 < items.size() ? curve(items[i + 1]) : nullptr;
-            if (!c || !d || c == d || isBent(*c) || c->kind != d->kind || (c->kind != CurveKind::Line && c->c != d->c)) return false;
+            if (!c || !d || c == d || isBent(*c) || isBent(*d) || (c->kind == CurveKind::Line) != (d->kind == CurveKind::Line) || (c->kind != CurveKind::Line && c->c != d->c)) return false; // a trimmed circle is an arc, and its copy still a circle
         }
         return !items.empty();
     }
@@ -436,7 +437,12 @@ void Sketch::equations(const std::vector<double>& x, const std::vector<double>& 
         add(c.a); add(c.b); add(c.c);
         return v;
     };
-    const auto spot = [&](const std::vector<double>& v, int p) { const size_t i = size_t(pointIndex(p)); return Dot{v[2 * i], v[2 * i + 1]}; };
+    std::unordered_map<int, size_t> spots; // of the points, looked up once
+    const auto spot = [&](const std::vector<double>& v, int p) {
+        if (spots.empty()) for (size_t i = 0; i < points.size(); ++i) spots[points[i].id] = 2 * i;
+        const size_t i = spots[p];
+        return Dot{v[i], v[i + 1]};
+    };
     const auto shapeOf = [&](const std::vector<double>& v, const SketchCurve& c) {
         if (c.kind == CurveKind::Ellipse) return Bent(spot(v, c.c), spot(v, c.through[0]), spot(v, c.through[1]), nullptr, nullptr);
         std::vector<Dot> p;

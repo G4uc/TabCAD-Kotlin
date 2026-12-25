@@ -35,7 +35,7 @@ Bent::Bent(Dot centre, Dot major, Dot minor, const Dot* from, const Dot* to) : m
         m_end = turned(angleOf(*to) - m_start);
         if (m_end < 1e-9) m_end = 360;
     }
-    sample();
+    m_box = around();
 }
 
 Bent::Bent(const std::vector<Dot>& p, bool closed) : m_closed(closed) {
@@ -72,19 +72,22 @@ Bent::Bent(const std::vector<Dot>& p, bool closed) : m_closed(closed) {
     }
     double knot = 0;
     for (size_t i = 0; i < n; ++i) {
-        Span s{h[i], knot, {}};
+        Span s{h[i], knot, {}, {}};
         s.a[0] = p[i];
         s.a[1] = slope(i) - (m[i] * 2 + m[i + 1]) * (h[i] / 6);
         s.a[2] = m[i] * 0.5;
         s.a[3] = (m[i + 1] - m[i]) * (1 / (6 * h[i]));
+        const Dot u = p[i] + s.a[1] * (h[i] / 3), v = p[i + 1] - (s.a[1] + (s.a[2] * 2 + s.a[3] * (3 * h[i])) * h[i]) * (h[i] / 3);
+        s.box = {least(least(p[i], p[i + 1]), least(u, v)), most(most(p[i], p[i + 1]), most(u, v))}; // it stays between the poles
         m_spans.push_back(s);
         knot += h[i];
     }
     m_end = kSpan * double(n);
-    sample();
+    m_box = m_spans[0].box;
+    for (const auto& s : m_spans) m_box = {least(m_box.low, s.box.low), most(m_box.high, s.box.high)};
 }
 
-void Bent::sample() {
+void Bent::sample() const {
     const int n = std::max(4, int(std::ceil(m_end / kStep - 1e-9)));
     for (int i = 0; i <= n; ++i) m_dots.push_back(at(m_end * i / n));
 }
@@ -120,17 +123,19 @@ double Bent::angleOf(Dot p) const {
 }
 
 double Bent::nearest(Dot p) const {
+    if (m_dots.empty()) sample();
     const int n = int(m_dots.size()) - 1;
     const double step = m_end / n;
     double best = 1e300, where = 0;
     const auto look = [&](double t) { const double d = size(at(t) - p); if (d < best) { best = d; where = t; } };
     if (!m_closed) { look(0); look(m_end); }
-    const auto away = [&](int i) { return size(m_dots[size_t(m_closed ? (i % n + n) % n : std::clamp(i, 0, n))] - p); };
+    const auto away = [&](int i) { const Dot d = m_dots[size_t(m_closed ? (i % n + n) % n : std::clamp(i, 0, n))] - p; return std::sqrt(dot(d, d)); };
     double before = away(-1), now = away(0);
     for (int i = 0; i < n + (m_closed ? 0 : 1); ++i) {
         const double next = away(i + 1);
+        if (now > before || now > next) { before = now; now = next; continue; }
         const double reach = std::max(size(m_dots[size_t(std::min(i + 1, n))] - m_dots[size_t(std::min(i, n))]), size(m_dots[size_t(std::max(i, 1))] - m_dots[size_t(std::max(i, 1) - 1)]));
-        if (now <= before && now <= next && now - 1.5 * reach < best) { // the way to p stands upright on the curve somewhere here
+        if (now - 1.5 * reach < best) { // the way to p stands upright on the curve somewhere here
             double lo = (i - 1) * step, hi = (i + 1) * step;
             if (!m_closed) { lo = std::max(lo, 0.); hi = std::min(hi, m_end); }
             double t = i * step;
@@ -179,21 +184,12 @@ double Bent::bulge(double from, double to) const {
     }
     return sum;
 }
-Box Bent::box() const {
-    if (round()) {
-        const Dot r{std::hypot(m_u.x, m_v.x), std::hypot(m_u.y, m_v.y)};
-        if (m_closed) return {m_c - r, m_c + r};
-        Box b{least(at(0), at(m_end)), most(at(0), at(m_end))};
-        const auto far = [&](double angle) { const double t = turned(angle * 180 / kPi - m_start); if (t < m_end) { b.low = least(b.low, at(t)); b.high = most(b.high, at(t)); } };
-        for (double half : {0., kPi}) { far(std::atan2(m_v.x, m_u.x) + half); far(std::atan2(m_v.y, m_u.y) + half); }
-        return b;
-    }
-    Box b{at(0), at(0)};
-    for (const auto& s : m_spans) { // it stays between the poles
-        const Dot p = s.a[0], q = p + s.a[1] * s.h + s.a[2] * (s.h * s.h) + s.a[3] * (s.h * s.h * s.h);
-        const Dot w = s.a[1] + s.a[2] * (2 * s.h) + s.a[3] * (3 * s.h * s.h);
-        for (const Dot& k : {q, p + s.a[1] * (s.h / 3), q - w * (s.h / 3)}) { b.low = least(b.low, k); b.high = most(b.high, k); }
-    }
+Box Bent::around() const { // an ellipse
+    const Dot r{std::hypot(m_u.x, m_v.x), std::hypot(m_u.y, m_v.y)};
+    if (m_closed) return {m_c - r, m_c + r};
+    Box b{least(at(0), at(m_end)), most(at(0), at(m_end))};
+    const auto far = [&](double angle) { const double t = turned(angle * 180 / kPi - m_start); if (t < m_end) { b.low = least(b.low, at(t)); b.high = most(b.high, at(t)); } };
+    for (double half : {0., kPi}) { far(std::atan2(m_v.x, m_u.x) + half); far(std::atan2(m_v.y, m_u.y) + half); }
     return b;
 }
 
@@ -209,6 +205,8 @@ int Bent::turns(double from, double to, Dot a, Dot b, Dot q) const {
             return go(s, m, p, e, depth + 1) + go(m, t, e, r, depth + 1);
         }
     };
+    const auto apart = [&](const Box& k) { return q.x < k.low.x - 1e-6 || q.x > k.high.x + 1e-6 || q.y < k.low.y - 1e-6 || q.y > k.high.y + 1e-6; };
+    if (apart(m_box)) return crosses(a, b, q); // as if it were straight
     const Walk walk{*this, q};
     const bool back = from > to;
     const double low = std::min(from, to), high = std::max(from, to);
@@ -220,7 +218,8 @@ int Bent::turns(double from, double to, Dot a, Dot b, Dot q) const {
     for (size_t i = 0; i + 1 < cuts.size(); ++i) {
         const Dot r = i + 2 == cuts.size() ? (back ? a : b) : at(cuts[i + 1]);
         // way() at a point belongs to the piece after it; a tiny step back is close enough for the box
-        n += walk.go(cuts[i], cuts[i + 1] - 1e-9 * kSpan, p, r, 0);
+        double u, k;
+        n += apart(span((cuts[i] + cuts[i + 1]) / 2, u, k).box) ? crosses(p, r, q) : walk.go(cuts[i], cuts[i + 1] - 1e-9 * kSpan, p, r, 0);
         p = r;
     }
     return back ? -n : n;
@@ -255,11 +254,18 @@ void Bent::poles(double from, double to, std::vector<Dot>& poles, std::vector<do
 std::shared_ptr<const Bent> bentOf(const Sketch& s, const SketchCurve& c) {
     struct Known { std::vector<Dot> from; CurveKind kind = CurveKind::Line; std::shared_ptr<const Bent> bent; };
     static thread_local std::vector<Known> known(512);
+    Known& k = known[size_t(c.id) % known.size()];
+    if (k.bent && k.kind == c.kind && k.bent->closed() == isClosed(c)) { // the same points as before?
+        size_t i = 0;
+        const auto is = [&](int id) { if (i >= k.from.size()) return false; const Dot p = s.at(id), &q = k.from[i++]; return p.x == q.x && p.y == q.y; };
+        bool same = c.kind != CurveKind::Ellipse || is(c.c);
+        for (size_t n = 0; same && n < c.through.size(); ++n) same = is(c.through[n]);
+        if (same && c.kind == CurveKind::Ellipse && c.a) same = is(c.a) && is(c.b);
+        if (same && i == k.from.size()) return k.bent;
+    }
     std::vector<Dot> p;
     if (c.kind == CurveKind::Ellipse) { p = {s.at(c.c), s.at(c.through[0]), s.at(c.through[1])}; if (c.a) { p.push_back(s.at(c.a)); p.push_back(s.at(c.b)); } }
     else for (int id : c.through) p.push_back(s.at(id));
-    Known& k = known[size_t(c.id) % known.size()];
-    if (k.bent && k.kind == c.kind && k.bent->closed() == isClosed(c) && k.from.size() == p.size() && std::equal(p.begin(), p.end(), k.from.begin(), [](Dot a, Dot b) { return a.x == b.x && a.y == b.y; })) return k.bent;
     k.bent = c.kind == CurveKind::Ellipse ? std::make_shared<const Bent>(p[0], p[1], p[2], c.a ? &p[3] : nullptr, c.a ? &p[4] : nullptr) : std::make_shared<const Bent>(p, isClosed(c));
     k.kind = c.kind;
     k.from = std::move(p);
@@ -290,7 +296,7 @@ Dot Track::way(double t) const {
 }
 
 namespace {
-struct Bit { double from, to; Box box; };
+struct Bit { double from, to; Box box; Dot way; double turn; }; // `turn`: how far the direction goes away from `way`, as an angle
 std::vector<Bit> bitsOf(const Track& x, const Box* near) {
     std::vector<Bit> out;
     const int n = x.kind == CurveKind::Line ? 1 : std::max(4, int(std::ceil(x.end / (x.bent ? kStep : 15) - 1e-9)));
@@ -299,8 +305,10 @@ std::vector<Bit> bitsOf(const Track& x, const Box* near) {
         const Dot a = x.at(s), b = x.at(t);
         double off = 1e-7;
         if (n > 1) for (double f : {.25, .5, .75}) off = std::max(off, 2 * size(x.at(s + (t - s) * f) - (a + (b - a) * f)));
-        const Bit bit{s, t, {least(a, b) - Dot{off, off}, most(a, b) + Dot{off, off}}};
-        if (!near || bit.box.meets(*near)) out.push_back(bit);
+        Bit bit{s, t, {least(a, b) - Dot{off, off}, most(a, b) + Dot{off, off}}, b - a, 0};
+        if (near && !bit.box.meets(*near)) continue;
+        if (n > 1) for (double f : {0., .25, .5, .75, 1 - 1e-9}) { const Dot w = x.way(s + (t - s) * f); bit.turn = std::max(bit.turn, 1.5 * std::abs(std::atan2(cross(bit.way, w), dot(bit.way, w)))); }
+        out.push_back(bit);
     }
     return out;
 }
@@ -309,8 +317,14 @@ Box around(const std::vector<Bit>& bits) {
     for (const auto& k : bits) b = {least(b.low, k.box.low), most(b.high, k.box.high)};
     return b;
 }
+// Do two pieces go in directions that are so different that they can meet only once?
+bool once(const Bit& p, const Bit& q) {
+    const double a = std::abs(std::atan2(cross(p.way, q.way), dot(p.way, q.way)));
+    return std::min(a, kPi - a) > p.turn + q.turn;
+}
 bool meet(const Track& x, const Track& y, const Bit& p, const Bit& q, double s, double t, std::pair<double, double>& out) {
     const double ws = p.to - p.from, wt = q.to - q.from;
+    int outside = 0;
     for (int k = 0; k < 60; ++k) {
         const Dot f = x.at(p.from + s * ws) - y.at(q.from + t * wt), u = x.way(p.from + s * ws) * ws, v = y.way(q.from + t * wt) * wt;
         const double det = cross(u, v), scale = dot(u, u) + dot(v, v);
@@ -322,6 +336,8 @@ bool meet(const Track& x, const Track& y, const Bit& p, const Bit& q, double s, 
         s = std::clamp(s + ds, -0.1, 1.1);
         t = std::clamp(t + dt, -0.1, 1.1);
         if (std::abs(ds) + std::abs(dt) < 1e-13) break;
+        outside = s <= -0.1 || s >= 1.1 || t <= -0.1 || t >= 1.1 ? outside + 1 : 0;
+        if (outside > 4) return false;
     }
     if (s < -1e-6 || s > 1 + 1e-6 || t < -1e-6 || t > 1 + 1e-6) return false;
     out = {std::clamp(p.from + s * ws, 0., x.end), std::clamp(q.from + t * wt, 0., y.end)};
@@ -340,9 +356,11 @@ std::vector<std::pair<double, double>> meetings(const Track& x, const Track& y) 
     p.erase(std::remove_if(p.begin(), p.end(), [&](const Bit& b) { return !b.box.meets(other); }), p.end());
     for (const auto& a : p) for (const auto& b : q) if (a.box.meets(b.box)) for (const auto& [s, t] : kStarts) {
         std::pair<double, double> m;
-        if (!meet(x, y, a, b, s, t, m)) continue;
+        const bool alone = once(a, b), found = meet(x, y, a, b, s, t, m);
+        if (!found) { if (alone) break; continue; }
         const Dot at = x.at(m.first);
         if (std::none_of(out.begin(), out.end(), [&](const auto& k) { return size(x.at(k.first) - at) < 1e-6; })) out.push_back(m);
+        if (alone) break;
     }
     return out;
 }

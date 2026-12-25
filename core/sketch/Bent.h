@@ -23,7 +23,7 @@ public:
     double nearest(Dot p) const;
     double length(double from, double to) const;
     double bulge(double from, double to) const; // the area between this part and the straight way
-    Box box() const;
+    const Box& box() const { return m_box; }
     int turns(double from, double to, Dot a, Dot b, Dot q) const; // see Regions.cpp; `a` and `b` are its ends there
 
     Dot centre() const { return m_c; }
@@ -36,14 +36,16 @@ public:
     void poles(double from, double to, std::vector<Dot>& poles, std::vector<double>& knots) const;
 
 private:
-    struct Span { double h, knot; Dot a[4]; }; // a[0] + a[1] u + a[2] u^2 + a[3] u^3 for u = 0 .. h
+    struct Span { double h, knot; Dot a[4]; Box box; }; // a[0] + a[1] u + a[2] u^2 + a[3] u^3 for u = 0 .. h
     const Span& span(double t, double& u, double& turns) const;
-    void sample();
+    void sample() const;
+    Box around() const;
     Dot m_c, m_u, m_v;
     double m_start = 0, m_end = 360;
     bool m_closed = true;
     std::vector<Span> m_spans;
-    std::vector<Dot> m_dots; // evenly spread over `t`
+    Box m_box;
+    mutable std::vector<Dot> m_dots; // evenly spread over `t`, when nearest() needs them; a curve belongs to one thread
 };
 std::shared_ptr<const Bent> bentOf(const Sketch& s, const SketchCurve& c); // remembers the last ones
 
