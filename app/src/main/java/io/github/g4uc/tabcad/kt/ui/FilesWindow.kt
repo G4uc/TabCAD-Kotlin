@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import io.github.g4uc.tabcad.kt.FileWindow
@@ -74,9 +75,10 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
     val clean = Library.clean(name.removeSuffix(window.extension))
     val full = clean + window.extension
     val here = files.orEmpty().filter { it.folder == folder && if (window.saves) it.name.endsWith(window.extension, true) else READABLE.any { e -> it.name.endsWith(e, true) } }
-    val folders = if (place != null) inside.takeIf { files != null }.orEmpty().sortedBy { it.lowercase() } else (files.orEmpty().map { it.folder } + made).filter { it.startsWith(folder) && it.length > folder.length }.map { it.removePrefix(folder).substringBefore('/') }.distinct().sortedBy { it.lowercase() }
+    val folders = if (place != null) inside.takeIf { files != null }.orEmpty().distinct().sortedBy { it.lowercase() } else (files.orEmpty().map { it.folder } + made).filter { it.startsWith(folder) && it.length > folder.length }.map { it.removePrefix(folder).substringBefore('/') }.distinct().sortedBy { it.lowercase() }
     val old = here.firstOrNull { it.name.equals(full, true) }
-    val open = work.parts.firstOrNull { it !== window.part && old != null && Place.same(it.uri, old.uri) } // another tab would lose its file
+    val resolver = LocalContext.current.contentResolver
+    val open = remember(old?.uri, work.parts.map { it.uri }) { work.parts.firstOrNull { it !== window.part && old != null && Place.same(resolver, it.uri, old.uri) } } // another tab would lose its file
 
     fun save() { if (clean.isNotEmpty() && files != null && open == null) { close(); work.saveInto(window, folder, full, old?.uri) } }
     fun makeFolder() {

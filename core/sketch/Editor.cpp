@@ -111,6 +111,7 @@ std::string SketchEditor::setText(SketchText t) {
     const auto* old = pickedText();
     t.id = old ? old->id : 0;
     t.at = old ? old->at : Sketch::kOrigin;
+    if (t.outline.empty() && old && old->text == t.text && old->font == t.font && old->style == t.style) t.outline = old->outline; // its font is missing
     if (const auto e = next.setText(t, &m_parameters); !e.empty()) return e;
     m_text = std::move(t);
     if (!old) return {};
@@ -1027,7 +1028,7 @@ void SketchEditor::wordMarks(const Sketch& f, const SketchText& t, Ink ink, std:
 std::vector<Mark> SketchEditor::marks(double mm) const {
     std::vector<Mark> out, rubbed;
     const bool rubs = m_tool == SketchTool::Freehand && m_eraser > 0 && !m_ink.empty();
-    const auto byHand = [](const SketchCurve& c) { return c.ink || c.hand; };
+    const auto byHand = [&](const SketchCurve& c) { return m_sketch.erasable(c); };
     for (const auto& r : m_regions) {
         Mark m{Mark::Area, std::find(m_areas.begin(), m_areas.end(), r.key) != m_areas.end() ? Ink::PickedArea : r.key == m_hoverArea ? Ink::HoverArea : Ink::Area, {}, {}};
         const auto add = [&](const Loop& l) {

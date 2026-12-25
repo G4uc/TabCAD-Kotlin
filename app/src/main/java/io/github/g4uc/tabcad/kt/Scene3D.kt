@@ -244,7 +244,10 @@ class Scene3D {
     /** Changes the selected text, or the one that is drawn next. */
     fun setWords(w: Words): String? {
         if (w.text.isBlank()) return null
-        val error = Native.sketchSetWords(handle, w.text, w.font, w.style, w.centred, w.height, w.angle, Letters.outline(w.text, w.font, w.style))
+        val outline = Letters.outline(w.text, w.font, w.style)
+        // Without its font a text keeps its letters, and only its size and place can change.
+        if (outline == null && words()?.let { it.text == w.text && it.font == w.font && it.style == w.style } != true) return "The font ${Letters.name(w.font)} is not on this device. Choose another one, or add it."
+        val error = Native.sketchSetWords(handle, w.text, w.font, w.style, w.centred, w.height, w.angle, outline ?: FloatArray(0))
         updateSketch()
         trace("text ${w.text.length} ${w.font} ${w.style} ${w.height} ${w.angle}: ${error ?: "fine"}")
         return error

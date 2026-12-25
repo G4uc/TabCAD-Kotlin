@@ -75,9 +75,9 @@ object Letters {
         return face.takeIf { !isOwn(font) || name(font).filter { it.isLetter() }.all { paint.hasGlyph(it.toString()) } }
     }
 
-    /** For every closed line the number of its points and then the points. Capital letters are 1 high, and y goes up. */
-    fun outline(text: String, font: String, style: Int): FloatArray {
-        val own = if (isOwn(font)) own(font) else null
+    /** For every closed line the number of its points and then the points. Capital letters are 1 high, and y goes up. Null when the font is missing. */
+    fun outline(text: String, font: String, style: Int): FloatArray? {
+        val own = if (isOwn(font)) own(font) ?: return null else null
         return outlineOf(own ?: Typeface.create(FAMILIES[font] ?: "sans-serif", (if (style and BOLD != 0) Typeface.BOLD else 0) or (if (style and ITALIC != 0) Typeface.ITALIC else 0)), text, style)
     }
     private fun outlineOf(face: Typeface, text: String, style: Int): FloatArray {

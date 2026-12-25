@@ -306,7 +306,7 @@ bool eraseUnder(Sketch& s, const std::vector<FreePath>& outline, double width, s
         std::vector<int> closed;
         for (const auto& k : shapes) closed.insert(closed.end(), k.curves.begin(), k.curves.end());
         for (const auto& c : before.curves) {
-            if ((!c.ink && !c.hand) || c.fixed || has(closed, c.id) || !boxOf(before, c).meets(rubber.box)) continue;
+            if (!before.erasable(c) || c.fixed || has(closed, c.id) || !boxOf(before, c).meets(rubber.box)) continue;
             t.curves = alone;
             t.curves.push_back(c);
             const double end = whole(before, c), tiny = kSame / perUnit(before, c);

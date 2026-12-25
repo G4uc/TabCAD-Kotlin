@@ -414,7 +414,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         launch {
             closing?.join()
             if (!part.hasDrawing) part.say("Drawing created")
-            draw("open ${LocalDate.now()}|${part.name}\n${settings.titleBlock}")
+            draw("open ${LocalDate.now()}|${part.name.replace('\n', ' ')}\n${settings.titleBlock}")
         }
     }
     fun closeDrawing() {
@@ -425,11 +425,11 @@ class Workspace(private val context: Context, private val settings: Settings) {
     }
     /** What the dimension tool would take there; x, y ... on the paper. Only the last place counts. */
     suspend fun edgeNear(s: Sheet, x: Float, y: Float, reach: Float): FloatArray? = onKernel(s.part, null) { Native.edgeNear(it, x, y, reach) }
-    /** Sends a command of Document::draw(), or null to only look at the paper again. */
+    /** Sends a command of Document::draw(), or null to only look at the paper again. Only "open" has several lines. */
     fun draw(command: String?) {
         val s = sheet ?: return
         launch {
-            val (error, paper, after) = onKernel(s.part, null) { h -> Triple(command?.let { Native.draw(h, it.replace('\n', ' ')) }, Paper.read(h, true), Snapshot(h)) } ?: return@launch
+            val (error, paper, after) = onKernel(s.part, null) { h -> Triple(command?.let { Native.draw(h, if (it.startsWith("open ")) it else it.replace('\n', ' ')) }, Paper.read(h, true), Snapshot(h)) } ?: return@launch
             if (sheet !== s) return@launch
             error?.let(s.part::say)
             val had = s.part.hasDrawing
@@ -595,7 +595,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
                     closing?.join()
                     if (part !== current || form != null || sketch != null) return@launch
                     val before = part.section
-                    if (before == null) cutAlong("XZ") else scene.reach(before.x, before.y, before.z).let { cut(before.copy(low = it.start, high = it.endInclusive)) } // the part may have grown
+                    if (before == null) cutAlong("XZ") else scene.reach(before.x, before.y, before.z).let { cut(before.copy(low = it.start, high = it.endInclusive, at = before.at.coerceIn(it))) } // the part may have another size now
                     sectioning = true
                     scene.pickable(if (studio == null) Native.FACES or Native.PLANES else Native.FACES)
                     scene.select(emptyList())
@@ -1052,7 +1052,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
 
     /** [lent]: another app shows its file, and perhaps only this once. */
     fun open(uri: Uri, lent: Boolean = false) = launch {
-        parts.firstOrNull { Place.same(it.uri, uri) }?.let { select(it); return@launch }
+        parts.toList().firstOrNull { p -> withContext(Dispatchers.IO) { Place.same(resolver, p.uri, uri) } }?.let { select(it); return@launch }
         val (kept, name) = withContext(Dispatchers.IO) { keepAccess(uri) to displayName(uri) }
         current?.say("Opening $name…")
         val error = arrayOfNulls<String>(1)
@@ -1077,6 +1077,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (part.isMesh) problem = "$name can be viewed, rendered and exported, but not edited. $note"
         if (kept || !lent) remember(uri, name)
     }
+    /** The same for a file from Android's picker, after which the parts may still have to be opened again */
+    fun insertPicked(uri: Uri, step: Int) = launch { insert(uri, step) }
     /** Puts the bodies of another file into the part in view; with a [step] in place of those that it inserted. */
     fun insert(uri: Uri, step: Int = -1) {
         val part = current ?: return

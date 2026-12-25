@@ -3,14 +3,14 @@ package io.github.g4uc.tabcad.kt
 import io.github.g4uc.tabcad.kt.ui.Actions
 
 /** Where a command makes sense. */
-enum class Place { Model, Sketch, Both }
+enum class Where { Model, Sketch, Both }
 
 /**
  * Everything the marking menus and the toolbars can hold. The names are stored in the settings, so they must not
  * change. [tool] and [rule] are the numbers of SketchTool and Rule in C++.
  */
-enum class Command(val title: String, val glyph: String, val place: Place = Place.Model, val kind: Kind? = null, val tool: Int = -1, val rule: Int = -1, val brief: String = title) {
-    None("Empty", "", Place.Both),
+enum class Command(val title: String, val glyph: String, val place: Where = Where.Model, val kind: Kind? = null, val tool: Int = -1, val rule: Int = -1, val brief: String = title) {
+    None("Empty", "", Where.Both),
     Sketch("Create Sketch", "sketch", kind = Kind.Sketch),
     Extrude("Extrude", "extrude", kind = Kind.Extrude),
     Revolve("Revolve", "revolve", kind = Kind.Revolve),
@@ -37,59 +37,59 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     InsertPart("Insert Part", "insert", kind = Kind.Insert, brief = "Insert"),
     Align("Align", "align", kind = Kind.Align),
     Measure("Measure", "measure"),
-    Section("Section Analysis", "section", Place.Both, brief = "Section"),
+    Section("Section Analysis", "section", Where.Both, brief = "Section"),
     Parameters("Parameters", "fx"),
     Render("Render", "render"),
     Drawing("Drawing", "drawing"),
     Print("3D Print", "print"),
 
-    Select("Select", "select", Place.Sketch, tool = 0),
-    Line("Line", "line", Place.Sketch, tool = 1),
-    Rectangle("Rectangle", "rectangle", Place.Sketch, tool = 2),
-    Circle("Circle", "circle", Place.Sketch, tool = 3),
-    Arc("Arc", "arc", Place.Sketch, tool = 4),
-    Polygon("Polygon", "polygon", Place.Sketch, tool = 5),
-    Slot("Slot", "slot", Place.Sketch, tool = 6),
-    Point("Point", "point", Place.Sketch, tool = 7),
-    Trim("Trim", "trim", Place.Sketch, tool = 8),
-    Corner("Fillet", "fillet", Place.Sketch, tool = 9),
-    Mirror("Mirror", "mirror", Place.Sketch, tool = 10),
-    Dimension("Dimension", "dimension", Place.Sketch, tool = 11),
-    Freehand("Freehand", "freehand", Place.Sketch, tool = 13),
-    Centerline("Centerline", "centerline", Place.Sketch, tool = 14),
-    Text("Text", "text", Place.Sketch, tool = 15),
-    Project("Project", "project", Place.Sketch),
-    Coincident("Coincident", "coincident", Place.Sketch, rule = 0),
-    Horizontal("Horizontal", "horizontal", Place.Sketch, rule = 2),
-    Vertical("Vertical", "vertical", Place.Sketch, rule = 3),
-    Parallel("Parallel", "parallel", Place.Sketch, rule = 4),
-    Perpendicular("Perpendicular", "perpendicular", Place.Sketch, rule = 5),
-    Equal("Equal", "equal", Place.Sketch, rule = 6),
-    Tangent("Tangent", "tangent", Place.Sketch, rule = 7),
-    Midpoint("Midpoint", "midpoint", Place.Sketch, rule = 8),
-    Symmetric("Symmetry", "symmetric", Place.Sketch, rule = 9),
-    Collinear("Collinear", "collinear", Place.Sketch, rule = 10),
-    Concentric("Concentric", "concentric", Place.Sketch, rule = 11),
-    Fix("Fix", "fix", Place.Sketch, rule = 12),
-    Construction("Construction", "construction", Place.Sketch),
-    Delete("Delete", "delete", Place.Sketch),
-    LookAt("Look At", "lookat", Place.Sketch),
-    Finish("Finish Sketch", "check", Place.Sketch),
+    Select("Select", "select", Where.Sketch, tool = 0),
+    Line("Line", "line", Where.Sketch, tool = 1),
+    Rectangle("Rectangle", "rectangle", Where.Sketch, tool = 2),
+    Circle("Circle", "circle", Where.Sketch, tool = 3),
+    Arc("Arc", "arc", Where.Sketch, tool = 4),
+    Polygon("Polygon", "polygon", Where.Sketch, tool = 5),
+    Slot("Slot", "slot", Where.Sketch, tool = 6),
+    Point("Point", "point", Where.Sketch, tool = 7),
+    Trim("Trim", "trim", Where.Sketch, tool = 8),
+    Corner("Fillet", "fillet", Where.Sketch, tool = 9),
+    Mirror("Mirror", "mirror", Where.Sketch, tool = 10),
+    Dimension("Dimension", "dimension", Where.Sketch, tool = 11),
+    Freehand("Freehand", "freehand", Where.Sketch, tool = 13),
+    Centerline("Centerline", "centerline", Where.Sketch, tool = 14),
+    Text("Text", "text", Where.Sketch, tool = 15),
+    Project("Project", "project", Where.Sketch),
+    Coincident("Coincident", "coincident", Where.Sketch, rule = 0),
+    Horizontal("Horizontal", "horizontal", Where.Sketch, rule = 2),
+    Vertical("Vertical", "vertical", Where.Sketch, rule = 3),
+    Parallel("Parallel", "parallel", Where.Sketch, rule = 4),
+    Perpendicular("Perpendicular", "perpendicular", Where.Sketch, rule = 5),
+    Equal("Equal", "equal", Where.Sketch, rule = 6),
+    Tangent("Tangent", "tangent", Where.Sketch, rule = 7),
+    Midpoint("Midpoint", "midpoint", Where.Sketch, rule = 8),
+    Symmetric("Symmetry", "symmetric", Where.Sketch, rule = 9),
+    Collinear("Collinear", "collinear", Where.Sketch, rule = 10),
+    Concentric("Concentric", "concentric", Where.Sketch, rule = 11),
+    Fix("Fix", "fix", Where.Sketch, rule = 12),
+    Construction("Construction", "construction", Where.Sketch),
+    Delete("Delete", "delete", Where.Sketch),
+    LookAt("Look At", "lookat", Where.Sketch),
+    Finish("Finish Sketch", "check", Where.Sketch),
 
-    Undo("Undo", "undo", Place.Both),
-    Redo("Redo", "redo", Place.Both),
+    Undo("Undo", "undo", Where.Both),
+    Redo("Redo", "redo", Where.Both),
     Clear("Clear", "close"),
-    Fit("Fit", "fit", Place.Both),
+    Fit("Fit", "fit", Where.Both),
     Top("Top", "cube"),
     Front("Front", "cube"),
     Right("Right", "cube"),
-    Grid("Grid", "grid", Place.Both),
-    Body("Body", "eye", Place.Both),
-    Save("Save", "save", Place.Both),
+    Grid("Grid", "grid", Where.Both),
+    Body("Body", "eye", Where.Both),
+    Save("Save", "save", Where.Both),
     NewFile("New File", "file"),
     Open("Open", "folder");
 
-    fun fits(sketching: Boolean) = place == Place.Both || place == if (sketching) Place.Sketch else Place.Model
+    fun fits(sketching: Boolean) = place == Where.Both || place == if (sketching) Where.Sketch else Where.Model
 
     fun enabled(work: Workspace): Boolean {
         val part = work.current ?: return this == NewFile || this == Open

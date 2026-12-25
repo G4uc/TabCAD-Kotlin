@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity(), Actions {
     private val openPicker = registerForActivityResult(OpenDocument()) { uri ->
         val window = inserting
         inserting = null
-        if (uri != null) if (window != null) work.insert(uri, window.step) else work.open(uri)
+        if (uri != null) if (window != null) work.insertPicked(uri, window.step) else work.open(uri)
     }
     private val fontPicker = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) work.addFont(uri) }
     private var inserting: FileWindow? = null // what the picker was opened for
@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity(), Actions {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        savedInstanceState?.let { output = Output.entries[it.getInt("output")]; quality = it.getInt("quality") }
+        savedInstanceState?.let { output = Output.entries[it.getInt("output")]; quality = it.getInt("quality"); if (it.getBoolean("inserts")) inserting = FileWindow(null, inserts = true, step = it.getInt("step")) }
         window.isNavigationBarContrastEnforced = false
         view = SceneView(this, work.scene)
         val controls = ComposeView(this).apply {
@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity(), Actions {
         super.onSaveInstanceState(state)
         state.putInt("output", output.ordinal)
         state.putInt("quality", quality)
+        inserting?.let { state.putBoolean("inserts", true); state.putInt("step", it.step) }
     }
 
     // ---- files -----------------------------------------------------------------

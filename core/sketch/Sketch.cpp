@@ -966,7 +966,7 @@ std::string Sketch::text() const {
         }
     };
     for (const auto& c : curves) if (c.hand && c.id < kTextIds) hand.push_back(c.id);
-    const auto drawnByHand = [&] { if (hand.empty()) return; o << "hand " << hand.size(); for (int id : hand) o << ' ' << id; o << '\n'; };
+    const auto drawnByHand = [&] { if (handUnknown) return; o << "hand " << hand.size(); for (int id : hand) o << ' ' << id; o << '\n'; };
     if (texts.empty()) { drawnByHand(); return o.str(); }
     o << texts.size() << '\n';
     for (const auto& t : texts) {
@@ -1078,8 +1078,10 @@ bool Sketch::read(const std::string& text, Sketch& out) {
     std::sort(ids.begin(), ids.end());
     if (std::adjacent_find(ids.begin(), ids.end()) != ids.end()) return false;
     size_t hand = 0;
+    s.handUnknown = true;
     while (in >> word) {
         if (word == "hand") {
+            s.handUnknown = false;
             if (!(in >> hand) || hand > s.curves.size()) return false;
             for (int id = 0; hand; --hand) { if (!(in >> id) || s.curveIndex(id) < 0) return false; s.curves[size_t(s.curveIndex(id))].hand = true; }
         } else if (word == "frame") {

@@ -1,9 +1,12 @@
 package io.github.g4uc.tabcad.kt
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import android.provider.MediaStore
+import android.provider.MediaStore.Files.FileColumns
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -53,8 +56,26 @@ class Place(private val resolver: ContentResolver, private val tree: Uri) {
         /** Those that the user has given and that can still be written, the newest first */
         fun all(resolver: ContentResolver): List<Place> = resolver.persistedUriPermissions.filter { it.isWritePermission && DocumentsContract.isTreeUri(it.uri) }.sortedByDescending { it.persistedTime }.take(6).map { Place(resolver, it.uri) }
         fun drop(resolver: ContentResolver, file: Uri) { runCatching { DocumentsContract.deleteDocument(resolver, file) } }
-        /** The same file can come from Android's picker and from a folder. */
-        fun same(a: Uri?, b: Uri?): Boolean = a == b || a != null && b != null && a.authority == b.authority &&
-            runCatching { DocumentsContract.getDocumentId(a) == DocumentsContract.getDocumentId(b) }.getOrDefault(false)
+        /** The same file can come from Android's picker, from a folder and from [Library]. */
+        fun same(resolver: ContentResolver, a: Uri?, b: Uri?): Boolean {
+            if (a == b) return true
+            if (a == null || b == null) return false
+            if (a.authority == b.authority && runCatching { DocumentsContract.getDocumentId(a) == DocumentsContract.getDocumentId(b) }.getOrDefault(false)) return true
+            val path = pathOf(resolver, a) ?: return false
+            return path == pathOf(resolver, b)
+        }
+        /** Where a file is in the shared storage, like "Documents/TabCAD/a.tabcad"; null when nobody tells. */
+        private fun pathOf(resolver: ContentResolver, uri: Uri): String? = runCatching {
+            val media = when (uri.authority) {
+                "com.android.externalstorage.documents" -> {
+                    val id = DocumentsContract.getDocumentId(uri)
+                    return@runCatching if (id.startsWith("primary:")) id.removePrefix("primary:") else if (id.startsWith("home:")) "Documents/" + id.removePrefix("home:") else null
+                }
+                "com.android.providers.media.documents" -> ContentUris.withAppendedId(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), DocumentsContract.getDocumentId(uri).substringAfter(':').toLong())
+                MediaStore.AUTHORITY -> uri
+                else -> return@runCatching null
+            }
+            resolver.query(media, arrayOf(FileColumns.RELATIVE_PATH, FileColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0) && !it.isNull(1)) it.getString(0) + it.getString(1) else null }
+        }.getOrNull()
     }
 }

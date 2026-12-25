@@ -37,7 +37,7 @@ struct SketchCurve {
     int ink = 0;        // the same number: one shape of the thick pen, see InkShapes.h
     int text = 0;       // it is part of this text, see Sketch::full()
     bool back = false;  // the letter is on its right side, not on the left one
-    bool hand = false;  // a thin line of the freehand pen; the eraser takes only these and the ones with `ink`
+    bool hand = false;  // a thin line of the freehand pen; see Sketch::erasable()
 };
 // Outlines that are not drawn curve by curve: strokes of the pen and letters.
 struct FreePiece {
@@ -83,6 +83,7 @@ public:
     std::vector<SketchCurve> curves;
     std::vector<SketchRule> rules;
     std::vector<SketchText> texts;
+    bool handUnknown = false; // from a file of an older version, which does not tell what was drawn by hand
 
     const SketchPoint* point(int id) const;
     const SketchCurve* curve(int id) const;
@@ -103,6 +104,8 @@ public:
     std::string setText(SketchText t, const Parameters* parameters = nullptr, int* made = nullptr);
     void frame(int textId); // puts the rectangle around a text that has none
     const SketchText* framedBy(int id) const; // the text to whose rectangle this point or line belongs
+    // What the eraser takes: only what the freehand pen has drawn, or everything when nobody knows that.
+    bool erasable(const SketchCurve& c) const { return c.ink || c.hand || (handUnknown && !c.fixed && !c.text && !framedBy(c.id)); }
     // The same sketch with the outlines of its texts as fixed curves, whose ids start at kTextIds.
     static constexpr int kTextIds = 0x40000000;
     Sketch full() const;
