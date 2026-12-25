@@ -24,20 +24,24 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import io.github.g4uc.tabcad.kt.FileWindow
 import io.github.g4uc.tabcad.kt.Library
+import io.github.g4uc.tabcad.kt.Place
 import io.github.g4uc.tabcad.kt.READABLE
 import io.github.g4uc.tabcad.kt.SavedFile
 import io.github.g4uc.tabcad.kt.Workspace
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.launch
 
-/** Saves and opens files inside the app. Everything is in Documents/TabCAD; Android's own picker is one tap away. */
+/** Saves and opens files inside the app: in Documents/TabCAD, or in a folder elsewhere that the user has chosen. */
 @Composable
 fun FilesWindow(work: Workspace, actions: Actions) {
     val window = work.files ?: return
@@ -49,25 +53,41 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
     val c = LocalPalette.current
     val shape = RoundedCornerShape(6.dp)
     val close = { work.files = null }
-    var files by remember { mutableStateOf<List<SavedFile>?>(null) }
-    var folder by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val place = window.place
+    var files by remember(place) { mutableStateOf<List<SavedFile>?>(null) } // of a place only those in the folder
+    var folder by remember(place) { mutableStateOf("") }
+    var inside by remember(place) { mutableStateOf(emptyList<String>()) } // the folders there
+    var places by remember { mutableStateOf(emptyList<Place>()) }
     val made = remember { mutableStateListOf<String>() } // folders that have no file yet
     var name by remember { mutableStateOf(window.name) }
     var naming by remember { mutableStateOf<String?>(null) } // the name of a new folder, while it is entered
-    LaunchedEffect(Unit) { files = work.savedFiles() }
+    LaunchedEffect(place) { places = work.places() }
+    LaunchedEffect(place, if (place == null) "" else folder) {
+        if (place == null) { files = work.savedFiles(); return@LaunchedEffect }
+        files = null
+        val found = work.look(place, folder)
+        if (found == null) { window.place = null; work.current?.say("${place.name} cannot be read any more") }
+        else { files = found.files; inside = found.folders }
+    }
 
     val clean = Library.clean(name.removeSuffix(window.extension))
     val full = clean + window.extension
     val here = files.orEmpty().filter { it.folder == folder && if (window.saves) it.name.endsWith(window.extension, true) else READABLE.any { e -> it.name.endsWith(e, true) } }
-    val folders = (files.orEmpty().map { it.folder } + made).filter { it.startsWith(folder) && it.length > folder.length }.map { it.removePrefix(folder).substringBefore('/') }.distinct().sortedBy { it.lowercase() }
+    val folders = if (place != null) inside.takeIf { files != null }.orEmpty().sortedBy { it.lowercase() } else (files.orEmpty().map { it.folder } + made).filter { it.startsWith(folder) && it.length > folder.length }.map { it.removePrefix(folder).substringBefore('/') }.distinct().sortedBy { it.lowercase() }
     val old = here.firstOrNull { it.name.equals(full, true) }
-    val open = work.parts.firstOrNull { it !== window.part && it.uri == old?.uri && old != null } // another tab would lose its file
+    val open = work.parts.firstOrNull { it !== window.part && old != null && Place.same(it.uri, old.uri) } // another tab would lose its file
 
     fun save() { if (clean.isNotEmpty() && files != null && open == null) { close(); work.saveInto(window, folder, full, old?.uri) } }
     fun makeFolder() {
         val n = Library.clean(naming.orEmpty())
         naming = null
         if (n.isEmpty()) return
+        if (place != null) {
+            val at = folder
+            scope.launch { if (n in inside || work.makeFolder(place, at, n)) { if (folder == at) folder = "$at$n/" } else work.current?.say("The folder could not be made") }
+            return
+        }
         folder = folder + n + "/"
         if (folder !in made) made += folder
     }
@@ -86,7 +106,7 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
                 Label(window.extension, Modifier.padding(start = 8.dp), color = c.dim)
             }
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 12.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                val path = listOf("TabCAD") + folder.split('/').filter { it.isNotEmpty() }
+                val path = listOf(place?.name ?: "TabCAD") + folder.split('/').filter { it.isNotEmpty() }
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     path.forEachIndexed { i, part ->
                         if (i > 0) Label("/", color = c.dim)
@@ -103,6 +123,10 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
                 }
             }
             LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth().height(230.dp).padding(horizontal = 18.dp).background(c.raised, Rounded).border(1.dp, c.line, Rounded)) {
+                if (folder.isEmpty()) {
+                    if (place != null) item { FileRow("home", "TabCAD", "Back to the usual folder", false) { window.place = null } }
+                    else items(places.size) { i -> FileRow("folder", places[i].name, "Other place", false) { window.place = places[i] } }
+                }
                 items(folders, { "/$it" }) { f -> FileRow("folder", f, "", false) { folder = "$folder$f/" } }
                 items(here, { it.uri.toString() }) { f ->
                     FileRow("block", f.name, DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(f.changed)), f === old) {
@@ -115,13 +139,15 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
                 open != null -> "This file is open in another tab. Choose another name."
                 old != null -> "A file with this name exists and will be replaced."
                 window.inserts -> "Tap the file whose bodies should come into this part. A copy is kept in here."
+                place != null -> "The file goes into the folder ${place.name}${if (folder.isEmpty()) "" else "/" + folder.dropLast(1)}.".takeIf { window.saves } ?: "Tap a file to open it."
                 else -> "Files are kept in Documents/TabCAD on this tablet."
             }
             Label(note, Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp), 12, if (old != null) c.warning else c.dim, lines = 2)
             Row(Modifier.fillMaxWidth().padding(18.dp, 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                DialogButton("Other Place…", { close(); actions.otherPlace(window, (clean.ifEmpty { "Part" }) + window.extension) })
+                DialogButton("Other Place…", { actions.otherPlace(window) })
+                if (window.saves) DialogButton("Cloud…", { actions.cloud(window, (clean.ifEmpty { "Part" }) + window.extension) })
                 Spacer(Modifier.weight(1f))
-                DialogButton("Cancel", close)
+                if (!window.saves || LocalConfiguration.current.screenWidthDp >= 480) DialogButton("Cancel", close) // a phone has only the cross
                 if (window.saves) DialogButton(if (old != null) "Replace" else "Save", ::save, primary = true, enabled = clean.isNotEmpty() && files != null && open == null)
             }
         } }

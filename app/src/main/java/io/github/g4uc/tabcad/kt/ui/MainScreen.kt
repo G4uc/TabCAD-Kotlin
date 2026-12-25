@@ -67,7 +67,8 @@ const val BOTTOM_HEIGHT = 46
 /** What needs the Activity: file pickers, theme, closing with a question. */
 interface Actions {
     fun open()
-    fun otherPlace(window: FileWindow, name: String)
+    fun otherPlace(window: FileWindow)
+    fun cloud(window: FileWindow, name: String)
     fun addFont()
     fun save(part: Part)
     fun saveAs(part: Part)

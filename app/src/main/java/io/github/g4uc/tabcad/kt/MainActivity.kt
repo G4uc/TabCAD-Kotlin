@@ -14,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity(), Actions {
     }
     private val fontPicker = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) work.addFont(uri) }
     private var inserting: FileWindow? = null // what the picker was opened for
+    private val folderPicker = registerForActivityResult(OpenDocumentTree()) { uri -> if (uri != null) work.usePlace(uri) }
     private val savePicker = registerForActivityResult(CreateDocument(FILE_TYPE)) { uri -> saved(uri) }
     private var output = Output.ThreeMf
     private var quality = 1
@@ -131,16 +133,20 @@ class MainActivity : ComponentActivity(), Actions {
     // ---- files -----------------------------------------------------------------
 
     override fun open() { work.files = FileWindow(null) }
-    /** Android's own picker, for every other place that it knows */
-    override fun otherPlace(window: FileWindow, name: String) {
+    /** To save, only the folder is chosen in Android's window and ours goes on with it; a file to open is picked there. */
+    override fun otherPlace(window: FileWindow) {
+        if (window.saves) { folderPicker.launch(null); return }
+        work.files = null
+        inserting = window.takeIf { it.inserts }
+        openPicker.launch(arrayOf("*/*"))
+    }
+    /** Saves with Android's own window: apps for the cloud give no folders to others. */
+    override fun cloud(window: FileWindow, name: String) {
+        work.files = null
         saving = window.part
-        val part = window.part
         val kind = window.output
-        when {
-            part == null -> { inserting = window.takeIf { it.inserts }; openPicker.launch(arrayOf("*/*")) }
-            kind == null -> { closeAfterSave = window.thenClose; savePicker.launch(name) }
-            else -> { output = kind; quality = window.quality; exportPicker.launch(name) }
-        }
+        if (kind == null) { closeAfterSave = window.thenClose; savePicker.launch(name) }
+        else { output = kind; quality = window.quality; exportPicker.launch(name) }
     }
     override fun addFont() = fontPicker.launch(arrayOf("*/*")) // many apps do not know the type of a font
     override fun save(part: Part) = save(part, false)

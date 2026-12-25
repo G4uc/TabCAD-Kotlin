@@ -99,6 +99,8 @@ class FreePen {
 class FileWindow(val part: Part?, val output: Output? = null, val quality: Int = 1, val thenClose: Boolean = false, val name: String = part?.name.orEmpty(), val inserts: Boolean = false, val step: Int = -1) {
     val saves get() = part != null
     val extension get() = output?.extension ?: PART_EXTENSION
+    /** Null = Documents/TabCAD */
+    var place by mutableStateOf<Place?>(null)
 }
 const val PART_EXTENSION = ".tabcad"
 /** What can be opened */
@@ -1001,15 +1003,27 @@ class Workspace(private val context: Context, private val settings: Settings) {
     suspend fun savedFiles(): List<SavedFile> = withContext(Dispatchers.IO) { runCatching(library::files).getOrDefault(emptyList()) }
 
     /** Saves what the window is about, into [old] or into a new file. */
+    /** Folders elsewhere that the user has given before */
+    suspend fun places(): List<Place> = withContext(Dispatchers.IO) { runCatching { Place.all(resolver) }.getOrDefault(emptyList()) }
+    suspend fun look(place: Place, folder: String): Place.Content? = withContext(Dispatchers.IO) { place.look(folder) }
+    suspend fun makeFolder(place: Place, folder: String, name: String): Boolean = withContext(Dispatchers.IO) { place.makeFolder(folder, name) }
+    /** The user has chosen this folder in Android's window; the one for files goes on with it. */
+    fun usePlace(tree: Uri) = launch {
+        val place = withContext(Dispatchers.IO) { if (keepAccess(tree)) runCatching { Place(resolver, tree) }.getOrNull() else null }
+        if (place == null) { problem = "This folder cannot be used. Choose another one."; return@launch }
+        files?.place = place
+        trace("place ${place.name}")
+    }
     fun saveInto(window: FileWindow, folder: String, name: String, old: Uri?) {
         val part = window.part ?: return
+        val place = window.place
         launch {
-            val uri = old ?: withContext(Dispatchers.IO) { runCatching { library.create(folder, name) }.getOrNull() }
+            val uri = old ?: withContext(Dispatchers.IO) { if (place != null) place.create(folder, name) else runCatching { library.create(folder, name) }.getOrNull() }
             if (uri == null) { problem = "Android does not allow a file with this name here. Try another name, or Other Place."; return@launch }
             var done = false
             if (window.output == null) saveNow(part, uri, false) { done = true; if (window.thenClose) close(part) }
             else done = exportNow(part, uri, window.output, window.quality)
-            if (!done && old == null) withContext(Dispatchers.IO) { library.drop(uri) }
+            if (!done && old == null) withContext(Dispatchers.IO) { if (place != null) Place.drop(resolver, uri) else library.drop(uri) }
         }
     }
 
@@ -1038,7 +1052,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
 
     /** [lent]: another app shows its file, and perhaps only this once. */
     fun open(uri: Uri, lent: Boolean = false) = launch {
-        parts.firstOrNull { it.uri == uri }?.let { select(it); return@launch }
+        parts.firstOrNull { Place.same(it.uri, uri) }?.let { select(it); return@launch }
         val (kept, name) = withContext(Dispatchers.IO) { keepAccess(uri) to displayName(uri) }
         current?.say("Opening $name…")
         val error = arrayOfNulls<String>(1)
