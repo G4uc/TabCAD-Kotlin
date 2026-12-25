@@ -49,7 +49,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import io.github.g4uc.tabcad.kt.Choice
@@ -302,7 +302,7 @@ fun ExportWindow(work: Workspace, actions: Actions) {
     LaunchedEffect(check) { slow = false; if (check == null) { delay(4000); slow = true } }
     val called = Library.clean(name).ifEmpty { part.name }
     ScaledDialog(close) {
-        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
         Column(Modifier.widthIn(max = 480.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label("3D Print", Modifier.weight(1f), 17, bold = true)
@@ -312,7 +312,7 @@ fun ExportWindow(work: Workspace, actions: Actions) {
             Column(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 18.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Label("Name", Modifier.width(96.dp), 14)
-                    TextBox(name, { name = it.take(80) }, "Model name", Modifier.weight(1f), "Name", {}, { focus.clearFocus() }, letters = true) // puts the keyboard away, which covers the buttons
+                    TextBox(name, { name = it.take(80) }, "Model name", Modifier.weight(1f), "Name", {}, { keyboard?.hide() }, letters = true) // it covers the buttons; without the focus this only field of the window would get it again
                 }
                 Switcher("Format", Output.PRINT.map { it to it.title }, output) { output = it }
                 if (!part.isMesh) Switcher("Quality", listOf(0 to "Coarse", 1 to "Medium", 2 to "Fine"), quality) { quality = it }
