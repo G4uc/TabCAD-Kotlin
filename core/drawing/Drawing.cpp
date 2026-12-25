@@ -9,7 +9,7 @@
 namespace tabcad {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kText = 3.5, kArrow = 3, kGap = 18, kMargin = 10, kBinding = 20, kBlockWidth = 180, kBlockHeight = 24;
+constexpr double kText = 3.5, kArrow = 3, kGap = 18, kMargin = 10, kBinding = 20, kBlockWidth = 180, kBlockRow = 10;
 constexpr double kScales[] = {100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001};
 
 Dot unit(Dot d) { const double l = size(d); return l > 1e-12 ? d * (1 / l) : Dot{1, 0}; }
@@ -27,6 +27,48 @@ std::string scaleName(double s) { return s >= 1 ? number(s) + ":1" : "1:" + numb
 double width(const std::string& t, double height) { // about; the bytes that continue a character do not count
     return 0.62 * height * double(std::count_if(t.begin(), t.end(), [](char c) { return (c & 0xC0) != 0x80; }));
 }
+
+// ---- the title block -----------------------------------------------------------------------
+
+struct Cell { const BlockField* field; double x, y, w, h; }; // from the lower left corner of the block
+struct Block { double height = 0; std::vector<Cell> cells; };
+// Below stand the owner, the people, the title and the numbers, as in the example of the standard; everything else is
+// in full rows above. Who is missing leaves its place to the others.
+Block blockOf(const Drawing& d, double width) {
+    Block out;
+    using Fields = std::vector<const BlockField*>;
+    const auto shown = [&](std::initializer_list<const char*> keys) { Fields f; for (const char* k : keys) if (d.shows(k)) f.push_back(blockField(k)); return f; };
+    const auto spread = [&](const Fields& f, double x, double y, double w, double h) {
+        double all = 0;
+        for (const auto* i : f) all += i->width;
+        for (const auto* i : f) { out.cells.push_back({i, x, y, w * i->width / all, h}); x += w * i->width / all; }
+    };
+    const struct { double width; Fields rows[2]; } columns[] = {
+        {34, {shown({"owner"}), {}}}, {34, {shown({"author"}), shown({"approved"})}}, {58, {shown({"title"}), shown({"subtitle"})}},
+        {54, {shown({"number"}), shown({"revision", "date", "language", "page"})}}};
+    double all = 0, x = 0;
+    int high = 0;
+    for (const auto& c : columns) { const int n = !c.rows[0].empty() + !c.rows[1].empty(); if (n) all += c.width; high = std::max(high, n); }
+    for (const auto& c : columns) {
+        const int n = !c.rows[0].empty() + !c.rows[1].empty();
+        if (!n) continue;
+        const double w = width * c.width / all, h = kBlockRow * high / n;
+        double y = kBlockRow * high;
+        for (const auto& r : c.rows) if (!r.empty()) spread(r, x, y -= h, w, h);
+        x += w;
+    }
+    std::vector<Fields> rows(1);
+    double used = 0;
+    for (const auto* f : shown({"material", "tolerance", "surface", "mass", "units", "scale", "projection", "department", "reference", "type", "class", "status", "paper"})) {
+        if (used + f->width > width) { rows.emplace_back(); used = 0; }
+        rows.back().push_back(f);
+        used += f->width;
+    }
+    out.height = kBlockRow * high;
+    for (auto r = rows.rbegin(); r != rows.rend(); ++r) if (!r->empty()) { spread(*r, 0, out.height, width, kBlockRow); out.height += kBlockRow; }
+    return out;
+}
+double blockWidth(const Drawing& d) { return std::min(kBlockWidth, d.size().x - kBinding - kMargin); }
 
 // ---- where the views stand ---------------------------------------------------------------
 
@@ -53,7 +95,8 @@ Layout layout(const Drawing& d, const Projector& p) {
         h[r] = std::max(h[r], 2 * half.y);
     }
     const Dot paper = d.size();
-    const Dot room{paper.x - kBinding - kMargin, paper.y - 2 * kMargin - kBlockHeight};
+    const double under = blockOf(d, blockWidth(d)).height;
+    const Dot room{paper.x - kBinding - kMargin, paper.y - 2 * kMargin - under};
     double sumW = 0, sumH = 0;
     int columns = 0, rows = 0;
     for (double x : w) if (x > 0) { sumW += x; ++columns; }
@@ -67,7 +110,7 @@ Layout layout(const Drawing& d, const Projector& p) {
     const double gapX = std::max(2., (room.x - sumW * l.scale) / (columns + 1)), gapY = std::max(2., (room.y - sumH * l.scale) / (rows + 1));
     double x[4] = {}, y[3] = {}, at = kBinding;
     for (int c = 0; c < 4; ++c) if (w[c] > 0) { at += gapX + w[c] * l.scale / 2; x[c] = at; at += w[c] * l.scale / 2; }
-    at = kMargin + kBlockHeight;
+    at = kMargin + under;
     for (int r = 0; r < 3; ++r) if (h[r] > 0) { at += gapY + h[r] * l.scale / 2; y[r] = at; at += h[r] * l.scale / 2; }
     for (const auto& v : d.views) {
         const auto [c, r] = cell(v.side);
@@ -230,6 +273,20 @@ void drawDimension(Sheet& s, const Measure& m, Dot at, double k, Dot l, Pen pen,
     box.max = t + Dot{w / 2 + 1, kText / 2 + 1};
 }
 
+// The sign of the projection method: a cone from its side and from its end
+void drawMethod(Sheet& s, bool first, double x, double y) {
+    const double ends = x + (first ? 5 : -5), body = x + (first ? -5 : 5), big = 2.6, small = 1.3, half = 3;
+    s.arc(Pen::Frame, {ends, y}, big, 0, 2 * kPi);
+    s.arc(Pen::Frame, {ends, y}, small, 0, 2 * kPi);
+    PlotLine cone;
+    cone.pen = Pen::Frame;
+    cone.points = {{body - half, y - small}, {body + half, y - big}, {body + half, y + big}, {body - half, y + small}, {body - half, y - small}};
+    s.out.lines.push_back(std::move(cone));
+    s.line(Pen::Centre, {body - half - 1, y}, {body + half + 1, y});
+    s.line(Pen::Centre, {ends - big - 0.8, y}, {ends + big + 0.8, y});
+    s.line(Pen::Centre, {ends, y - big - 0.8}, {ends, y + big + 0.8});
+}
+
 void drawFrame(Sheet& s, const Drawing& d, double scale) {
     const Dot p = d.size(), a{kBinding, kMargin}, b{p.x - kMargin, p.y - kMargin};
     const auto rectangle = [&](Pen pen, Dot from, Dot to) {
@@ -239,35 +296,23 @@ void drawFrame(Sheet& s, const Drawing& d, double scale) {
         s.out.lines.push_back(std::move(l));
     };
     rectangle(Pen::Border, a, b);
-    const double w = std::min(kBlockWidth, b.x - a.x), x = b.x - w, y = a.y, row = kBlockHeight / 2;
-    rectangle(Pen::Border, {x, y}, {b.x, y + kBlockHeight});
-    // columns: title | material, scale | paper, symbol
-    const double c1 = x + w * 0.45, c2 = x + w * 0.67, c3 = x + w * 0.84;
-    for (double c : {c1, c2, c3}) s.line(Pen::Frame, {c, y}, {c, y + kBlockHeight});
-    s.line(Pen::Frame, {x, y + row}, {b.x, y + row});
-    const auto cell = [&](double left, double bottom, double wide, const char* name, const std::string& value, double most = 3.5) {
-        s.text(Pen::Frame, {left + 1.5, bottom + row - 3.2}, name, 2, 0, 0);
-        if (!value.empty()) s.text(Pen::Frame, {left + 1.5, bottom + 2.2}, value, std::min(most, most * (wide - 3) / std::max(1., width(value, most))), 0, 0);
-    };
-    cell(x, y + row, c1 - x, "TITLE", d.title, 5);
-    cell(x, y, c1 - x, "DRAWN BY", d.author);
-    cell(c1, y + row, c2 - c1, "MATERIAL", d.material);
-    cell(c1, y, c2 - c1, "DATE", d.date);
-    cell(c2, y + row, c3 - c2, "SCALE", scaleName(scale));
-    cell(c2, y, c3 - c2, "PAPER", d.paper);
-    cell(c3, y + row, b.x - c3, "UNITS", "mm");
-    // The sign of the projection method: a cone from its side and from its end
-    const double my = y + row / 2, ends = c3 + (b.x - c3) * (d.firstAngle ? 0.7 : 0.3), body = c3 + (b.x - c3) * (d.firstAngle ? 0.3 : 0.7), big = 3.2, small = 1.6, half = 3.6;
-    s.arc(Pen::Frame, {ends, my}, big, 0, 2 * kPi);
-    s.arc(Pen::Frame, {ends, my}, small, 0, 2 * kPi);
-    const double left = small, right = big;
-    PlotLine cone;
-    cone.pen = Pen::Frame;
-    cone.points = {{body - half, my - left}, {body + half, my - right}, {body + half, my + right}, {body - half, my + left}, {body - half, my - left}};
-    s.out.lines.push_back(std::move(cone));
-    s.line(Pen::Centre, {body - half - 1.5, my}, {body + half + 1.5, my});
-    s.line(Pen::Centre, {ends - big - 1, my}, {ends + big + 1, my});
-    s.line(Pen::Centre, {ends, my - big - 1}, {ends, my + big + 1});
+    const Block block = blockOf(d, blockWidth(d));
+    if (block.cells.empty()) return;
+    const Dot at{b.x - blockWidth(d), a.y};
+    for (const auto& c : block.cells) {
+        const std::string key = c.field->key, value = key == "scale" ? scaleName(scale) : key == "paper" ? d.paper : key == "units" ? "mm" : d.word(key);
+        const Dot from = at + Dot{c.x, c.y}, to = from + Dot{c.w, c.h};
+        if (c.x > 1e-6) s.line(Pen::Frame, from, {from.x, to.y}); // each one draws the lines to its left and below it
+        if (c.y > 1e-6) s.line(Pen::Frame, from, {to.x, from.y});
+        const auto fits = [&](const std::string& t, double most) { return std::min(most, most * (c.w - 2.4) / std::max(1., 1.3 * width(t, most))); };
+        s.text(Pen::Frame, {from.x + 1.2, to.y - 2.8}, c.field->label, fits(c.field->label, 1.8), 0, 0);
+        if (key == "projection") drawMethod(s, d.firstAngle, from.x + c.w / 2, from.y + (c.h - 2) / 2);
+        else if (!value.empty()) {
+            const double high = fits(value, key == "title" || key == "owner" || key == "number" ? 4.5 : 3.5);
+            s.text(Pen::Frame, {from.x + 1.2, from.y + (c.h - 2.8 - high) / 2}, value, high, 0, 0);
+        }
+    }
+    rectangle(Pen::Border, at, {b.x, a.y + block.height});
 }
 
 FlatEdge extent(char which, Dot half) { // the whole width or height as an edge
@@ -281,9 +326,41 @@ FlatEdge extent(char which, Dot half) { // the whole width or height as an edge
 
 // ---- the drawing itself --------------------------------------------------------------------
 
+// Those that can be typed or taken away are in ui/DrawingUi.kt too.
+const std::vector<BlockField>& blockFields() {
+    static const std::vector<BlockField> all = {
+        {"owner", "Legal owner", true}, {"number", "Identification number", true}, {"revision", "Rev.", false, false, 10}, {"date", "Date of issue", true, false, 22},
+        {"page", "Sheet", true, false, 13}, {"language", "Lang.", false, false, 11}, {"title", "Title", true}, {"subtitle", "Supplementary title"},
+        {"department", "Responsible department", false, false, 38}, {"reference", "Technical reference", false, false, 38}, {"author", "Created by", true}, {"approved", "Approved by", true},
+        {"type", "Document type", true, false, 40}, {"class", "Classification", false, false, 34}, {"status", "Document status", false, false, 34}, {"paper", "Paper size", false, true, 18},
+        {"material", "Material", false, false, 40}, {"tolerance", "General tolerances", false, false, 40}, {"surface", "Surface texture", false, false, 30}, {"mass", "Mass", false, false, 20},
+        {"units", "Units", false, true, 14}, {"scale", "Scale", false, true, 18}, {"projection", "Projection", false, true, 28}};
+    return all;
+}
+const BlockField* blockField(const std::string& key) { for (const auto& f : blockFields()) if (key == f.key) return &f; return nullptr; }
+std::vector<std::string> Drawing::standardBlock() {
+    std::vector<std::string> out;
+    for (const auto& f : blockFields()) if (f.needed) out.push_back(f.key);
+    for (const char* f : {"material", "scale", "projection"}) out.push_back(f);
+    return out;
+}
+bool Drawing::readBlock(const std::string& key, const std::string& rest) {
+    if (key == "block") {
+        block.clear();
+        std::istringstream in(rest);
+        for (std::string f; in >> f;) if (blockField(f) && !shows(f)) block.push_back(f);
+        return true;
+    }
+    const auto* f = blockField(key);
+    if (!f || f->made) return false;
+    if (rest.empty()) words.erase(key); else words[key] = rest;
+    return true;
+}
+
 Drawing Drawing::standard(const std::string& title) {
     Drawing d;
-    d.title = title;
+    d.block = standardBlock();
+    d.words = {{"title", title}, {"page", "1/1"}, {"type", "Part drawing"}};
     for (Side s : {Side::Front, Side::Top, Side::Left, Side::Iso}) { DrawingView v; v.side = s; d.views.push_back(v); }
     d.setOverall(true);
     return d;
@@ -320,11 +397,10 @@ std::string Drawing::text() const {
     o.imbue(std::locale::classic());
     o.precision(12);
     o << "paper " << paper << "\nsheet " << landscape << ' ' << firstAngle << ' ' << hidden << ' ' << tangent << ' ' << scale << '\n';
-    const auto words = [&](const char* key, const std::string& t) { if (!t.empty()) o << key << ' ' << t << '\n'; };
-    words("title", title);
-    words("author", author);
-    words("date", date);
-    words("material", material);
+    for (const auto& f : blockFields()) if (const std::string t = word(f.key); !t.empty()) o << f.key << ' ' << t << '\n';
+    o << "block ";
+    for (const auto& f : block) o << f << ' ';
+    o << '\n';
     for (const auto& v : views) o << "view " << int(v.side) << ' ' << v.moved.x << ' ' << v.moved.y << '\n';
     const auto item = [&](const Item& i) { o << ' ' << (i.name.empty() ? "-" : i.name) << ' ' << i.near.X() << ' ' << i.near.Y() << ' ' << i.near.Z(); };
     for (const auto& d : dimensions) {
@@ -338,6 +414,7 @@ std::string Drawing::text() const {
 bool Drawing::read(const std::string& text, Drawing& out) {
     Drawing d;
     d.views.clear();
+    d.block = {"title", "author", "date", "material", "scale", "projection", "paper", "units"}; // of older files
     std::istringstream lines(text);
     const auto good = [](double v) { return std::abs(v) < 1e6; }; // also false for nan
     for (std::string line; std::getline(lines, line);) {
@@ -349,10 +426,7 @@ bool Drawing::read(const std::string& text, Drawing& out) {
         const auto side = [&](Side& s) { int n = -1; in >> n; s = Side(std::clamp(n, 0, int(Side::Count) - 1)); return bool(in) && n == int(s); };
         if (key == "paper") d.paper = rest.substr(0, 10);
         else if (key == "sheet") { if (!(in >> d.landscape >> d.firstAngle >> d.hidden >> d.tangent >> d.scale) || !good(d.scale) || d.scale < 0) return false; }
-        else if (key == "title") d.title = rest;
-        else if (key == "author") d.author = rest;
-        else if (key == "date") d.date = rest;
-        else if (key == "material") d.material = rest;
+        else if (d.readBlock(key, rest)) continue;
         else if (key == "view") {
             DrawingView v;
             if (!side(v.side) || !(in >> v.moved.x >> v.moved.y) || !good(v.moved.x) || !good(v.moved.y) || d.view(v.side)) return false;

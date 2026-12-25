@@ -214,7 +214,7 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, settings: Settings) {
     if (paper == null) return
     val hint = if (!sheet.dimensioning) "" else when (paper.picks) { 0 -> "Tap an edge or circle"; 1 -> "Tap a free place for the number, or a second edge"; else -> "Tap a free place for the number" }
     if (hint.isNotEmpty()) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) { Label(hint, Modifier.padding(12.dp, 8.dp)) }
-    SideWindow(place, 8.dp) { SheetPanel(work, sheet, paper, Modifier.aboveKeyboard()) }
+    SideWindow(place, 8.dp) { SheetPanel(work, sheet, paper, settings, Modifier.aboveKeyboard()) }
     Panel(Modifier.align(Alignment.BottomStart).padding(8.dp)) { // the title block is on the right
         Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
             IconButton("fit", "Fit", { zoom = 1f; pan = Offset.Zero })
@@ -230,8 +230,16 @@ private val SCALE = Choice("scale", "Scale", listOf("0" to "Automatic", "10" to 
 private val METHOD = Choice("first", "Projection", listOf("1" to "First Angle", "0" to "Third Angle"))
 
 @Composable
-private fun SheetPanel(work: Workspace, sheet: Sheet, paper: Paper, modifier: Modifier) {
+private fun SheetPanel(work: Workspace, sheet: Sheet, paper: Paper, settings: Settings, modifier: Modifier) {
     val c = LocalPalette.current
+    var adding by remember { mutableStateOf(false) }
+    var changed by remember { mutableStateOf(false) }
+    fun change(command: String) { changed = true; work.draw(command) }
+    LaunchedEffect(paper) { // the next drawing begins with the same fields and people
+        if (!changed) return@LaunchedEffect
+        changed = false
+        settings.titleBlock = "block ${paper.block.joinToString(" ")}" + KEPT.filter { paper[it].isNotEmpty() }.joinToString("") { "\n$it ${paper[it]}" }
+    }
     Panel(modifier.width(270.dp)) {
         Heading("SHEET")
         Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()).padding(bottom = 10.dp)) {
@@ -240,18 +248,41 @@ private fun SheetPanel(work: Workspace, sheet: Sheet, paper: Paper, modifier: Mo
             Toggle("Hidden edges", paper.hidden) { work.draw("hidden ${if (paper.hidden) 0 else 1}") }
             Toggle("Tangent edges", paper.tangent) { work.draw("tangent ${if (paper.tangent) 0 else 1}") }
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-            for ((name, title) in FIELDS) key(name, paper[name]) {
-                var text by remember { mutableStateOf(paper[name]) }
-                fun done() { if (text.trim() != paper[name]) work.draw("$name ${text.trim()}") }
-                Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Label(title, Modifier.width(76.dp))
-                    TextBox(text, { text = it }, title, Modifier.weight(1f), "", ::done, ::done, letters = true)
+            Label("TITLE BLOCK", Modifier.padding(start = 12.dp, top = 10.dp), 11, c.dim, bold = true)
+            for (f in FIELDS) if (f.key in paper.block) key(f.key, paper[f.key]) {
+                var text by remember { mutableStateOf(paper[f.key]) }
+                fun done() { if (text.trim() != paper[f.key]) change("${f.key} ${text.trim()}") }
+                Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Label(f.title, Modifier.width(84.dp).padding(end = 4.dp), 12, lines = 2)
+                    if (f.made) Label("Fills itself in", Modifier.weight(1f).padding(start = 8.dp), 12, c.dim)
+                    else TextBox(text, { text = it }, f.title, Modifier.weight(1f), "", ::done, ::done, letters = true)
+                    IconButton("close", "Take ${f.title} away", { change("remove ${f.key}") }, size = 32.dp)
                 }
             }
+            Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp), Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.weight(1f)) {
+                    DialogButton("Add Field…", { adding = true }, Modifier.fillMaxWidth(), enabled = paper.block.size < FIELDS.size)
+                    MenuPopup(adding, { adding = false }) {
+                        for (f in FIELDS.filter { it.key !in paper.block }.sortedBy { it.title }) MenuItem(if (f.needed) "${f.title}  (EU standard)" else f.title) { adding = false; change("add ${f.key}") }
+                    }
+                }
+                DialogButton("EU Standard", { change("standard") }, Modifier.weight(1f))
+            }
+            val missing = FIELDS.filter { it.needed && (it.key !in paper.block || paper[it.key].isEmpty()) }
+            Label(if (missing.isEmpty()) "Everything that EN ISO 7200 wants is there." else "EN ISO 7200 also wants: ${missing.joinToString { it.title.lowercase() }}.", Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), 11, c.dim, lines = 4)
         }
     }
 }
-private val FIELDS = listOf("title" to "Title", "author" to "Drawn by", "date" to "Date", "material" to "Material")
+/** A field of the title block: [needed] by EN ISO 7200, or [made] by the drawing itself. The same keys are in core/drawing/Drawing.cpp. */
+private class BlockField(val key: String, val title: String, val needed: Boolean = false, val made: Boolean = false)
+private val FIELDS = listOf(
+    BlockField("title", "Title", true), BlockField("subtitle", "Supplementary title"), BlockField("number", "Identification number", true), BlockField("revision", "Revision"),
+    BlockField("owner", "Legal owner", true), BlockField("author", "Created by", true), BlockField("approved", "Approved by", true), BlockField("date", "Date of issue", true),
+    BlockField("page", "Sheet", true), BlockField("language", "Language"), BlockField("type", "Document type", true), BlockField("status", "Document status"),
+    BlockField("class", "Classification"), BlockField("department", "Responsible department"), BlockField("reference", "Technical reference"), BlockField("material", "Material"),
+    BlockField("tolerance", "General tolerances"), BlockField("surface", "Surface texture"), BlockField("mass", "Mass"),
+    BlockField("scale", "Scale", made = true), BlockField("projection", "Projection", made = true), BlockField("units", "Units", made = true), BlockField("paper", "Paper size", made = true))
+private val KEPT = listOf("owner", "author", "approved", "department", "reference", "language", "tolerance")
 
 /** Files for 3D printing, with a look at what the printer will get */
 @Composable

@@ -414,7 +414,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         launch {
             closing?.join()
             if (!part.hasDrawing) part.say("Drawing created")
-            draw("open ${LocalDate.now()}|${part.name}")
+            draw("open ${LocalDate.now()}|${part.name}\n${settings.titleBlock}")
         }
     }
     fun closeDrawing() {

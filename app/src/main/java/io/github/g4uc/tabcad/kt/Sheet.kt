@@ -46,6 +46,8 @@ class Paper private constructor(data: FloatArray, words: List<String>, val text:
     val wantedScale get() = sheet.getOrNull(4) ?: "0"
     val views = settings.filter { it.first == "view" }.mapNotNull { it.second.substringBefore(' ').toIntOrNull() }.toSet()
     val overall = settings.any { it.first == "dimension" && (" w: " in it.second || " h: " in it.second) }
+    /** The fields that the title block shows */
+    val block = settings.firstOrNull { it.first == "block" }?.second.orEmpty().split(' ').filter { it.isNotEmpty() }
     operator fun get(key: String) = settings.firstOrNull { it.first == key }?.second.orEmpty()
 
     init {

@@ -1011,11 +1011,15 @@ std::string Document::draw(const std::string& command) {
     const std::string what = command.substr(0, space), rest = space == std::string::npos ? "" : command.substr(space + 1);
     State next = m_history[m_now];
     const auto keep = [&](Drawing d) { next.drawing = std::make_shared<const Drawing>(std::move(d)); record(std::move(next)); return std::string(); };
-    if (what == "open") { // "open 2026-12-24|Title"; an existing drawing stays as it is
+    if (what == "open") { // "open 2026-12-24|Title", and lines of a title block to begin with; an existing drawing stays as it is
         if (hasDrawing()) return {};
-        const size_t bar = rest.find('|');
-        Drawing d = Drawing::standard(bar == std::string::npos ? rest : rest.substr(bar + 1));
-        if (bar != std::string::npos) d.date = rest.substr(0, bar);
+        std::istringstream lines(rest);
+        std::string first;
+        std::getline(lines, first);
+        const size_t bar = first.find('|');
+        Drawing d = Drawing::standard(bar == std::string::npos ? first : first.substr(bar + 1));
+        if (bar != std::string::npos) d.words["date"] = first.substr(0, bar);
+        for (std::string l; std::getline(lines, l);) if (const size_t at = l.find(' '); at != std::string::npos) d.readBlock(l.substr(0, at), l.substr(at + 1));
         return keep(std::move(d));
     }
     if (!hasDrawing()) return "There is no drawing yet.";
@@ -1094,10 +1098,12 @@ std::string Document::draw(const std::string& command) {
         d.views.push_back(v);
         return keep(std::move(d));
     }
-    if (what == "title") d.title = rest;
-    else if (what == "author") d.author = rest;
-    else if (what == "date") d.date = rest;
-    else if (what == "material") d.material = rest;
+    if (rest.find('\n') != std::string::npos) return "This is more than one line.";
+    if (what == "add" || what == "remove") { // a field of the title block
+        if (!blockField(rest)) return "There is no such field.";
+        d.block.erase(std::remove(d.block.begin(), d.block.end(), rest), d.block.end());
+        if (what == "add") d.block.push_back(rest);
+    } else if (what == "standard") d.block = Drawing::standardBlock();
     else if (what == "paper") d.paper = rest;
     else if (what == "landscape") d.landscape = rest == "1";
     else if (what == "first") { // the views change sides
@@ -1108,7 +1114,7 @@ std::string Document::draw(const std::string& command) {
     else if (what == "overall") d.setOverall(rest == "1");
     else if (what == "arrange") for (auto& v : d.views) v.moved = {};
     else if (what == "scale") { double s = 0; if (!(in >> s) || !(s >= 0 && s <= 1000)) return "This is not a scale."; d.scale = s; }
-    else return "Unknown command.";
+    else if (what == "block" || !d.readBlock(what, rest)) return "Unknown command.";
     if (d.text() == drawing()->text()) return {};
     return keep(std::move(d));
 }

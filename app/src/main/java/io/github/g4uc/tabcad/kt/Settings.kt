@@ -38,6 +38,9 @@ class Settings(context: Context) {
     /** The same for an open sketch */
     var sketchMenu by saved(readMenu(store.getString("sketchMenu", null), DEFAULT_SKETCH_MENU)) { list -> putString("sketchMenu", list.joinToString(",") { it.name }) }
 
+    /** Lines of a title block that the next drawing begins with: who draws for whom, and which fields it shows */
+    var titleBlock by saved(store.getString("titleBlock", null).orEmpty()) { putString("titleBlock", it) }
+
     /** Colours of the Render mode that the user mixed, the newest first */
     var colors by saved(store.getString("colors", null).orEmpty().split(',').mapNotNull { it.toIntOrNull(16) }.take(OWN_COLORS)) { list -> putString("colors", list.joinToString(",") { "%06x".format(it) }) }
 
