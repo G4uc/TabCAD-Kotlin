@@ -2,6 +2,7 @@ package io.github.g4uc.tabcad.kt.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -111,6 +115,7 @@ private fun Ball(m: Material, rgb: Int, size: Dp) = Canvas(Modifier.size(size)) 
 }
 
 /** Colour and light of the Render mode */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RenderWindow(work: Workspace, studio: Studio, settings: Settings, modifier: Modifier) {
     var mixing by rememberSaveable { mutableStateOf(false) }
@@ -136,9 +141,15 @@ fun RenderWindow(work: Workspace, studio: Studio, settings: Settings, modifier: 
                 DialogButton("Own colour", { mixing = !mixing }, Modifier.weight(1f), primary = mixing)
                 DialogButton("Usual colour", { now?.let { work.paint(Paint(it.material)) } }, Modifier.weight(1f), enabled = now?.color != null)
             }
-            if (mixing) ColorMixer(now?.shown ?: 0x2980B9, !studio.part.busy) {
-                if (it !in Studio.COLORS) settings.colors = (listOf(it) + (settings.colors - it)).take(Settings.OWN_COLORS)
-                paint(it)
+            if (mixing) {
+                val all = remember { BringIntoViewRequester() }
+                LaunchedEffect(settings.colors.isEmpty()) { withFrameNanos {}; all.bringIntoView() } // on a low screen the hex code would be hidden below the wheel
+                Column(Modifier.bringIntoViewRequester(all)) {
+                    ColorMixer(now?.shown ?: 0x2980B9, !studio.part.busy) {
+                        if (it !in Studio.COLORS) settings.colors = (listOf(it) + (settings.colors - it)).take(Settings.OWN_COLORS)
+                        paint(it)
+                    }
+                }
             }
             Label("Light from", Modifier.padding(start = 12.dp, top = 6.dp))
             Slider(studio.light, -180f..180f, "Direction of the light", { work.studioChanged("light ${studio.light.toInt()}") }) { studio.light = Math.round(it).toFloat(); work.showStudio() }
