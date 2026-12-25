@@ -130,6 +130,7 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
         else if (shape != null) key(sketch.tool, work.sketch) { ShapeOptions(work, shape, sketch) }
         if (!writing) Toggle("Construction", sketch.construction) { scene.sketchDo(Native.SKETCH_CONSTRUCTION) }
         Toggle("Snap to grid", snaps) { snaps = !snaps; scene.sketchDo(Native.SKETCH_GRID, if (snaps) 1.0 else 0.0) }
+        if (work.current?.hasBody == true) Toggle("Show bodies", scene.bodiesInSketch) { scene.showBodies(!scene.bodiesInSketch) }
         if (sketch.tool == Command.Polygon.tool) Option(SIDES, sides, { focus.clearFocus() }) { t ->
             sides = t
             Form.number(t)?.takeIf { it in 3.0..64.0 }?.let { scene.sketchDo(Native.SKETCH_SIDES, it) }
