@@ -165,6 +165,8 @@ object Native {
     external fun sketchDimension(view: Long, text: Array<String?>): Int
     external fun sketchSetDimension(view: Long, id: Int, expression: String): String?
     external fun sketchTool(view: Long, tool: Int, rule: Int)
+    /** Reads an SVG file for the tool that places it; [size] gets its width and height in mm. Returns what is wrong with it. */
+    external fun sketchSvg(view: Long, file: ByteArray, size: DoubleArray): String?
     external fun sketchSizes(view: Long, first: String, second: String): String?
     external fun sketchWords(view: Long): String?
     external fun sketchSetWords(view: Long, text: String, font: String, style: Int, centred: Boolean, height: String, angle: String, outline: FloatArray): String?

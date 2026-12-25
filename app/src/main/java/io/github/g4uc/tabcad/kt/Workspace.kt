@@ -961,6 +961,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private suspend fun leaveSketch(): Boolean {
         val s = sketch ?: return true
         if (s.finishing) return false
+        if (scene.sketch?.tool == Command.Spline.tool) scene.sketchDo(Native.SKETCH_SIZES_DONE) // what has been tapped of it belongs to the drawing
         s.finishing = true
         val state = scene.sketch
         val same = state != null && state.version == s.version
@@ -1048,6 +1049,13 @@ class Workspace(private val context: Context, private val settings: Settings) {
         val font = withTemp { temp -> withContext(Dispatchers.IO) { runCatching { copy(uri, temp); Letters.add(temp, name) } } }
         font.onFailure { problem = "$name: ${it.message}" }
         font.onSuccess { Letters.added(it); newFont = it; trace("font $it") }
+    }
+
+    fun openSvg(uri: Uri) = launch {
+        val name = withContext(Dispatchers.IO) { displayName(uri) }
+        val file = withTemp { temp -> withContext(Dispatchers.IO) { runCatching { copy(uri, temp); if (temp.length() > 20 shl 20) throw IOException("This SVG is too large."); temp.readBytes() } } }
+        val error = file.fold({ if (sketch == null) null else scene.openSvg(name, it) }, { it.message ?: "The file cannot be read." })
+        if (error != null) problem = "$name: $error"
     }
 
     /** [lent]: another app shows its file, and perhaps only this once. */

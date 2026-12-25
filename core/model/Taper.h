@@ -5,7 +5,7 @@ namespace tabcad {
 
 // An extrusion of `profile` by `length` along `way`, whose far end is larger by `grow` on every side.
 // Lines give planes and arcs cones. Where an arc meets something at a corner the walls are ruled, which is
-// nearly the same. It needs a flat profile of lines and arcs; no shape when that is not so, or when the far
+// nearly the same. Ellipses and splines become arcs. It needs a flat profile of these; no shape when that is not so, or when the far
 // end would cross itself.
 struct Tapered {
     TopoDS_Shape shape;

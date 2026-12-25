@@ -70,6 +70,7 @@ interface Actions {
     fun otherPlace(window: FileWindow)
     fun cloud(window: FileWindow, name: String)
     fun addFont()
+    fun pickSvg()
     fun save(part: Part)
     fun saveAs(part: Part)
     fun export(part: Part, output: Output, quality: Int = 1, name: String = part.name)

@@ -58,6 +58,10 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
     Freehand("Freehand", "freehand", Where.Sketch, tool = 13),
     Centerline("Centerline", "centerline", Where.Sketch, tool = 14),
     Text("Text", "text", Where.Sketch, tool = 15),
+    Ellipse("Ellipse", "ellipse", Where.Sketch, tool = 16),
+    Spline("Spline", "spline", Where.Sketch, tool = 17),
+    Offset("Offset", "offset", Where.Sketch, tool = 18),
+    ImportSvg("Import SVG", "importsvg", Where.Sketch, tool = 19),
     Project("Project", "project", Where.Sketch),
     Coincident("Coincident", "coincident", Where.Sketch, rule = 0),
     Horizontal("Horizontal", "horizontal", Where.Sketch, rule = 2),
@@ -158,6 +162,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
             Delete -> scene.sketchDo(Native.SKETCH_DELETE)
             LookAt -> scene.lookAtSketch()
             Finish -> work.finishSketch()
+            ImportSvg -> actions.pickSvg()
             else -> when {
                 kind != null -> work.start(kind)
                 rule >= 0 -> scene.constrain(rule)?.let { work.current?.say(it) }

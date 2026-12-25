@@ -120,6 +120,11 @@ private class Icon {
             "arc" -> { ink.arc(12f, 17f, 9f, 180f, 180f, true); ends(3f, 17f, 21f, 17f, 12f, 8f) }
             "polygon" -> { shape(7.5f, 4f, 16.5f, 4f, 21f, 12f, 16.5f, 20f, 7.5f, 20f, 3f, 12f, filled = true); ends(12f, 12f) }
             "slot" -> { for (p in listOf(ink, fill)) { p.moveTo(8f, 7f); p.lineTo(16f, 7f); p.arc(16f, 12f, 5f, -90f, 180f, false); p.lineTo(8f, 17f); p.arc(8f, 12f, 5f, 90f, 180f, false); p.close() }; ends(8f, 12f, 16f, 12f) }
+            "ellipse" -> { ink.addOval(Rect(2.5f, 6f, 21.5f, 18f)); fill.addOval(Rect(2.5f, 6f, 21.5f, 18f)); ends(12f, 12f, 21.5f, 12f, 12f, 6f) }
+            "spline" -> { ink.moveTo(3f, 17f); ink.cubicTo(6f, 5f, 9f, 5f, 12f, 12f); ink.cubicTo(15f, 19f, 18f, 19f, 21f, 7f); ends(3f, 17f, 12f, 12f, 21f, 7f) }
+            "offset" -> { shape(8f, 8f, 16f, 8f, 16f, 16f, 8f, 16f, filled = true); accent.points(floatArrayOf(3f, 3f, 21f, 3f, 21f, 21f, 3f, 21f), true) }
+            "offsetone" -> { line(4f, 20f, 4f, 9f, 20f, 9f, 20f, 20f); accent.points(floatArrayOf(4f, 4f, 20f, 4f), false) }
+            "importsvg" -> { ink.moveTo(3f, 20f); ink.cubicTo(5f, 12f, 11f, 21f, 13f, 14f); ink.cubicTo(14.5f, 10f, 18f, 12f, 21f, 20f); ends(3f, 20f, 21f, 20f); accent.points(floatArrayOf(12f, 2.5f, 12f, 9.5f), false); accent.points(floatArrayOf(8.5f, 6f, 12f, 9.5f, 15.5f, 6f), false) }
             "freehand" -> { // a wavy line behind a pen
                 line(2f, 20f, 4f, 15f, 7f, 14f, 8.5f, 17f, 7.5f, 20f, 9.5f, 21.5f, 13f, 20f)
                 solid.points(floatArrayOf(18f, 3f, 21f, 6f, 14.5f, 14.5f, 11f, 16f, 11.5f, 12f), true); shape(18f, 3f, 21f, 6f, 14.5f, 14.5f, 11f, 16f, 11.5f, 12f)

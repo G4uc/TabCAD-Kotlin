@@ -115,6 +115,11 @@ fun SketchPalette(work: Workspace, actions: Actions, modifier: Modifier) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
         if (writing) TextOptions(work, actions, sketch.text)
         else if (shape != null) key(sketch.tool, work.sketch) { ShapeOptions(work, shape, sketch) }
+        if (sketch.tool == Command.Spline.tool) DialogButton("End Spline", { scene.sketchDo(Native.SKETCH_SIZES_DONE) }, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp).fillMaxWidth(), enabled = sketch.placed > 1)
+        if (sketch.tool == Command.ImportSvg.tool) {
+            Label(scene.svg, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp), 12, LocalPalette.current.dim, lines = 3)
+            DialogButton("Other File…", actions::pickSvg, Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp).fillMaxWidth())
+        }
         if (sketch.tool == Command.Line.tool || sketch.tool == Command.Centerline.tool) Toggle("Centerline", sketch.tool == Command.Centerline.tool) {
             scene.useTool(if (sketch.tool == Command.Centerline.tool) Command.Line.tool else Command.Centerline.tool)
         }
@@ -179,6 +184,10 @@ private val SHAPES = mapOf(
     Command.Arc.tool to Shape("Arc", listOf("3 Points" to "arc", "Center" to "arcmiddle")) { if (it == 1) listOf("Radius", "Angle") else listOf("Radius") },
     Command.Polygon.tool to Shape("Polygon", listOf("To corner" to "polygon", "To side" to "polygonside")) { if (it == 1) listOf("Across") else listOf("Diameter") },
     Command.Slot.tool to Shape("Slot", emptyList()) { listOf("Length", "Width") },
+    Command.Ellipse.tool to Shape("Ellipse", emptyList()) { listOf("Radius 1", "Radius 2") },
+    Command.Spline.tool to Shape("Spline", emptyList()) { emptyList() },
+    Command.Offset.tool to Shape("Offset", listOf("Chain" to "offset", "One curve" to "offsetone")) { listOf("Distance") },
+    Command.ImportSvg.tool to Shape("SVG", emptyList()) { listOf("Width") },
 )
 
 @Composable
@@ -192,7 +201,7 @@ private fun ShapeOptions(work: Workspace, shape: Shape, sketch: SketchState) {
     var error by remember(way) { mutableStateOf<String?>(null) }
     fun type(i: Int, text: String) { typed = typed.mapIndexed { k, t -> if (k == i) text else t }; error = scene.setSizes(typed[0], typed[1]) }
     LaunchedEffect(way) { scene.sketchDo(Native.SKETCH_WAY, way.toDouble()); scene.setSizes(typed[0], typed[1]) }
-    LaunchedEffect(sketch.version) { if (shape.ways.isEmpty() && fields[1] == "Angle") { typed = List(2) { "" }; scene.setSizes("", "") } } // each line has its own length
+    LaunchedEffect(sketch.version) { if (shape.ways.isEmpty() && fields.getOrNull(1) == "Angle") { typed = List(2) { "" }; scene.setSizes("", "") } } // each line has its own length
     if (shape.ways.isNotEmpty()) Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)) {
         shape.ways.forEachIndexed { i, (name, glyph) ->
             Pressable({ focus.clearFocus(); work.ways[sketch.tool] = i }, Modifier.weight(1f).height(52.dp), lit = way == i, hint = "${shape.name} $name", border = if (way == i) c.accent else Color.Transparent) {
@@ -209,7 +218,7 @@ private fun ShapeOptions(work: Workspace, shape: Shape, sketch: SketchState) {
         }
     }
     error?.let { Label(it, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp), 12, c.warning, lines = 3) }
-    if (fields.isNotEmpty()) Label("Empty: as you draw it", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp), 11, c.dim)
+    if (fields.isNotEmpty()) Label(if (sketch.tool == Command.ImportSvg.tool) "Empty: as large as in the file" else "Empty: as you draw it", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp), 11, c.dim)
     Spacer(Modifier.padding(vertical = 4.dp).height(1.dp).fillMaxWidth().background(c.line))
 }
 

@@ -3,6 +3,7 @@
 #include "Taper.h"
 #include "Thread.h"
 #include "core/kernel/Fillet.h"
+#include "core/sketch/Bent.h"
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Common.hxx>
@@ -34,7 +35,12 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
+#include <Geom_BSplineCurve.hxx>
 #include <Geom_Circle.hxx>
+#include <Geom_Ellipse.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <TColStd_Array1OfReal.hxx>
+#include <TColgp_Array1OfPnt.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp.hxx>
@@ -271,8 +277,37 @@ Dot flat(const gp_Ax3& plane, const gp_Pnt& p) {
     return {v.Dot(plane.XDirection()), v.Dot(plane.YDirection())};
 }
 
+// An ellipse or a spline for the kernel, between two values of `t`. `from` and `to` become its parameters.
+static Handle(Geom_Curve) bentCurve(const Bent& b, const gp_Ax3& plane, double& from, double& to) {
+    if (b.round()) { // its first axis has to be the longer one
+        const bool turned = size(b.v()) > size(b.u());
+        const Dot x = turned ? b.v() : b.u();
+        const gp_Vec along(place(plane, {0, 0}), place(plane, x));
+        const double more = b.start() - (turned ? 90 : 0);
+        from = (from + more) * kPi / 180;
+        to = (to + more) * kPi / 180;
+        return new Geom_Ellipse(gp_Ax2(place(plane, b.centre()), plane.Direction(), gp_Dir(along)), size(x), size(turned ? b.u() : b.v()));
+    }
+    std::vector<Dot> p;
+    std::vector<double> k;
+    b.poles(from, to, p, k);
+    TColgp_Array1OfPnt poles(1, int(p.size()));
+    for (size_t i = 0; i < p.size(); ++i) poles(int(i) + 1) = place(plane, p[i]);
+    TColStd_Array1OfReal knots(1, int(k.size()));
+    TColStd_Array1OfInteger times(1, int(k.size()));
+    for (size_t i = 0; i < k.size(); ++i) { knots(int(i) + 1) = k[i]; times(int(i) + 1) = i && i + 1 < k.size() ? 1 : 4; }
+    from = k.front();
+    to = k.back();
+    return new Geom_BSplineCurve(poles, knots, times, 3);
+}
+
 TopoDS_Edge curveEdge(const Sketch& s, const SketchCurve& c, const gp_Ax3& plane) {
     if (c.kind == CurveKind::Line) return BRepBuilderAPI_MakeEdge(place(plane, s.at(c.a)), place(plane, s.at(c.b)));
+    if (isBent(c)) {
+        double from = 0, to = sweep(s, c);
+        const Handle(Geom_Curve) curve = bentCurve(*bentOf(s, c), plane, from, to);
+        return BRepBuilderAPI_MakeEdge(curve, from, to);
+    }
     const gp_Circ circle(gp_Ax2(place(plane, s.at(c.c)), plane.Direction(), plane.XDirection()), c.r);
     if (c.kind == CurveKind::Circle) return BRepBuilderAPI_MakeEdge(circle);
     const Dot d = s.at(c.a) - s.at(c.c);
@@ -298,6 +333,13 @@ ProfileFace profileFace(const Sketch& s, const Region& r, const gp_Ax3& plane) {
             const TopoDS_Vertex a = corners[i], b = corners[(i + 1) % loop.size()];
             TopoDS_Edge e;
             if (c.kind == CurveKind::Line) e = BRepBuilderAPI_MakeEdge(a, b);
+            else if (isBent(c)) {
+                const bool forward = p.to > p.from;
+                double u = std::min(p.from, p.to), v = std::max(p.from, p.to);
+                const Handle(Geom_Curve) curve = bentCurve(*bentOf(s, c), plane, u, v);
+                e = BRepBuilderAPI_MakeEdge(curve, forward ? a : b, forward ? b : a, u, v);
+                if (!forward) e.Reverse();
+            }
             else {
                 const double start = c.kind == CurveKind::Arc ? std::atan2(s.at(c.a).y - s.at(c.c).y, s.at(c.a).x - s.at(c.c).x) : 0;
                 const bool forward = p.to > p.from;

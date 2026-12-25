@@ -1,3 +1,4 @@
+#include "Bent.h"
 #include "Regions.h"
 #include <algorithm>
 #include <cmath>
@@ -12,11 +13,12 @@ constexpr double kJoin = 1e-6; // mm; ends closer than this are one point
 
 bool isLine(const Sketch& s, const Piece& p) { return s.curve(p.curve)->kind == CurveKind::Line; }
 Dot at(const Sketch& s, const Piece& p, double f) { return along(s, *s.curve(p.curve), p.from + (p.to - p.from) * f); }
-double pieceLength(const Sketch& s, const Piece& p) { return isLine(s, p) ? size(p.b - p.a) : std::abs(p.to - p.from) * kPi / 180 * s.curve(p.curve)->r; }
+double pieceLength(const Sketch& s, const Piece& p) { return isLine(s, p) ? size(p.b - p.a) : lengthOf(s, *s.curve(p.curve), p.from, p.to); }
 Piece reversed(const Piece& p) { return {p.curve, p.to, p.from, p.b, p.a}; }
 // Area between a piece and the straight line that connects its ends
 double bulge(const Sketch& s, const Piece& p) {
     if (isLine(s, p)) return 0;
+    if (const auto& c = *s.curve(p.curve); isBent(c)) return bentOf(s, c)->bulge(p.from, p.to);
     const double r = s.curve(p.curve)->r, w = (p.to - p.from) * kPi / 180;
     return r * r / 2 * (w - std::sin(w));
 }
@@ -30,20 +32,27 @@ double signedArea(const Sketch& s, const Loop& l) {
 // Counts how often a ray from the point to the right crosses the straight ways between the ends, and adds or takes
 // away what lies between an arc and its chord. Both ask on which side of the chord the point is, so they always agree.
 static int turns(const Edge& e, Dot a, Dot q) { // `a` is where the piece before it ends
+    if (e.bent && !e.bent->round()) return e.bent->turns(e.from, e.to, a, e.b, q);
     const Dot b = e.b, d = b - a;
     const bool up = b.y > a.y, meets = (a.y > q.y) != (b.y > q.y);
     if (!meets && !e.way) return 0;
     double side = cross(d, q - a);
     if (side == 0) side = b.y > a.y ? -1 : b.y < a.y ? 1 : b.x > a.x ? 1 : -1; // as the ray counts it
     int n = meets && (side > 0) == up ? (up ? 1 : -1) : 0;
-    if (!e.way || dot(q - e.c, q - e.c) >= e.rr) return n;
+    if (!e.way) return n;
+    if (e.bent) { // seen from its two axes, an ellipse is a circle
+        const Dot u = e.bent->u(), v = e.bent->v(), w = q - e.c;
+        const double k = cross(u, v), x = cross(w, v) / k, y = cross(u, w) / k;
+        if (x * x + y * y >= 1) return n;
+    } else if (dot(q - e.c, q - e.c) >= e.rr) return n;
     if (e.round || (e.way > 0 ? side < 0 : side > 0)) n += e.way; // closed circles have no chord
     return n;
 }
 static Edge edgeOf(const Sketch& s, const Piece& p) {
     const auto& c = *s.curve(p.curve);
-    if (c.kind == CurveKind::Line) return {p.a, p.b, {}, 0, 0, false};
-    return {p.a, p.b, s.at(c.c), c.r * c.r, p.to > p.from ? 1 : -1, std::abs(p.to - p.from) > 360 - 1e-9};
+    if (c.kind == CurveKind::Line) return {p.a, p.b, {}, 0, 0, false, nullptr, 0, 0};
+    if (isBent(c)) { const auto b = bentOf(s, c); return {p.a, p.b, s.at(c.c), 0, p.to > p.from ? 1 : -1, std::abs(p.to - p.from) > b->end() - 1e-9 && b->closed(), b, p.from, p.to}; }
+    return {p.a, p.b, s.at(c.c), c.r * c.r, p.to > p.from ? 1 : -1, std::abs(p.to - p.from) > 360 - 1e-9, nullptr, 0, 0};
 }
 std::vector<Edge> edgesOf(const Sketch& s, const Loop& l) {
     std::vector<Edge> v;
@@ -76,6 +85,7 @@ struct Dense {
             ids.push_back(c.id);
             c.id = int(i) + 1;
             for (int* p : {&c.a, &c.b, &c.c}) if (*p) *p = points[*p];
+            for (int& p : c.through) p = points[p];
         }
         s.rules.clear();
         s.texts.clear();
@@ -133,9 +143,13 @@ struct Graph {
             std::vector<int> place(2 * n);
             for (auto& o : out) {
                 double reach = 1e300; // compare directions a little away from the spot, so that curvature counts too
-                for (int h : o) reach = std::min({reach, 0.3 * pieceLength(s, pieces[size_t(h / 2)]), isLine(s, pieces[size_t(h / 2)]) ? 1e300 : 0.5 * s.curve(pieces[size_t(h / 2)].curve)->r});
+                for (int h : o) reach = std::min({reach, 0.3 * pieceLength(s, pieces[size_t(h / 2)]), isLine(s, pieces[size_t(h / 2)]) || isBent(*s.curve(pieces[size_t(h / 2)].curve)) ? 1e300 : 0.5 * s.curve(pieces[size_t(h / 2)].curve)->r});
                 std::vector<std::pair<double, int>> order;
-                for (int h : o) { const Piece p = half(h); const Dot d = at(s, p, reach / pieceLength(s, p)) - p.a; order.push_back({std::atan2(d.y, d.x), h}); }
+                for (int h : o) {
+                    const Piece p = half(h);
+                    double f = reach / pieceLength(s, p);
+                    if (isBent(*s.curve(p.curve))) for (int k = 0; k < 8; ++k) f = std::min(f * std::clamp(reach / std::max(size(at(s, p, f) - p.a), 1e-12), 0.3, 3.), 0.9); // it does not run evenly
+                    const Dot d = at(s, p, f) - p.a; order.push_back({std::atan2(d.y, d.x), h}); }
                 std::sort(order.begin(), order.end());
                 for (size_t i = 0; i < order.size(); ++i) { o[i] = order[i].second; place[size_t(o[i])] = int(i); }
             }
@@ -181,7 +195,7 @@ std::string keyOf(const Sketch& s, const Region& r) {
 }
 // About how far it is to a curve; much quicker than distanceTo(), which also says where that is.
 double roomTo(const Sketch& s, const SketchCurve& c, Dot q) {
-    if (c.kind == CurveKind::Line) return distanceTo(s, c, q);
+    if (c.kind == CurveKind::Line || isBent(c)) return distanceTo(s, c, q);
     const Dot m = s.at(c.c), d = q - m;
     const double off = std::abs(size(d) - c.r);
     if (c.kind == CurveKind::Circle) return off;
@@ -254,22 +268,23 @@ std::vector<Region> findRegions(const Sketch& s) {
     for (size_t k = 0; k < real.curves.size(); ++k) {
         const auto& c = real.curves[k];
         const double end = c.kind == CurveKind::Line ? 1 : sweep(real, c);
-        const bool closed = c.kind == CurveKind::Circle;
+        const bool closed = isClosed(c);
         const Box& box = boxes[k];
         std::vector<double> cuts;
         for (const auto& x : crossings(real, c.id, &boxes)) cuts.push_back(x.t);
+        if (c.kind == CurveKind::Spline) for (const auto& [a, b] : meetings(Track(real, c))) { cuts.push_back(a); cuts.push_back(b); }
         for (size_t o = 0; o < real.curves.size(); ++o) if (o != k && box.meets(boxes[o])) for (int p : {real.curves[o].a, real.curves[o].b}) { // also ends that only touch it
             double t = 0;
-            if (p && box.holds(real.at(p)) && (c.kind == CurveKind::Line || std::abs(size(real.at(p) - real.at(c.c)) - c.r) < 2 * kJoin) && distanceTo(real, c, real.at(p), &t) < kJoin) cuts.push_back(t);
+            if (p && box.holds(real.at(p)) && (c.kind == CurveKind::Line || isBent(c) || std::abs(size(real.at(p) - real.at(c.c)) - c.r) < 2 * kJoin) && distanceTo(real, c, real.at(p), &t) < kJoin) cuts.push_back(t);
         }
         if (!closed) { cuts.push_back(0); cuts.push_back(end); }
         std::sort(cuts.begin(), cuts.end());
-        const double tiny = kJoin / (c.kind == CurveKind::Line ? std::max(size(real.at(c.b) - real.at(c.a)), 1e-9) : c.r * kPi / 180);
+        const double tiny = kJoin * end / std::max(lengthOf(real, c, 0, end), 1e-9);
         cuts.erase(std::unique(cuts.begin(), cuts.end(), [&](double a, double b) { return b - a < tiny; }), cuts.end());
         if (!closed) { if (cuts.front() < tiny) cuts.front() = 0; if (cuts.back() > end - tiny) cuts.back() = end; }
-        if (closed && cuts.size() > 1 && cuts.front() + 360 - cuts.back() < tiny) cuts.pop_back();
+        if (closed && cuts.size() > 1 && cuts.front() + end - cuts.back() < tiny) cuts.pop_back();
         if (closed && cuts.empty()) cuts.push_back(0);
-        if (closed) cuts.push_back(cuts.front() + 360);
+        if (closed) cuts.push_back(cuts.front() + end);
         // Curves that share a point meet there, even when rounding puts the end of an arc a little beside it.
         const auto place = [&](double t) { return !closed && t == 0 ? real.at(c.a) : !closed && t == end ? real.at(c.b) : along(real, c, t); };
         for (size_t i = 0; i + 1 < cuts.size(); ++i) g.add({c.id, cuts[i], cuts[i + 1], place(cuts[i]), place(cuts[i + 1])});

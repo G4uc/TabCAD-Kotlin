@@ -103,12 +103,12 @@ bool lay(Sketch& s, const gp_Ax3& plane, const TopoDS_Edge& edge, int& id) {
 std::vector<int> chainOf(const Sketch& s, int first) {
     std::vector<int> chain;
     const auto* start = s.curve(first);
-    if (!start || start->kind == CurveKind::Circle) return chain;
+    if (!start || isClosed(*start)) return chain;
     for (int from : {start->b, start->a}) {
         for (int now = first;;) {
             const SketchCurve* next = nullptr;
             int ways = 0;
-            for (const auto& c : s.curves) if (c.id != now && !c.construction && c.kind != CurveKind::Circle && (size(s.at(c.a) - s.at(from)) < 1e-6 || size(s.at(c.b) - s.at(from)) < 1e-6)) { next = &c; ++ways; }
+            for (const auto& c : s.curves) if (c.id != now && !c.construction && !isClosed(c) && (size(s.at(c.a) - s.at(from)) < 1e-6 || size(s.at(c.b) - s.at(from)) < 1e-6)) { next = &c; ++ways; }
             if (ways != 1 || next->id == first || std::find(chain.begin(), chain.end(), next->id) != chain.end()) break;
             chain.push_back(now = next->id);
             from = size(s.at(next->a) - s.at(from)) < 1e-6 ? next->b : next->a;

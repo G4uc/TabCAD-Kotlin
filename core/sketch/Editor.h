@@ -1,12 +1,13 @@
 #pragma once
 #include "InkShapes.h"
 #include "Regions.h"
+#include "Svg.h"
 #include <functional>
 #include <memory>
 
 namespace tabcad {
 
-enum class SketchTool { Select, Line, Rectangle, Circle, Arc, Polygon, Slot, Point, Trim, Corner, Mirror, Dimension, Constrain, Freehand, Centreline, Text };
+enum class SketchTool { Select, Line, Rectangle, Circle, Arc, Polygon, Slot, Point, Trim, Corner, Mirror, Dimension, Constrain, Freehand, Centreline, Text, Ellipse, Spline, Offset, Svg };
 
 // How something in the sketch is drawn; the app has a colour for each.
 enum class Ink { Free, Fixed, Reference, Construction, Selected, Hover, Draft, Dimension, Driven, Area, Snap, Remove, Axis, Glyph, PickedArea, HoverArea, Centre };
@@ -37,12 +38,15 @@ public:
     void setGrid(bool snaps) { m_grid = snaps; }
     // How the tool draws. Circle: 0 from the centre, 1 through two points, 2 through three. Rectangle: 0 from corner to
     // corner, 1 from the middle, 2 along any direction. Arc: 0 through three points, 1 from the centre. Polygon: 0 up to
-    // a corner, 1 up to the middle of a side.
+    // a corner, 1 up to the middle of a side. Offset: 0 all curves that go on from each other, 1 only the one that is tapped.
     void setWay(int way);
     // Typed sizes of the next shapes; an empty text leaves it to the pointer. Circle and polygon: diameter. Rectangle:
-    // width, height. Line: length, angle. Slot: length, width. Arc: radius, angle. Returns what is wrong with them.
+    // width, height. Line: length, angle. Slot: length, width. Arc: radius, angle.
+    // Ellipse: its two half axes. Offset: distance. Svg: width. Returns what is wrong with them.
     std::string setSizes(const std::string& first, const std::string& second);
-    void sizesDone(); // draws the shape that has been begun, when the sizes say all about it
+    void sizesDone(); // draws the shape that has been begun, when the sizes say all about it, and ends a spline
+    std::string setSvg(const std::string& file); // what the tool Svg places; says what is wrong with it
+    Dot svgSize() const { return m_svg ? m_svg->size : Dot{}; }
     // The text that is selected gets these letters and sizes, or the next one that is drawn.
     std::string setText(SketchText t);
     const SketchText* pickedText() const; // when only a text is selected
@@ -63,7 +67,7 @@ public:
     bool construction() const { return m_construction; }
     void undo();
     void redo();
-    bool canUndo() const { return !m_undo.empty(); }
+    bool canUndo() const { return !m_undo.empty() || (m_tool == SketchTool::Spline && !m_placed.empty()); }
     bool canRedo() const { return !m_redo.empty(); }
     void replace(Sketch s); // edges of the body were added
     std::string setDimension(int rule, const std::string& text);
@@ -90,7 +94,7 @@ private:
     struct Snap { Dot at; int point = 0, curve = 0, middle = 0; bool level = false, upright = false; };
     Snap snap(Dot p, double mm, const Dot* from = nullptr) const;
     int hit(Dot p, double mm) const;      // a dimension, constraint, point or curve
-    bool follows() const { return m_tool == SketchTool::Line || m_tool == SketchTool::Centreline || m_tool == SketchTool::Slot || m_tool == SketchTool::Arc || (m_tool == SketchTool::Rectangle && m_way == 2); } // the next point likes to be level with the last one
+    bool follows() const { return m_tool == SketchTool::Line || m_tool == SketchTool::Centreline || m_tool == SketchTool::Slot || m_tool == SketchTool::Arc || m_tool == SketchTool::Ellipse || (m_tool == SketchTool::Rectangle && m_way == 2); } // the next point likes to be level with the last one
     std::string areaAt(Dot p) const;      // the key of the area there
     int pointFor(const Snap& s);          // an existing point, or a new one tied to what it snapped to
     void attach(int point, const Snap& s);
@@ -103,6 +107,11 @@ private:
     std::vector<Dot> pointsNow(double mm) const; // of the shape that is being drawn, with the pointer
     void place(const Snap& s);
     void create();
+    bool closes(Dot p, double mm) const; // is this the first point of the spline again?
+    void endSpline();
+    double beside(Dot p, double mm) const; // the distance of the copy that a tap here makes, for the tool Offset
+    void offsetTap(Dot p, double mm);
+    double svgScale() const;
     void createStroke(double mm);
     void selectStrokes(); // the areas that the freehand pen has made
     void findJoints();
@@ -130,6 +139,8 @@ private:
     std::string m_sizeText[2];
     double m_size[2] = {0, 0};   // 0: not typed; the angle of a line has 360 added
     SketchText m_text;           // for the next text
+    std::shared_ptr<const SvgDrawing> m_svg; // the next picture
+    std::vector<std::vector<Dot>> m_svgLines; // and how it looks
     int m_typing = 0, m_typed = 0; // the text that was changed last, and the version it made
     Sketch m_full;               // with the curves of the texts
     bool m_join = true, m_grid = true, m_construction = false;

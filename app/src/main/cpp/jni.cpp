@@ -548,6 +548,17 @@ FN(jstring, sketchSetDimension)(JNIEnv* env, jobject, jlong h, jint id, jstring 
     auto* e = view(h).editor();
     return message(env, e ? e->setDimension(id, str(env, expression)) : "No sketch is open.");
 }
+// Reads an SVG file for the tool that places it: null and its size in millimetres, or what is wrong with it
+FN(jstring, sketchSvg)(JNIEnv* env, jobject, jlong h, jbyteArray file, jdoubleArray size) {
+    auto* e = view(h).editor();
+    if (!e) return nullptr;
+    std::string s(size_t(env->GetArrayLength(file)), '\0');
+    env->GetByteArrayRegion(file, 0, jsize(s.size()), reinterpret_cast<jbyte*>(s.data()));
+    const std::string error = e->setSvg(s);
+    const double v[2] = {e->svgSize().x, e->svgSize().y};
+    env->SetDoubleArrayRegion(size, 0, 2, v);
+    return message(env, error);
+}
 // Sizes of the next shapes, empty ones are left to the pen
 FN(jstring, sketchSizes)(JNIEnv* env, jobject, jlong h, jstring first, jstring second) { auto* e = view(h).editor(); return message(env, e ? e->setSizes(str(env, first), str(env, second)) : ""); }
 // The selected text: font, style, centred, height, angle and the letters, one in a line

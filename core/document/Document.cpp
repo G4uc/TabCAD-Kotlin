@@ -345,12 +345,12 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
                 }
                 m_curves.push_back({{}, "c:" + id + ":" + std::to_string(c.id), {}});
                 const double end = c.kind == CurveKind::Line ? 1 : sweep(*s.sketch, c);
-                const double length = c.kind == CurveKind::Line ? size(s.sketch->at(c.b) - s.sketch->at(c.a)) : c.r * end * M_PI / 180;
+                const double length = lengthOf(*s.sketch, c, 0, end);
                 const int dashes = c.construction ? std::clamp(int(length / 4), 3, 60) : 0; // 4 of each 6 parts are drawn, or 7 of 12 and 2 of 12
                 const int parts = dashes ? dashes * (c.centre ? 12 : 6) - (c.centre ? 5 : 2) : c.kind == CurveKind::Line ? 1 : std::max(8, int(end / 5));
                 const auto drawn = [&](int k) { return !dashes || (c.centre ? k % 12 < 7 || k % 12 == 9 : k % 6 < 4); };
                 gp_Pnt a = place(s.plane, along(*s.sketch, c, 0));
-                if (c.kind != CurveKind::Circle) for (const double t : {0., end}) point(place(s.plane, along(*s.sketch, c, t)), kCurveBit | std::uint32_t(m_curves.size()));
+                if (!isClosed(c)) for (const double t : {0., end}) point(place(s.plane, along(*s.sketch, c, t)), kCurveBit | std::uint32_t(m_curves.size()));
                 for (int k = 1; k <= parts; ++k) {
                     const gp_Pnt b = place(s.plane, along(*s.sketch, c, end * k / parts));
                     if (drawn(k - 1)) all->curves.push_back({{float(a.X()), float(a.Y()), float(a.Z())}, {float(b.X()), float(b.Y()), float(b.Z())}, kCurveBit | std::uint32_t(m_curves.size())});

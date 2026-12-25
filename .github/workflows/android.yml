@@ -96,6 +96,7 @@ jobs:
           - { android: 14, api: '34', part: 8 }
           - { android: 14, api: '34', part: 9 }
           - { android: 14, api: '34', part: 10 }
+          - { android: 14, api: '34', part: 13 }
           - { android: 10, api: '29', part: 11 }    # the ways that differ between the versions of Android
           - { android: 11, api: '30', part: 11 }
           - { android: 12, api: '31', part: 11 }

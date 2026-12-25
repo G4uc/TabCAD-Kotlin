@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity(), Actions {
         if (uri != null) if (window != null) work.insertPicked(uri, window.step) else work.open(uri)
     }
     private val fontPicker = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) work.addFont(uri) }
+    private val svgPicker = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) work.openSvg(uri) }
     private var inserting: FileWindow? = null // what the picker was opened for
     private val folderPicker = registerForActivityResult(OpenDocumentTree()) { uri -> if (uri != null) work.usePlace(uri) }
     private val savePicker = registerForActivityResult(CreateDocument(FILE_TYPE)) { uri -> saved(uri) }
@@ -149,6 +150,7 @@ class MainActivity : ComponentActivity(), Actions {
         if (kind == null) { closeAfterSave = window.thenClose; savePicker.launch(name) }
         else { output = kind; quality = window.quality; exportPicker.launch(name) }
     }
+    override fun pickSvg() = svgPicker.launch(arrayOf("*/*")) // some apps do not know the type of an SVG
     override fun addFont() = fontPicker.launch(arrayOf("*/*")) // many apps do not know the type of a font
     override fun save(part: Part) = save(part, false)
     private fun save(part: Part, thenClose: Boolean) {
@@ -221,7 +223,7 @@ class MainActivity : ComponentActivity(), Actions {
         val KEYS = mapOf(KeyEvent.KEYCODE_E to Command.Extrude, KeyEvent.KEYCODE_F to Command.Fillet, KeyEvent.KEYCODE_S to Command.Sketch)
         val SKETCH_KEYS = mapOf(
             KeyEvent.KEYCODE_L to Command.Line, KeyEvent.KEYCODE_R to Command.Rectangle, KeyEvent.KEYCODE_C to Command.Circle, KeyEvent.KEYCODE_D to Command.Dimension,
-            KeyEvent.KEYCODE_T to Command.Trim, KeyEvent.KEYCODE_P to Command.Project, KeyEvent.KEYCODE_X to Command.Construction,
+            KeyEvent.KEYCODE_T to Command.Trim, KeyEvent.KEYCODE_P to Command.Project, KeyEvent.KEYCODE_X to Command.Construction, KeyEvent.KEYCODE_O to Command.Offset,
             KeyEvent.KEYCODE_DEL to Command.Delete, KeyEvent.KEYCODE_FORWARD_DEL to Command.Delete)
     }
 }

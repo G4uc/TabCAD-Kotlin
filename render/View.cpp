@@ -174,6 +174,7 @@ unsigned View::lookAtSketch() {
     const auto add = [&](float x, float y) { lo.x = std::min(lo.x, x); lo.y = std::min(lo.y, y); hi.x = std::max(hi.x, x); hi.y = std::max(hi.y, y); };
     for (const auto& p : m_editor->sketch().points) add(float(p.at.x), float(p.at.y));
     for (const auto& c : m_editor->sketch().curves) if (c.kind == CurveKind::Circle) { const auto m = m_editor->sketch().at(c.c); add(float(m.x - c.r), float(m.y - c.r)); add(float(m.x + c.r), float(m.y + c.r)); }
+    for (const auto& c : m_editor->sketch().curves) if (isBent(c)) { const Box b = boxOf(m_editor->sketch(), c); add(float(b.low.x), float(b.low.y)); add(float(b.high.x), float(b.high.y)); }
     if (const auto mesh = m_scene ? m_scene->content().mesh : nullptr; mesh && !mesh->triangles.empty())
         for (int i = 0; i < 8; ++i) { const Vec3 q = Vec3{i & 1 ? mesh->max[0] : mesh->min[0], i & 2 ? mesh->max[1] : mesh->min[1], i & 4 ? mesh->max[2] : mesh->min[2]} - m_origin; add(dot(q, m_x), dot(q, m_y)); }
     if (hi.x - lo.x < 1 && hi.y - lo.y < 1) { lo = {-50, -50, 0}; hi = {50, 50, 0}; } // an empty sketch: 100 mm

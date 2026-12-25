@@ -31,6 +31,7 @@
 #include <TopoDS_Wire.hxx>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <gp_Circ.hxx>
 #include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
@@ -74,10 +75,57 @@ double areaOf(const Outline& o) {
     return sum;
 }
 
-bool outlineOf(const TopoDS_Wire& wire, const ProfileFace& profile, const gp_Ax3& frame, Outline& out) {
+// Any other curve as arcs that go on smoothly into each other, no farther than two thousandths of a millimetre away
+void arcsOf(const BRepAdaptor_Curve& c, const gp_Ax3& frame, const std::string& name, Outline& out) {
+    const auto at = [&](double u, Dot& way) {
+        gp_Pnt p;
+        gp_Vec v;
+        c.D1(u, p, v);
+        way = unit({v.Dot(gp_Vec(frame.XDirection())), v.Dot(gp_Vec(frame.YDirection()))});
+        return flat(frame, p);
+    };
+    const auto arc = [&](Dot p, Dot way, Dot q) { // from p in this direction to q
+        Side s;
+        s.a = p;
+        s.b = q;
+        s.name = name;
+        const Dot d = q - p, n{-way.y, way.x};
+        const double k = 2 * dot(n, d);
+        if (std::abs(k) < 1e-9 * size(d)) return s;
+        const double r = dot(d, d) / k;
+        s.kind = CurveKind::Arc;
+        s.c = p + n * r;
+        s.r = std::abs(r);
+        s.left = r > 0;
+        return s;
+    };
+    const auto off = [&](const Side& s, Dot x) { return s.kind == CurveKind::Line ? std::abs(cross(unit(s.b - s.a), x - s.a)) : std::abs(size(x - s.c) - s.r); };
+    const std::function<void(double, double, int)> cover = [&](double u, double v, int depth) {
+        Dot s, t, w;
+        const Dot p = at(u, s), q = at(v, t), d = q - p, both = s + t;
+        const double k = 2 * (1 - dot(s, t)), b = dot(d, both);
+        const double l = k > 1e-9 ? (std::sqrt(b * b + k * dot(d, d)) - b) / k : dot(d, d) / std::max(2 * b, 1e-12);
+        const Dot m = (p + q + (s - t) * l) * 0.5;
+        const Side first = arc(p, s, m);
+        Side last = arc(q, t * -1, m);
+        last = reversed(last);
+        bool fine = dot(s, t) > 0.5;
+        for (double f : {.125, .25, .375, .5, .625, .75, .875}) { const Dot x = at(u + (v - u) * f, w); fine = fine && std::min(off(first, x), off(last, x)) < 2e-3; }
+        if (!fine && depth < 14) { cover(u, (u + v) / 2, depth + 1); cover((u + v) / 2, v, depth + 1); return; }
+        out.push_back(first);
+        out.push_back(last);
+    };
+    std::vector<double> cuts{c.FirstParameter()};
+    if (c.GetType() == GeomAbs_BSplineCurve) { const auto b = c.BSpline(); for (int i = 1; i <= b->NbKnots(); ++i) if (b->Knot(i) > cuts.back() + 1e-9 && b->Knot(i) < c.LastParameter() - 1e-9) cuts.push_back(b->Knot(i)); }
+    cuts.push_back(c.LastParameter());
+    for (size_t i = 0; i + 1 < cuts.size(); ++i) for (int k = 0; k < 2; ++k) { const double w = (cuts[i + 1] - cuts[i]) / 2; cover(cuts[i] + w * k, cuts[i] + w * (k + 1), 0); }
+}
+
+bool outlineOf(const TopoDS_Wire& wire, const ProfileFace& profile, const gp_Ax3& frame, Outline& out, size_t& used) {
     for (BRepTools_WireExplorer e(wire, TopoDS::Face(profile.face)); e.More(); e.Next()) {
         const BRepAdaptor_Curve c(e.Current());
         Side s;
+        ++used;
         for (const auto& [edge, name] : profile.edges) if (edge.IsSame(e.Current())) s.name = name;
         const double u = c.FirstParameter(), v = c.LastParameter();
         s.a = flat(frame, c.Value(u));
@@ -87,6 +135,12 @@ bool outlineOf(const TopoDS_Wire& wire, const ProfileFace& profile, const gp_Ax3
             s.r = c.Circle().Radius();
             s.left = c.Circle().Axis().Direction().Dot(frame.Direction()) > 0;
             s.kind = v - u > 2 * kPi - 1e-9 ? CurveKind::Circle : CurveKind::Arc;
+        } else if (c.GetType() == GeomAbs_Ellipse || c.GetType() == GeomAbs_BSplineCurve) {
+            Outline arcs;
+            arcsOf(c, frame, s.name, arcs);
+            if (e.Current().Orientation() == TopAbs_REVERSED) { std::reverse(arcs.begin(), arcs.end()); for (auto& a : arcs) a = reversed(a); }
+            out.insert(out.end(), arcs.begin(), arcs.end());
+            continue;
         } else if (c.GetType() != GeomAbs_Line) return false;
         out.push_back(e.Current().Orientation() == TopAbs_REVERSED ? reversed(s) : s);
     }
@@ -186,10 +240,10 @@ Tapered taperedPrism(const ProfileFace& profile, const gp_Dir& way, double lengt
     const TopoDS_Wire outer = BRepTools::OuterWire(base);
     for (TopExp_Explorer w(base, TopAbs_WIRE); w.More(); w.Next()) {
         Outline o;
-        if (!outlineOf(TopoDS::Wire(w.Current()), profile, low, o)) return out;
-        size_t edges = 0;
+        size_t edges = 0, used = 0;
+        if (!outlineOf(TopoDS::Wire(w.Current()), profile, low, o, used)) return out;
         for (TopExp_Explorer e(w.Current(), TopAbs_EDGE); e.More(); e.Next()) ++edges;
-        if (edges != o.size()) { out.known = true; return out; } // it goes twice through a point
+        if (edges != used) { out.known = true; return out; } // it goes twice through a point
         const bool isOuter = w.Current().IsSame(outer);
         if ((areaOf(o) > 0) != isOuter) { std::reverse(o.begin(), o.end()); for (auto& s : o) s = reversed(s); }
         if (isOuter) bottom.insert(bottom.begin(), std::move(o)); else bottom.push_back(std::move(o));

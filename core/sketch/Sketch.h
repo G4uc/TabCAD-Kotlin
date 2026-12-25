@@ -1,6 +1,7 @@
 #pragma once
 #include "core/params/Expression.h"
 #include "core/sketch/Solver.h"
+#include <algorithm>
 #include <array>
 #include <string>
 #include <utility>
@@ -16,11 +17,11 @@ double dot(Dot a, Dot b);
 double cross(Dot a, Dot b);
 double size(Dot a);
 
-enum class CurveKind { Line, Circle, Arc };
+enum class CurveKind { Line, Circle, Arc, Ellipse, Spline }; // stored in files as well
 // The numbers are stored in files, so new ones only go to the end.
 enum class Rule {
     Coincident, PointOn, Horizontal, Vertical, Parallel, Perpendicular, Equal, Tangent, Midpoint, Symmetric, Collinear, Concentric, Fix,
-    Distance, DistanceX, DistanceY, Radius, Diameter, Angle, Count
+    Distance, DistanceX, DistanceY, Radius, Diameter, Angle, Offset, Count
 };
 inline bool isDimension(Rule r) { return r >= Rule::Distance; }
 
@@ -28,7 +29,7 @@ struct SketchPoint { int id = 0; Dot at; bool fixed = false; bool own = false; }
 struct SketchCurve {
     int id = 0;
     CurveKind kind = CurveKind::Line;
-    int a = 0, b = 0;  // ends of a line, or of an arc that runs counter-clockwise from a to b
+    int a = 0, b = 0;  // ends of a line, or of an arc that runs counter-clockwise from a to b; 0 when it goes all round
     int c = 0;         // centre
     double r = 0;
     bool construction = false;
@@ -38,7 +39,10 @@ struct SketchCurve {
     int text = 0;       // it is part of this text, see Sketch::full()
     bool back = false;  // the letter is on its right side, not on the left one
     bool hand = false;  // a thin line of the freehand pen; see Sketch::erasable()
+    std::vector<int> through = {}; // an ellipse: the ends of its two half axes; a spline: all its points, the first one again at the end when it is closed
 };
+inline bool isBent(const SketchCurve& c) { return c.kind > CurveKind::Arc; } // see Bent.h; the others are lines and parts of circles
+inline bool isClosed(const SketchCurve& c) { return c.kind == CurveKind::Circle || (isBent(c) && !c.a); }
 // Outlines that are not drawn curve by curve: strokes of the pen and letters.
 struct FreePiece {
     CurveKind kind = CurveKind::Line;
@@ -100,12 +104,19 @@ public:
     std::vector<int> addRectangle(int corner, Dot opposite);
     std::vector<int> addPolygon(int centre, Dot corner, int sides);
     std::vector<int> addSlot(int from, int to, double r);
+    int addEllipse(int centre, int major, int minor, int from = 0, int to = 0, bool construction = false); // points; the two axes stand upright on each other
+    int addSpline(const std::vector<int>& through, bool construction = false); // closed when the last point is the first one
+    // A copy beside these curves, which are connected: `distance` to the left of the first one, or to the right when it
+    // is less than 0. Where lines, arcs and circles go on into each other by a rule, or meet at corners, one dimension
+    // with this text holds the copy at its distance; it goes into `rule`. Other copies are curves of their own.
+    std::string offset(const std::vector<int>& ids, double distance, const std::string& text, Dot label, const Parameters* parameters, std::vector<int>& made, int& rule);
+    std::vector<int> chain(int curveId) const; // the curves that go on from this one, as long as there is one way only, in their order
     // A new text when its id is 0, otherwise the changed one. Returns what is wrong with it.
     std::string setText(SketchText t, const Parameters* parameters = nullptr, int* made = nullptr);
     void frame(int textId); // puts the rectangle around a text that has none
     const SketchText* framedBy(int id) const; // the text to whose rectangle this point or line belongs
     // What the eraser takes: only what the freehand pen has drawn, or everything when nobody knows that.
-    bool erasable(const SketchCurve& c) const { return c.ink || c.hand || (handUnknown && !c.fixed && !c.text && !framedBy(c.id)); }
+    bool erasable(const SketchCurve& c) const { return c.ink || c.hand || (handUnknown && !c.fixed && !c.text && !isBent(c) && !framedBy(c.id)); }
     // The same sketch with the outlines of its texts as fixed curves, whose ids start at kTextIds.
     static constexpr int kTextIds = 0x40000000;
     Sketch full() const;
@@ -143,7 +154,7 @@ private:
     void settle();                  // what no rule decides any more is the height and angle of the text again
     int pointIndex(int id) const;
     int curveIndex(int id) const;
-    bool uses(const SketchCurve& c, int pointId) const { return c.a == pointId || c.b == pointId || c.c == pointId; }
+    bool uses(const SketchCurve& c, int pointId) const { return c.a == pointId || c.b == pointId || c.c == pointId || std::find(c.through.begin(), c.through.end(), pointId) != c.through.end(); }
     bool valid(Rule kind, const std::vector<int>& items) const;
     // The end that two curves have in common, as a point of each; false when there is none.
     bool commonEnd(const SketchCurve& a, const SketchCurve& b, int& ofA, int& ofB) const;
@@ -151,9 +162,11 @@ private:
     std::vector<double> variables() const;
     void take(const std::vector<double>& x);
     std::vector<double> eases() const;
+    std::vector<int> originals(const std::vector<int>& rules) const; // of the copies that these rules hold, with their points
     std::vector<double> branches() const;
     void equations(const std::vector<double>& x, const std::vector<double>& branch, std::vector<Equation>& out) const;
     int cutPoint(Dot at, int cutter);
+    std::vector<int> partOf(const SketchCurve& spline, double from, double to, int first, int last); // points of a spline for a part of one
     void forgetLengths(const SketchCurve& c); // rules about a length that is gone
 };
 
@@ -163,10 +176,12 @@ struct Box { // around a curve, a little too large
     bool holds(Dot p) const { return low.x <= p.x && p.x <= high.x && low.y <= p.y && p.y <= high.y; }
 };
 Box boxOf(const Sketch& s, const SketchCurve& c);
-struct Crossing { Dot at; double t; int with; }; // t: 0..1 along a line, degrees from the start along a circle or arc
+struct Crossing { Dot at; double t; int with; }; // t: 0..1 along a line, degrees from the start along a circle or arc, see Bent.h for others
 std::vector<Crossing> crossings(const Sketch& s, int curveId, const std::vector<Box>* boxes = nullptr); // `boxes` around all curves save time
 Dot along(const Sketch& s, const SketchCurve& c, double t); // the same t
-double sweep(const Sketch& s, const SketchCurve& c);        // degrees of a circle or arc
+double sweep(const Sketch& s, const SketchCurve& c);        // degrees of a circle or arc, or how far `t` goes on the others
+double lengthOf(const Sketch& s, const SketchCurve& c, double from, double to);
 double distanceTo(const Sketch& s, const SketchCurve& c, Dot p, double* t = nullptr);
+double besideChain(const Sketch& s, const std::vector<int>& ids, Dot p); // how far beside these curves, for Sketch::offset()
 
 } // namespace tabcad
