@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import java.io.OutputStream
 
 /** A file that the app has made. [folder] is below Documents/TabCAD: empty, or "Name/", or "Name/Other/". */
 class SavedFile(val uri: Uri, val name: String, val folder: String, val changed: Long)
@@ -35,11 +36,24 @@ class Library(private val resolver: ContentResolver) {
         put(FileColumns.MIME_TYPE, "application/octet-stream") // so Android leaves the ending of the name alone
         put(FileColumns.RELATIVE_PATH, ROOT + folder)
     })
+    /** Saves a picture where the gallery shows it. */
+    fun picture(name: String, write: (OutputStream) -> Boolean): Boolean {
+        val uri = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, PICTURES)
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }) ?: return false
+        val done = runCatching { resolver.openOutputStream(uri)?.use(write) == true }.getOrDefault(false)
+        if (done) resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) else drop(uri)
+        return done
+    }
     /** Takes away what [create] made when nothing could be written into it. */
     fun drop(uri: Uri) { runCatching { resolver.delete(uri, null, null) } }
 
     companion object {
         const val ROOT = "Documents/TabCAD/"
+        const val PICTURES = "Pictures/TabCAD"
         private val KNOWN = setOf("tabcad", "stl", "obj", "3mf", "pdf", "dxf")
 
         /** A name that every file system takes. */

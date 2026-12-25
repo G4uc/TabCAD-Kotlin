@@ -1,4 +1,5 @@
 #pragma once
+#include "Paint.h"
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS_Shape.hxx>
 #include <cstdint>
@@ -20,6 +21,8 @@ struct Segment { float a[3]; float b[3]; std::uint32_t id; };
 
 struct PointMark { float p[3]; std::uint32_t id; std::vector<std::uint32_t> on; }; // the edges that meet there
 
+struct MeshBody { int first = 0, count = 0, line = 0, lines = 0; Paint paint; }; // where one solid is in the triangles and segments
+
 struct Mesh {
     std::vector<TriVertex> triangles;
     std::vector<Segment> segments;
@@ -27,6 +30,7 @@ struct Mesh {
     int freeAreas = 0;            // so many of these corners
     std::vector<Segment> curves;
     std::vector<PointMark> points;
+    std::vector<MeshBody> bodies; // in the order of the solids
     float min[3] = {0, 0, 0};
     float max[3] = {0, 0, 0};
 };

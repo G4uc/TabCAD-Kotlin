@@ -139,7 +139,12 @@ void Sketch::erase(const std::vector<int>& ids) {
 void Sketch::setConstruction(const std::vector<int>& ids) {
     bool all = true;
     for (const auto& c : curves) if (has(ids, c.id)) all = all && c.construction;
-    for (auto& c : curves) if (has(ids, c.id)) c.construction = !all;
+    for (auto& c : curves) if (has(ids, c.id)) { c.construction = !all; c.centre = false; }
+}
+void Sketch::setCentre(const std::vector<int>& ids) {
+    const auto line = [&](const SketchCurve& c) { return c.kind == CurveKind::Line && has(ids, c.id); };
+    const bool all = std::all_of(curves.begin(), curves.end(), [&](const SketchCurve& c) { return !line(c) || c.centre; });
+    for (auto& c : curves) if (line(c)) c.construction = c.centre = !all;
 }
 
 // ---- rules -------------------------------------------------------------------------
@@ -621,6 +626,7 @@ bool Sketch::trim(int curveId, Dot near) {
         k.b = left;
         if (c.kind == CurveKind::Line) {
             const int rest = addLine(right, c.b, c.construction);
+            curves.back().centre = c.centre;
             rules.push_back({m_next++, Rule::Collinear, {rest, curveId}, {}, 0, false, {}});
         } else addArc(c.c, right, c.b, c.construction);
     } else if (before) k.b = left;
@@ -656,6 +662,7 @@ void Sketch::cut(int curveId, const std::vector<std::pair<double, double>>& keep
     for (size_t i = 1; i < ends.size(); ++i) {
         const int rest = line ? addLine(ends[i].first, ends[i].second, c.construction) : addArc(c.c, ends[i].first, ends[i].second, c.construction);
         curves.back().ink = c.ink;
+        curves.back().centre = c.centre;
         if (line) rules.push_back({m_next++, Rule::Collinear, {rest, curveId}, {}, 0, false, {}});
     }
     forgetLengths(c);
@@ -715,7 +722,7 @@ std::string Sketch::mirror(const std::vector<int>& ids, int axis) {
         const auto* c = curve(id);
         if (!c || id == axis) continue;
         const int a = twin(c->a), b = twin(c->b), m = twin(c->c);
-        if (c->kind == CurveKind::Line) next.addLine(a, b, c->construction);
+        if (c->kind == CurveKind::Line) { next.addLine(a, b, c->construction); next.curves.back().centre = c->centre; }
         else {
             const int n = c->kind == CurveKind::Circle ? next.addCircle(m, c->r, c->construction) : next.addArc(m, b, a, c->construction);
             if (c->kind == CurveKind::Circle) next.rules.push_back({next.m_next++, Rule::Equal, {id, n}, {}, 0, false, {}});
@@ -737,7 +744,11 @@ std::string Sketch::text() const {
     const bool inked = std::any_of(curves.begin(), curves.end(), [](const SketchCurve& c) { return c.ink != 0; }); // older versions of the app can read all others
     o << "sketch " << (inked ? 2 : 1) << ' ' << m_next << ' ' << points.size() << ' ' << curves.size() << ' ' << rules.size() << '\n';
     for (const auto& p : points) o << p.id << ' ' << p.at.x << ' ' << p.at.y << ' ' << p.fixed << ' ' << p.own << '\n';
-    for (const auto& c : curves) { o << c.id << ' ' << int(c.kind) << ' ' << c.a << ' ' << c.b << ' ' << c.c << ' ' << c.r << ' ' << c.construction << ' ' << c.fixed; if (inked) o << ' ' << c.ink; o << '\n'; }
+    for (const auto& c : curves) { // a line has no radius; older versions show a centreline as a construction line
+        const double r = c.kind != CurveKind::Line ? c.r : c.centre ? 1 : 0;
+        o << c.id << ' ' << int(c.kind) << ' ' << c.a << ' ' << c.b << ' ' << c.c << ' ' << r << ' ' << c.construction << ' ' << c.fixed; if (inked) o << ' ' << c.ink;
+        o << '\n';
+    }
     for (const auto& r : rules) {
         o << r.id << ' ' << int(r.kind) << ' ' << r.value << ' ' << r.driven << ' ' << r.label.x << ' ' << r.label.y << ' ' << r.items.size();
         for (int i : r.items) o << ' ' << i;
@@ -770,6 +781,7 @@ bool Sketch::read(const std::string& text, Sketch& out) {
         if (!(in >> c.id >> kind >> c.a >> c.b >> c.c >> c.r >> c.construction >> c.fixed) || kind < 0 || kind > 2 || !fine(c.r) || !fresh(c.id)) return false;
         if (version > 1 && (!(in >> c.ink) || c.ink < 0 || c.ink > int(kMaxItems))) return false;
         c.kind = CurveKind(kind);
+        if (c.kind == CurveKind::Line) { c.centre = c.construction && c.r > 0; c.r = 0; }
         const bool ends = s.point(c.a) && s.point(c.b), centre = s.point(c.c) && c.r > 0;
         if (c.kind == CurveKind::Line ? !ends : c.kind == CurveKind::Circle ? !centre : !(ends && centre)) return false;
         s.curves.push_back(c);

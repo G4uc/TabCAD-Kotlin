@@ -58,6 +58,7 @@ import io.github.g4uc.tabcad.kt.Library
 import io.github.g4uc.tabcad.kt.Output
 import io.github.g4uc.tabcad.kt.Paper
 import io.github.g4uc.tabcad.kt.PrintCheck
+import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.Sheet
 import io.github.g4uc.tabcad.kt.Workspace
 import io.github.g4uc.tabcad.kt.trace
@@ -98,8 +99,10 @@ fun DrawingRibbon(work: Workspace, sheet: Sheet, actions: Actions, modifier: Mod
 
 /** The paper in place of the 3D view: the pen selects and moves what is on it, fingers move the paper. Without the pen mode a pen moves it too. */
 @Composable
-fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
+fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, settings: Settings) {
     val c = LocalPalette.current
+    val penMode = settings.penMode
+    val place = remember { WindowPlace(settings) }
     val paper = sheet.paper
     var area by remember { mutableStateOf(Size.Zero) }
     var zoom by remember(sheet) { mutableFloatStateOf(1f) }
@@ -212,7 +215,7 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, penMode: Boolean) {
     if (paper == null) return
     val hint = if (!sheet.dimensioning) "" else when (paper.picks) { 0 -> "Tap an edge or circle"; 1 -> "Tap a free place for the number, or a second edge"; else -> "Tap a free place for the number" }
     if (hint.isNotEmpty()) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) { Label(hint, Modifier.padding(12.dp, 8.dp)) }
-    SheetPanel(work, sheet, paper, Modifier.align(Alignment.TopEnd).padding(8.dp).aboveKeyboard())
+    SideWindow(place, 8.dp) { SheetPanel(work, sheet, paper, Modifier.aboveKeyboard()) }
     Panel(Modifier.align(Alignment.BottomStart).padding(8.dp)) { // the title block is on the right
         Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
             IconButton("fit", "Fit", { zoom = 1f; pan = Offset.Zero })

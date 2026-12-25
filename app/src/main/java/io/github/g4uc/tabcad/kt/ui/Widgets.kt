@@ -130,7 +130,6 @@ fun DialogButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifie
     }
 }
 
-/** Floating panel over the 3D view; touches on it never reach the model. */
 /** Moves a window up, over the ribbon if need be, as long as the keyboard of Android would cover its lower part. */
 @Composable
 fun Modifier.aboveKeyboard(): Modifier {
@@ -151,6 +150,7 @@ fun Modifier.aboveKeyboard(): Modifier {
     }
 }
 
+/** Floating panel over the 3D view; touches on it never reach the model. */
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalPalette.current

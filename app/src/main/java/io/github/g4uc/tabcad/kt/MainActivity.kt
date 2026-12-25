@@ -27,6 +27,7 @@ import io.github.g4uc.tabcad.kt.ui.CloseAnswer
 import io.github.g4uc.tabcad.kt.ui.MainScreen
 import io.github.g4uc.tabcad.kt.ui.TOP_HEIGHT
 import io.github.g4uc.tabcad.kt.ui.paletteFor
+import java.io.File
 
 class MainActivity : ComponentActivity(), Actions {
     private val work get() = (application as TabCadApp).workspace
@@ -126,12 +127,14 @@ class MainActivity : ComponentActivity(), Actions {
     override fun saveAs(part: Part) { work.files = FileWindow(part) }
     override fun export(part: Part, output: Output, quality: Int, name: String) { work.files = FileWindow(part, output, quality, name = name) }
     override fun share(part: Part, output: Output, quality: Int, name: String) {
-        work.share(part, output, quality, name) { file ->
-            val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
-            val send = Intent(Intent.ACTION_SEND).setType(output.type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            send.clipData = ClipData.newRawUri(file.name, uri)
-            startActivity(Intent.createChooser(send, null))
-        }
+        work.share(part, output, quality, name) { send(it, output.type) }
+    }
+    override fun sharePicture(file: File) = send(file, "image/png")
+    private fun send(file: File, type: String) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+        val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(file.name, uri)
+        startActivity(Intent.createChooser(send, null))
     }
     private fun saved(uri: Uri?) {
         val part = saving ?: work.current

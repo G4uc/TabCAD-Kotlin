@@ -82,7 +82,7 @@ LoadedFile parseStl(const std::string& d) {
         }
     }
     if (mesh->triangles.empty()) f.error = "This file type is not supported. Open .tabcad, .brep or .stl files.";
-    else f.mesh = mesh;
+    else { mesh->bodies.push_back({0, int(mesh->triangles.size()), 0, 0, {}}); f.mesh = mesh; }
     return f;
 }
 

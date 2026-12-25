@@ -30,6 +30,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     Measure("Measure", "measure"),
     Section("Section Analysis", "section", Place.Both),
     Parameters("Parameters", "fx"),
+    Render("Render", "render"),
     Drawing("Drawing", "drawing"),
     Print("3D Print", "print"),
 
@@ -46,6 +47,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     Mirror("Mirror", "mirror", Place.Sketch, tool = 10),
     Dimension("Dimension", "dimension", Place.Sketch, tool = 11),
     Freehand("Freehand", "freehand", Place.Sketch, tool = 13),
+    Centerline("Centerline", "centerline", Place.Sketch, tool = 14),
     Project("Project", "project", Place.Sketch),
     Coincident("Coincident", "coincident", Place.Sketch, rule = 0),
     Horizontal("Horizontal", "horizontal", Place.Sketch, rule = 2),
@@ -83,7 +85,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
         val part = work.current ?: return this == NewFile || this == Open
         val sketch = work.scene.sketch
         if (sketch != null && (this == Extrude || this == Revolve)) return !part.busy && sketch.pickedAreas > 0 // it finishes the sketch
-        if (!fits(sketch != null) || work.sheet != null && this !in ON_PAPER) return false
+        if (!fits(sketch != null) || work.sheet != null && this !in ON_PAPER || work.studio != null && this !in IN_STUDIO) return false
         return when (this) {
             None -> false
             Box -> part.canEdit && !part.hasBody
@@ -93,7 +95,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
             Sketch, Parameters, Save -> part.canEdit
             Drawing -> part.canEdit && part.hasBody
             Measure -> !part.busy && !part.isMesh && (part.hasBody || part.areas > 0)
-            Print -> !part.busy && part.hasBody
+            Print, Render -> !part.busy && part.hasBody
             Section -> if (sketch != null) part.section != null else !part.busy && part.hasBody
             Undo -> sketch?.canUndo ?: part.canUndo
             Redo -> sketch?.canRedo ?: part.canRedo
@@ -124,6 +126,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
             Parameters -> work.parametersOpen = true
             Measure -> if (work.measuring) work.closeMeasure() else work.openMeasure()
             Section -> work.toggleSection()
+            Render -> work.openRender()
             Drawing -> work.openDrawing()
             Print -> work.exportOpen = true
             Undo -> work.undo()
@@ -154,5 +157,6 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     companion object {
         const val CONSTRAIN = 12
         private val ON_PAPER = setOf(Undo, Redo, Save, NewFile, Open) // while a drawing is shown
+        private val IN_STUDIO = ON_PAPER + setOf(Fit, Top, Front, Right, Clear) // in the Render mode
     }
 }

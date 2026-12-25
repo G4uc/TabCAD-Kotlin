@@ -2,6 +2,7 @@ package io.github.g4uc.tabcad.kt.ui
 
 import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,8 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,8 +29,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.g4uc.tabcad.kt.BrowserItem
+import io.github.g4uc.tabcad.kt.Paint
 import io.github.g4uc.tabcad.kt.Workspace
 
 /** The bodies, sketches, folders and components of the part as a tree. */
@@ -95,7 +100,8 @@ private fun ItemEntry(work: Workspace, item: BrowserItem, all: List<BrowserItem>
             }, Modifier.weight(1f).height(34.dp), lit = item.id in work.browsed, hint = item.name) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Glyph(when (item.kind) { "body" -> "block"; else -> item.kind }, c.dim, c.accent, 17.dp)
-                    Label(item.name, Modifier.padding(start = 6.dp, end = 6.dp), color = if (item.visible) c.text else c.dim)
+                    Label(item.name, Modifier.weight(1f).padding(start = 6.dp, end = 6.dp), color = if (item.visible) c.text else c.dim)
+                    Paint.read(item.paint)?.let { Spacer(Modifier.padding(end = 10.dp).size(11.dp).background(Color(0xFF000000.toInt() or it.shown), CircleShape).border(1.dp, c.line, CircleShape)) }
                 }
             }
         }
@@ -108,7 +114,7 @@ private fun ItemEntry(work: Workspace, item: BrowserItem, all: List<BrowserItem>
             }
             MenuItem("Rename…") { open = false; onRename() }
             if (item.kind != "component") MenuItem("Move to…", all.any { it.id != item.id && (it.kind == "component" || it.kind == "folder" && item.kind != "folder") }) { moving = true }
-            if (item.kind == "sketch") MenuItem("Edit Sketch") { open = false; work.editSketch(item.step) }
+            if (item.kind == "sketch") MenuItem("Edit Sketch", work.studio == null) { open = false; work.editSketch(item.step) }
             if (item.kind == "folder" || item.kind == "component") MenuItem("Remove, Keep What Is Inside") { act("delete ${item.id}", "${item.name} removed") }
         }
     }

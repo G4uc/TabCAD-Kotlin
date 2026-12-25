@@ -80,6 +80,10 @@ private class Icon {
             "fillet" -> { ink.moveTo(4f, 20f); ink.lineTo(4f, 12f); ink.arc(12f, 12f, 8f, 180f, 90f, false); ink.lineTo(20f, 4f); accent.arc(12f, 12f, 8f, 180f, 90f, true) }
             "shell" -> { shape(4f, 6f, 20f, 6f, 20f, 20f, 4f, 20f, filled = true); shape(8f, 6f, 16f, 6f, 16f, 16f, 8f, 16f) }
             "drawing" -> { shape(3f, 5f, 21f, 5f, 21f, 19f, 3f, 19f, filled = true); line(12f, 19f, 12f, 15f, 21f, 15f); line(6f, 8f, 13f, 8f, 13f, 12f, 6f, 12f, 6f, 8f); circle(17f, 10f, 2f) }
+            "render" -> { circle(11f, 13f, 7.5f); circle(11f, 13f, 7.5f, fill); circle(8.5f, 10.5f, 1.8f, solid); accent.points(floatArrayOf(18f, 3f, 18f, 7f), false); accent.points(floatArrayOf(16f, 5f, 20f, 5f), false) }
+            "picture" -> { shape(3f, 5f, 21f, 5f, 21f, 19f, 3f, 19f); shape(4f, 18f, 9.5f, 11f, 13f, 15f, 15.5f, 12.5f, 20f, 18f, filled = true); circle(16.5f, 8.8f, 1.7f, solid) }
+            "grip" -> for (x in listOf(9f, 15f)) for (y in listOf(7f, 12f, 17f)) circle(x, y, 1.3f, solid)
+            "dock" -> { shape(3f, 5f, 21f, 5f, 21f, 19f, 3f, 19f); solid.points(floatArrayOf(14f, 7f, 19f, 7f, 19f, 17f, 14f, 17f), true); line(5.5f, 12f, 11f, 12f); line(8.5f, 9.5f, 11f, 12f, 8.5f, 14.5f) }
             "print" -> { line(4f, 20f, 4f, 4f, 20f, 4f, 20f, 20f); line(2f, 20f, 22f, 20f); solid.points(floatArrayOf(10f, 4f, 14f, 4f, 12f, 9f), true); shape(8f, 13f, 16f, 13f, 16f, 20f, 8f, 20f, filled = true); line(8f, 16.5f, 16f, 16.5f) }
             "paper" -> { shape(5f, 3f, 14f, 3f, 19f, 8f, 19f, 21f, 5f, 21f, filled = true); line(14f, 3f, 14f, 8f, 19f, 8f) }
             "share" -> { circle(18f, 5f, 2.6f, solid); circle(6f, 12f, 2.6f, solid); circle(18f, 19f, 2.6f, solid); line(18f, 5f, 6f, 12f, 18f, 19f) }
@@ -124,6 +128,7 @@ private class Icon {
             "section" -> { shape(4f, 8f, 13f, 4f, 13f, 17f, 4f, 21f, filled = true); line(13f, 7f, 20f, 7f, 20f, 18f, 13f, 14f); line(6f, 12f, 11f, 9.8f); line(6f, 16f, 11f, 13.8f) }
             "mirror" -> { line(12f, 3f, 12f, 6f); line(12f, 9f, 12f, 12f); line(12f, 15f, 12f, 18f); line(12f, 20.5f, 12f, 21.5f); shape(9f, 6f, 9f, 18f, 3f, 18f); shape(15f, 6f, 15f, 18f, 21f, 18f, filled = true) }
             "dimension" -> { line(4f, 5f, 4f, 19f); line(20f, 5f, 20f, 19f); line(4f, 12f, 20f, 12f); solid.points(floatArrayOf(4f, 12f, 8f, 9.8f, 8f, 14.2f), true); solid.points(floatArrayOf(20f, 12f, 16f, 9.8f, 16f, 14.2f), true) }
+            "centerline" -> { line(3f, 21f, 9f, 15f); line(11.3f, 12.7f, 12.7f, 11.3f); line(15f, 9f, 21f, 3f) }
             "construction" -> { line(4f, 20f, 7f, 17f); line(10f, 14f, 13f, 11f); line(16f, 8f, 20f, 4f) }
             "lookat" -> { shape(3f, 15f, 12f, 12f, 21f, 15f, 12f, 19f, filled = true); line(12f, 2f, 12f, 11f); line(9f, 8f, 12f, 11f, 15f, 8f) }
             // constraints

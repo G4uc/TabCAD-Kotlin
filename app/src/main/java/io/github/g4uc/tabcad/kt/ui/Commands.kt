@@ -37,6 +37,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -113,7 +114,13 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
 
 @Composable
 fun Heading(title: String) {
-    Box(Modifier.fillMaxWidth().height(32.dp).background(LocalPalette.current.bar, Rounded), Alignment.CenterStart) { Label(title, Modifier.padding(start = 12.dp), 12, bold = true) }
+    val c = LocalPalette.current
+    val place = LocalWindowPlace.current
+    Box(Modifier.fillMaxWidth().height(32.dp).background(c.bar, Rounded).movesWindow(place), Alignment.CenterStart) {
+        Label(title, Modifier.padding(start = 12.dp), 12, bold = true)
+        if (place?.moved == true) IconButton("dock", "Put the window back", { place.settle(Offset.Zero) }, Modifier.align(Alignment.CenterEnd), size = 32.dp)
+        else if (place != null) Glyph("grip", c.dim, c.dim, 18.dp, Modifier.align(Alignment.CenterEnd).padding(end = 0.dp).then(Modifier.at((-7).dp, 0.dp)))
+    }
 }
 
 /** What is picked for one field. A tap on it makes the next picks go there. */

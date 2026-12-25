@@ -32,6 +32,7 @@ struct SketchCurve {
     double r = 0;
     bool construction = false;
     bool fixed = false; // follows an edge of the body and cannot be changed here
+    bool centre = false; // a construction line that is an axis
     int ink = 0;        // the same number: one shape of the thick pen, see InkShapes.h
 };
 struct SketchRule {
@@ -76,6 +77,7 @@ public:
     std::string setDimension(int ruleId, const std::string& text, const Parameters* parameters = nullptr);
     void erase(const std::vector<int>& ids); // with everything that cannot be without them
     void setConstruction(const std::vector<int>& ids);
+    void setCentre(const std::vector<int>& ids); // makes centrelines of these lines, or usual lines again
     bool trim(int curveId, Dot near);                               // removes the piece between the nearest crossings
     void cut(int curveId, const std::vector<std::pair<double, double>>& keep); // leaves only these parts, as along() counts
     std::string roundCorner(int pointId, double r);                 // between two lines

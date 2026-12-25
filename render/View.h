@@ -34,6 +34,7 @@ public:
     unsigned contentChanged();
     unsigned previewChanged(std::vector<std::uint32_t> failed); // these items are shown red
     unsigned setStyle(SceneStyle style);
+    unsigned setStudio(StudioLook look);  // the same
     unsigned setSection(Section section); // stays when the style changes
     // The first and last place of the part along this direction
     std::pair<float, float> extent(Vec3 way) const;
@@ -81,7 +82,9 @@ public:
     void contextCreated();
     void resize(int width, int height, float density);
     unsigned pick();
-    void draw();
+    // Whether another picture would be better: at once, or when nothing moved for a while. Only in the Render mode.
+    Studio::Next draw();
+    Studio::Made picture(int width, int height, unsigned char* out); // see Studio::picture()
 
 private:
     using Lock = std::lock_guard<std::mutex>;
@@ -154,6 +157,8 @@ private:
     float m_density = 1;
     int m_uploaded = -1;
     std::shared_ptr<const Mesh> m_uploadedPreview;
+    std::shared_ptr<const std::vector<MeshBody>> m_uploadedBodies;
+    bool m_studioOpen = false;
 };
 
 } // namespace tabcad

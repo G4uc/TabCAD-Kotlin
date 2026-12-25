@@ -21,10 +21,13 @@ public:
         std::shared_ptr<const Mesh> mesh;
         int revision;
         std::shared_ptr<const Mesh> preview; // drawn in place of the mesh while a command is open
+        std::shared_ptr<const std::vector<MeshBody>> bodies; // of the mesh, with the paints that they have now
     };
-    Content content() const { std::lock_guard<std::mutex> l(m_mutex); return {m_mesh, m_revision, m_preview}; }
+    Content content() const { std::lock_guard<std::mutex> l(m_mutex); return {m_mesh, m_revision, m_preview, m_bodies}; }
     void setMesh(std::shared_ptr<const Mesh> mesh, bool changed); // also ends the preview
     void setPreview(std::shared_ptr<const Mesh> mesh) { std::lock_guard<std::mutex> l(m_mutex); m_preview = std::move(mesh); }
+
+    void setBodies(std::vector<MeshBody> bodies) { std::lock_guard<std::mutex> l(m_mutex); m_bodies = std::make_shared<const std::vector<MeshBody>>(std::move(bodies)); }
 
     Camera camera;            // used by the view only
     bool cameraReady = false, cameraEmpty = false; // set up at all, and for a file without a body
@@ -32,6 +35,7 @@ public:
 private:
     mutable std::mutex m_mutex;
     std::shared_ptr<const Mesh> m_mesh, m_preview;
+    std::shared_ptr<const std::vector<MeshBody>> m_bodies;
     int m_revision = 0; // changes with the model, unique across parts
 };
 
@@ -82,10 +86,15 @@ public:
     bool visible(int step) const;
 
     // The tree at the side. Bodies are b1, b2 ..., sketches s and the id of their step, folders and components g1, g2 ...
-    struct Entry { std::string kind, id, name; int depth = 0; bool visible = true; int step = -1; };
+    struct Entry { std::string kind, id, name; int depth = 0; bool visible = true; int step = -1; std::string paint; };
     std::vector<Entry> browser() const;
     // "hide b1 1", "name s4 Outline", "new folder", "new component", "in b1 g1" ("in b1 -": out of it), "delete g1"
     std::string arrange(const std::string& command);
+    // The Render mode. "paint b1,b2 steel" ("paint - plastic c0392b": every body that is shown), "backdrop 2",
+    // "light 40" (degrees), "bright 1.2", "floor 0"
+    std::string render(const std::string& command);
+    StudioLook studio() const;
+    std::vector<std::string> bodiesOf(const std::vector<std::uint32_t>& ids) const; // to which these faces and edges of the view belong
     std::string title(int step) const; // its label, or the name it was given
     // Where the arrows of the last preview start and point to
     const std::vector<gp_Ax1>& pulls() const { return m_last.step.pulls; }
@@ -112,6 +121,7 @@ public:
     std::vector<std::string> labels() const;
     // Ids of areas of a sketch in the view; `text` has one line for each: key, x and y of a point in it.
     std::vector<std::uint32_t> areaIds(int step, const std::string& text) const;
+    std::uint32_t centreOf(const std::vector<std::uint32_t>& areas) const; // the only centreline in the sketch of these areas, or 0
     std::vector<std::uint32_t> idsOf(const std::string& entry) const; // what of a body or sketch of the browser can be selected in the view
     // Sizes and distances of items in the view
     // The outward direction of a flat face of the view and how far along it the face lies; false for other faces
@@ -138,7 +148,10 @@ private:
     size_t base() const { return m_editing >= 0 ? size_t(m_editing) : size_t(step()) + 1; } // steps that the view shows
     const Body& shown() const { return seen(model().steps[base() - 1]->body); }
     const Body& seen(const Body& body) const; // without the hidden bodies
-    std::string look(const std::string& key) const { return steps()[0]->feature->value(key); } // what the browser remembers
+    std::string look(const std::string& key) const; // what the browser remembers
+    std::vector<std::string> shownBodies() const;   // in the order of the mesh
+    void paintBodies();
+    std::vector<MeshBody> painted(const Mesh& mesh, const std::vector<std::string>& keys) const;
     std::string home(const std::string& id) const; // the folder that it is in
     bool folded(std::string id) const; // a folder around it is hidden
     std::vector<std::string> hiddenBodies() const;
@@ -169,6 +182,7 @@ private:
     int m_draftStep = -1;
     gp_Ax3 m_draftPlane;
     std::string m_draftText;
+    std::map<std::string, std::string> m_looks; // of an opened mesh, which has no timeline that could keep them
     std::unique_ptr<Projector> m_projector;
     Chosen m_chosen;
     std::shared_ptr<Scene> m_scene = std::make_shared<Scene>();

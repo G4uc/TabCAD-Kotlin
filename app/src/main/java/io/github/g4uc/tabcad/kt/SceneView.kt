@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.widget.FrameLayout
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
@@ -20,6 +21,7 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
     private val points = FloatArray(20)
     private val past = FloatArray(2)
     private var frames = 0
+    private val again = Runnable { requestRender() }
 
     init {
         setEGLContextClientVersion(3)
@@ -32,7 +34,8 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
                 post(scene::firstSize)
             }
             override fun onDrawFrame(gl: GL10?) {
-                Native.glDraw(scene.handle)
+                val more = Native.glDraw(scene.handle)
+                if (more == 1) requestRender() else if (more == 2) { removeCallbacks(again); postDelayed(again, STILL_MS) } // the Render mode gets better while nothing moves
                 trace("frames ${++frames}")
             }
         })
@@ -60,6 +63,25 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
             val change = Native.glPick(scene.handle)
             if (change != 0) post { scene.perform(change) }
         }
+    }
+
+    /**
+     * Draws the finished picture of the Render mode in small parts, so that Android never has to wait for this
+     * thread; [done] gets RGBA rows from the top, or null.
+     */
+    fun picture(width: Int, height: Int, done: (ByteBuffer?) -> Unit) {
+        val pixels = runCatching { ByteBuffer.allocateDirect(width * height * 4) }.getOrNull() ?: return done(null)
+        var waited = 0
+        fun next(): Unit = queueEvent {
+            val state = Native.glPicture(scene.handle, width, height, pixels)
+            when {
+                state == 1 -> post { next() }
+                state == 2 -> post { done(pixels) }
+                state == 3 && waited++ < 600 -> postDelayed({ next() }, 500) // the app is in the background
+                else -> post { done(null) }
+            }
+        }
+        next()
     }
 
     private fun tool(e: MotionEvent, index: Int) = when (e.getToolType(index)) {
@@ -129,6 +151,8 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
         trace("pen $what button ${button(e)}")
     }
 }
+
+private const val STILL_MS = 150L
 
 /** Holds the 3D view with the controls above it, and sees every pen event first. */
 @SuppressLint("ViewConstructor")

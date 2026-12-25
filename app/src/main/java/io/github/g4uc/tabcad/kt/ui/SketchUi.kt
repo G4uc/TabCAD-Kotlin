@@ -54,6 +54,7 @@ import io.github.g4uc.tabcad.kt.Size
 import io.github.g4uc.tabcad.kt.Workspace
 
 private val DRAW = listOf(Command.Freehand, Command.Line, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Slot, Command.Point, Command.Project)
+private val LINES = listOf(Command.Construction, Command.Centerline)
 private val MODIFY = listOf(Command.Dimension, Command.Trim, Command.Corner, Command.Mirror, Command.Delete)
 private val CONSTRAIN = Command.entries.filter { it.rule >= 0 }
 
@@ -67,9 +68,14 @@ fun SketchRibbon(work: Workspace, actions: Actions, modifier: Modifier) {
         Divider()
         Group("SOLID") { Tool(Command.Extrude, work, actions, 50) }
         Divider()
-        Group("CREATE") { for (t in DRAW) Tool(t, work, actions, 50) }
+        Group("CREATE") { for (t in DRAW) Tool(t, work, actions, 48) }
+        Group("LINES") {
+            Column {
+                for (t in LINES) Pressable({ t.run(work, actions) }, Modifier.size(40.dp, 30.dp), lit = t.lit(work), hint = t.title, border = if (t.lit(work)) c.accent else Color.Transparent) { Glyph(t.glyph, c.text, c.accent, 20.dp) }
+            }
+        }
         Divider()
-        Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions, 50) }
+        Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions, 48) }
         Divider()
         Group("CONSTRAINTS") {
             Column {
@@ -227,10 +233,10 @@ fun BoxScope.AskSize(work: Workspace) {
 
 // The order of Ink in core/sketch/Editor.h
 private fun inks(c: Palette): List<Color> = when {
-    c.contrast && c.dark -> listOf(0xFF4FC3FF, 0xFFFFFFFF, 0xFFE08BFF, 0xFFFFB000, 0xFFFFD400, 0xFFFFF0A0, 0xFFFFD400, 0xFFFFFFFF, 0xFFBDBDBD, 0x402AA0FF, 0xFFFF9500, 0xFFFF4040, 0xFFFFFFFF, 0xFFFFFFFF, 0xA0FFD400, 0x602AA0FF)
-    c.contrast -> listOf(0xFF0033CC, 0xFF000000, 0xFF7A00B8, 0xFFB35900, 0xFFD00070, 0xFFFF5FB0, 0xFFD00070, 0xFF000000, 0xFF555555, 0x400033CC, 0xFFD05000, 0xFFC00000, 0xFF000000, 0xFF000000, 0x90D00070, 0x600033CC)
-    c.dark -> listOf(0xFF5EA8FF, 0xFFE8ECEF, 0xFFC98BF0, 0xFFF0A63C, 0xFF00C8FF, 0xFF8FE3FF, 0xFF38ABDF, 0xFFD5DBE1, 0xFF93A0AD, 0x3038ABDF, 0xFFFFB347, 0xFFFF5B5B, 0xFF8A97A5, 0xFFB4C0CC, 0x9000A8FF, 0x5038ABDF)
-    else -> listOf(0xFF1565D8, 0xFF1B1F24, 0xFF8E3FBF, 0xFFC77700, 0xFF00A2E8, 0xFF7CCBF2, 0xFF0B84BF, 0xFF30363D, 0xFF7A828C, 0x300B84BF, 0xFFE08A00, 0xFFE01B1B, 0xFF5B6570, 0xFF5B6570, 0x9000A2E8, 0x500B84BF)
+    c.contrast && c.dark -> listOf(0xFF4FC3FF, 0xFFFFFFFF, 0xFFE08BFF, 0xFFFFB000, 0xFFFFD400, 0xFFFFF0A0, 0xFFFFD400, 0xFFFFFFFF, 0xFFBDBDBD, 0x402AA0FF, 0xFFFF9500, 0xFFFF4040, 0xFFFFFFFF, 0xFFFFFFFF, 0xA0FFD400, 0x602AA0FF, 0xFFFFB000)
+    c.contrast -> listOf(0xFF0033CC, 0xFF000000, 0xFF7A00B8, 0xFFB35900, 0xFFD00070, 0xFFFF5FB0, 0xFFD00070, 0xFF000000, 0xFF555555, 0x400033CC, 0xFFD05000, 0xFFC00000, 0xFF000000, 0xFF000000, 0x90D00070, 0x600033CC, 0xFFB35900)
+    c.dark -> listOf(0xFF5EA8FF, 0xFFE8ECEF, 0xFFC98BF0, 0xFFF0A63C, 0xFF00C8FF, 0xFF8FE3FF, 0xFF38ABDF, 0xFFD5DBE1, 0xFF93A0AD, 0x3038ABDF, 0xFFFFB347, 0xFFFF5B5B, 0xFF8A97A5, 0xFFB4C0CC, 0x9000A8FF, 0x5038ABDF, 0xFFF0A63C)
+    else -> listOf(0xFF1565D8, 0xFF1B1F24, 0xFF8E3FBF, 0xFFC77700, 0xFF00A2E8, 0xFF7CCBF2, 0xFF0B84BF, 0xFF30363D, 0xFF7A828C, 0x300B84BF, 0xFFE08A00, 0xFFE01B1B, 0xFF5B6570, 0xFF5B6570, 0x9000A2E8, 0x500B84BF, 0xFFC77700)
 }.map(::Color)
 
 /** Everything of the open sketch; the shapes and their places come from C++. It takes no touches. */
@@ -250,6 +256,7 @@ fun SketchOverlay(scene: Scene3D) {
         val path = Path().apply { fillType = PathFillType.EvenOdd }
         val wide = if (c.contrast) 1.5f else 1f
         val dashes = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 4.dp.toPx()))
+        val axis = PathEffect.dashPathEffect(floatArrayOf(16.dp.toPx(), 4.dp.toPx(), 3.dp.toPx(), 4.dp.toPx()))
         var word = 0
         var i = 0
         while (i + 2 < m.size) {
@@ -265,7 +272,7 @@ fun SketchOverlay(scene: Scene3D) {
                     path.fillType = PathFillType.EvenOdd
                     for (k in 0 until n) { val p = at(k); if (k == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
                     if (kind == AREA) drawPath(path, color)
-                    else drawPath(path, color, style = Stroke((WIDTHS[ink] * wide).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = if (ink == CONSTRUCTION) dashes else null))
+                    else drawPath(path, color, style = Stroke((WIDTHS[ink] * wide).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = if (ink == CONSTRUCTION) dashes else if (ink == CENTRE) axis else null))
                 }
                 SPOT -> {
                     val name = words.getOrElse(word++) { "" }
@@ -299,7 +306,8 @@ private const val SPOT = 2
 private const val TEXT = 3
 private const val CONSTRUCTION = 3
 private const val SNAP = 10
-private val WIDTHS = floatArrayOf(2f, 2f, 2f, 1.4f, 3.4f, 3.4f, 2f, 1f, 1f, 1f, 1.5f, 3.4f, 1f, 1f)
+private const val CENTRE = 16
+private val WIDTHS = floatArrayOf(2f, 2f, 2f, 1.4f, 3.4f, 3.4f, 2f, 1f, 1f, 1f, 1.5f, 3.4f, 1f, 1f, 1f, 1f, 1.6f)
 
 /** Shows what the pointer has caught: a point, the middle of a line, or a curve. */
 private fun DrawScope.snapSign(name: String, p: Offset, color: Color) {

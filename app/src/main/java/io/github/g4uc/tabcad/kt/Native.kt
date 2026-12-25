@@ -1,5 +1,7 @@
 package io.github.g4uc.tabcad.kt
 
+import java.nio.ByteBuffer
+
 /** The C++ core; see app/src/main/cpp/jni.cpp. */
 object Native {
     // What a view call asks for; the same values as View::Change in C++.
@@ -61,7 +63,6 @@ object Native {
 
     // Parts, only from the kernel thread
     external fun newFile(): Long
-    external fun newTestPart(): Long
     external fun open(fd: Int, error: Array<String?>): Long
     external fun free(doc: Long)
     external fun write(doc: Long, fd: Int, kind: Int, quality: Int): Long
@@ -81,6 +82,9 @@ object Native {
     external fun state(doc: Long): IntArray
     external fun browser(doc: Long): Array<String>
     external fun arrange(doc: Long, command: String): String?
+    external fun render(doc: Long, command: String): String?
+    external fun studio(doc: Long): FloatArray
+    external fun bodiesOf(doc: Long, ids: IntArray): Array<String>
     external fun pull(doc: Long): DoubleArray?
     external fun facePlane(doc: Long, id: Int, revision: Int): FloatArray?
     external fun measure(doc: Long, ids: IntArray, revision: Int): Array<String>
@@ -105,6 +109,7 @@ object Native {
     external fun viewContentChanged(view: Long): Int
     external fun viewPreviewChanged(view: Long, failed: IntArray): Int
     external fun viewStyle(view: Long, dark: Boolean, body: Boolean, grid: Boolean, endless: Boolean, contrast: Boolean): Int
+    external fun viewStudio(view: Long, on: Boolean, backdrop: Int, light: Float, bright: Float, floor: Boolean): Int
     external fun viewSection(view: Long, on: Boolean, x: Float, y: Float, z: Float, at: Float): Int
     external fun viewExtent(view: Long, x: Float, y: Float, z: Float, out: FloatArray)
     external fun viewFit(view: Long): Int
@@ -135,6 +140,7 @@ object Native {
     external fun sketchState(view: Long): IntArray
     external fun sketchPossible(view: Long): IntArray
     external fun sketchAreas(view: Long): String
+    external fun centreOf(doc: Long, areas: IntArray): Int
     external fun areaIds(doc: Long, step: Int, areas: String): IntArray
     external fun idsOf(doc: Long, entry: String): IntArray
     external fun sketchHint(view: Long): String
@@ -150,6 +156,7 @@ object Native {
     // The 3D view, OpenGL thread
     external fun glCreated(view: Long)
     external fun glResize(view: Long, width: Int, height: Int, density: Float)
-    external fun glDraw(view: Long)
+    external fun glDraw(view: Long): Int
+    external fun glPicture(view: Long, width: Int, height: Int, out: ByteBuffer): Int
     external fun glPick(view: Long): Int
 }

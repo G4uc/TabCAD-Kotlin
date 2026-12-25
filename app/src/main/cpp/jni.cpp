@@ -126,7 +126,6 @@ jlong opened(JNIEnv* env, Document& d, const std::string& error, const std::stri
 // ---- parts; all of these run on one thread ------------------------------------
 
 FN(jlong, newFile)(JNIEnv*, jobject) { return create(&Document::empty); }
-FN(jlong, newTestPart)(JNIEnv*, jobject) { return create(&Document::testPart); }
 
 // Returns 0 and puts the reason into error[0] when the file cannot be opened.
 FN(jlong, open)(JNIEnv* env, jobject, jint fd, jobjectArray error) {
@@ -205,12 +204,25 @@ FN(jobjectArray, steps)(JNIEnv* env, jobject, jlong h) {
     }
     return strings(env, l);
 }
-// kind, id, depth, visible, step and name of every line in the browser, separated by tabs
+// kind, id, depth, visible, step, paint and name of every line in the browser, separated by tabs
 FN(jobjectArray, browser)(JNIEnv* env, jobject, jlong h) {
     std::vector<std::string> l;
-    for (const auto& e : doc(h).browser()) l.push_back(e.kind + "\t" + e.id + "\t" + std::to_string(e.depth) + (e.visible ? "\t1\t" : "\t0\t") + std::to_string(e.step) + "\t" + e.name);
+    for (const auto& e : doc(h).browser()) l.push_back(e.kind + "\t" + e.id + "\t" + std::to_string(e.depth) + (e.visible ? "\t1\t" : "\t0\t") + std::to_string(e.step) + "\t" + e.paint + "\t" + e.name);
     return strings(env, l);
 }
+FN(jstring, render)(JNIEnv* env, jobject, jlong h, jstring command) {
+    const std::string c = str(env, command);
+    return message(env, guarded([&] { return doc(h).render(c); }));
+}
+// backdrop, light, brightness and whether there is a floor
+FN(jfloatArray, studio)(JNIEnv* env, jobject, jlong h) {
+    const StudioLook s = doc(h).studio();
+    const float v[] = {float(int(s.backdrop)), s.light, s.bright, s.floor ? 1.f : 0.f};
+    jfloatArray a = env->NewFloatArray(4);
+    env->SetFloatArrayRegion(a, 0, 4, v);
+    return a;
+}
+FN(jobjectArray, bodiesOf)(JNIEnv* env, jobject, jlong h, jintArray ids) { return strings(env, doc(h).bodiesOf(idList(env, ids))); }
 FN(jstring, arrange)(JNIEnv* env, jobject, jlong h, jstring command) {
     const std::string c = str(env, command);
     return message(env, guarded([&] { return doc(h).arrange(c); }));
@@ -380,6 +392,9 @@ FN(jint, viewPreviewChanged)(JNIEnv* env, jobject, jlong h, jintArray failed) { 
 FN(jint, viewStyle)(JNIEnv*, jobject, jlong h, jboolean dark, jboolean body, jboolean grid, jboolean endless, jboolean contrast) {
     return jint(view(h).setStyle({bool(dark), bool(body), bool(grid), bool(endless), bool(contrast)}));
 }
+FN(jint, viewStudio)(JNIEnv*, jobject, jlong h, jboolean on, jint backdrop, jfloat light, jfloat bright, jboolean floor) {
+    return jint(view(h).setStudio({bool(on), Backdrop(std::clamp(int(backdrop), 0, int(Backdrop::Count) - 1)), light, bright, bool(floor)}));
+}
 FN(jint, viewSection)(JNIEnv*, jobject, jlong h, jboolean on, jfloat x, jfloat y, jfloat z, jfloat at) { return jint(view(h).setSection({bool(on), {x, y, z}, at})); }
 FN(void, viewExtent)(JNIEnv* env, jobject, jlong h, jfloat x, jfloat y, jfloat z, jfloatArray out) {
     const auto [low, high] = view(h).extent({x, y, z});
@@ -474,6 +489,7 @@ FN(jstring, sketchAreas)(JNIEnv* env, jobject, jlong h) {
     if (const auto* e = view(h).editor()) for (const auto& r : e->pickedAreas()) { std::snprintf(at, sizeof at, " %.12g %.12g\n", r.inside.x, r.inside.y); all += r.key + at; }
     return text(env, all);
 }
+FN(jint, centreOf)(JNIEnv* env, jobject, jlong h, jintArray areas) { return jint(doc(h).centreOf(idList(env, areas))); }
 FN(jintArray, areaIds)(JNIEnv* env, jobject, jlong h, jint step, jstring areas) { return ints(env, doc(h).areaIds(step, str(env, areas))); }
 // The items of the view that belong to an entry of the browser
 FN(jintArray, idsOf)(JNIEnv* env, jobject, jlong h, jstring entry) { return ints(env, doc(h).idsOf(str(env, entry))); }
@@ -523,7 +539,14 @@ FN(void, sketchDo)(JNIEnv*, jobject, jlong h, jint what, jdouble value) {
 
 FN(void, glCreated)(JNIEnv*, jobject, jlong h) { view(h).contextCreated(); }
 FN(void, glResize)(JNIEnv*, jobject, jlong h, jint w, jint height, jfloat density) { view(h).resize(w, height, density); }
-FN(void, glDraw)(JNIEnv*, jobject, jlong h) { view(h).draw(); }
+// 0: done; 1: draw again at once; 2: draw again when nothing moved for a while
+FN(jint, glDraw)(JNIEnv*, jobject, jlong h) { return jint(view(h).draw()); }
+// Fills a buffer with width * height * 4 bytes. 0: not possible, 1: call it again at once, 2: done, 3: in the background nothing can be drawn
+FN(jint, glPicture)(JNIEnv* env, jobject, jlong h, jint width, jint height, jobject buffer) {
+    auto* out = static_cast<unsigned char*>(env->GetDirectBufferAddress(buffer));
+    if (!out || width < 1 || height < 1 || env->GetDirectBufferCapacity(buffer) < jlong(width) * height * 4) return 0;
+    return eglGetCurrentContext() == EGL_NO_CONTEXT ? 3 : jint(view(h).picture(width, height, out));
+}
 FN(jint, glPick)(JNIEnv*, jobject, jlong h) {
     return eglGetCurrentContext() == EGL_NO_CONTEXT ? 0 : jint(view(h).pick()); // in the background there is none
 }

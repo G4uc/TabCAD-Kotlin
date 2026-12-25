@@ -50,7 +50,7 @@ fun SectionWindow(work: Workspace, modifier: Modifier) {
         if (section != null) key(section.plane, section.base) {
             var text by remember { mutableStateOf(Format.number(section.offset.toDouble())) }
             val reach = remember(work.current?.step) { work.scene.reach(section) }
-            Slider(section.offset, reach) {
+            Slider(section.offset, reach, "Section position") {
                 text = Format.number(Math.round(it * 10) / 10.0)
                 work.cut(section.copy(offset = text.toFloat()))
             }
@@ -69,12 +69,13 @@ fun SectionWindow(work: Workspace, modifier: Modifier) {
 }
 
 @Composable
-private fun Slider(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+internal fun Slider(value: Float, range: ClosedFloatingPointRange<Float>, name: String, onEnd: () -> Unit = {}, onChange: (Float) -> Unit) {
     val c = LocalPalette.current
     val change by rememberUpdatedState(onChange)
+    val end by rememberUpdatedState(onEnd)
     val long = range.endInclusive - range.start
     if (long <= 0f) return
-    Canvas(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp).height(34.dp).semantics { contentDescription = "Section position" }.pointerInput(range) {
+    Canvas(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp).height(34.dp).semantics { contentDescription = name }.pointerInput(range) {
         val edge = 10.dp.toPx()
         fun at(x: Float) = change(range.start + ((x - edge) / (size.width - 2 * edge)).coerceIn(0f, 1f) * long)
         awaitEachGesture {
@@ -82,6 +83,7 @@ private fun Slider(value: Float, range: ClosedFloatingPointRange<Float>, onChang
             down.consume()
             at(down.position.x)
             drag(down.id) { it.consume(); at(it.position.x) }
+            end()
         }
     }) {
         val edge = 10.dp.toPx()

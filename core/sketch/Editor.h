@@ -5,10 +5,10 @@
 
 namespace tabcad {
 
-enum class SketchTool { Select, Line, Rectangle, Circle, Arc, Polygon, Slot, Point, Trim, Corner, Mirror, Dimension, Constrain, Freehand };
+enum class SketchTool { Select, Line, Rectangle, Circle, Arc, Polygon, Slot, Point, Trim, Corner, Mirror, Dimension, Constrain, Freehand, Centreline };
 
 // How something in the sketch is drawn; the app has a colour for each.
-enum class Ink { Free, Fixed, Reference, Construction, Selected, Hover, Draft, Dimension, Driven, Area, Snap, Remove, Axis, Glyph, PickedArea, HoverArea };
+enum class Ink { Free, Fixed, Reference, Construction, Selected, Hover, Draft, Dimension, Driven, Area, Snap, Remove, Axis, Glyph, PickedArea, HoverArea, Centre };
 struct Mark {
     enum Kind { Line, Area, Spot, Text } kind = Line; // an open line, a filled outline, a dot, a text around a point
     Ink ink = Ink::Free;
@@ -73,6 +73,7 @@ private:
     struct Snap { Dot at; int point = 0, curve = 0, middle = 0; bool level = false, upright = false; };
     Snap snap(Dot p, double mm, const Dot* from = nullptr) const;
     int hit(Dot p, double mm) const;      // a dimension, constraint, point or curve
+    bool follows() const { return m_tool == SketchTool::Line || m_tool == SketchTool::Centreline || m_tool == SketchTool::Slot || m_tool == SketchTool::Arc; } // the next point likes to be level with the last one
     std::string areaAt(Dot p) const;      // the key of the area there
     int pointFor(const Snap& s);          // an existing point, or a new one tied to what it snapped to
     void attach(int point, const Snap& s);

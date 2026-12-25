@@ -1,0 +1,59 @@
+package io.github.g4uc.tabcad.kt.ui
+
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import io.github.g4uc.tabcad.kt.Settings
+import io.github.g4uc.tabcad.kt.trace
+
+/** How far the window at the right was moved from its usual place, in dp. All these windows share it, and it is kept. */
+class WindowPlace(private val settings: Settings) {
+    var shift by mutableStateOf(Offset(settings.windowX, settings.windowY)); private set
+    var real = Offset.Zero // where the edges of the view let it be
+    val moved get() = shift != Offset.Zero
+    fun move(by: Offset) { shift += by }
+    fun settle(at: Offset = real) {
+        shift = if (at.getDistance() < 12) Offset.Zero else at
+        settings.windowX = shift.x
+        settings.windowY = shift.y
+        trace("window at ${shift.x.toInt()} ${shift.y.toInt()}")
+    }
+}
+val LocalWindowPlace = compositionLocalOf<WindowPlace?> { null }
+
+/** The heading of such a window moves it; a double tap brings it back. */
+fun Modifier.movesWindow(place: WindowPlace?): Modifier = if (place == null) this else this
+    .pointerInput(place) { detectDragGestures(onDragEnd = { place.settle() }, onDragCancel = { place.settle() }) { e, by -> e.consume(); place.move(Offset(by.x.toDp().value, by.y.toDp().value)) } }
+    .pointerInput(place) { detectTapGestures(onDoubleTap = { place.settle(Offset.Zero) }) }
+
+/** Puts a window to the right, [top] below the upper edge, or where it was moved to. It never leaves the view. */
+@Composable
+fun SideWindow(place: WindowPlace, top: Dp, window: @Composable () -> Unit) {
+    Layout({ CompositionLocalProvider(LocalWindowPlace provides place, content = window) }, Modifier.fillMaxSize()) { items, space ->
+        val edge = 8.dp.roundToPx()
+        val above = top.roundToPx()
+        val all = items.map { it.measure(Constraints(maxWidth = space.maxWidth, maxHeight = (space.maxHeight - above - edge).coerceAtLeast(0))) }
+        layout(space.maxWidth, space.maxHeight) {
+            for (it in all) {
+                val home = space.maxWidth - it.width - edge
+                val x = (home + place.shift.x.dp.roundToPx()).coerceIn(0, (space.maxWidth - it.width).coerceAtLeast(0))
+                val y = (above + place.shift.y.dp.roundToPx()).coerceIn(0, (space.maxHeight - 48.dp.roundToPx()).coerceAtLeast(0))
+                place.real = Offset((x - home).toDp().value, (y - above).toDp().value)
+                it.place(x, y)
+            }
+        }
+    }
+}

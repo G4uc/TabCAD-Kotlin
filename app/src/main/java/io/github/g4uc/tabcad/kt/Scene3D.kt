@@ -154,6 +154,13 @@ class Scene3D {
     fun toggleBody() { clearSelection(); bodyVisible = !bodyVisible; restyle() }
     private fun restyle() = perform(Native.viewStyle(handle, dark, bodyVisible, gridVisible, endless, contrast))
 
+    /** The Render mode, or null for the usual view */
+    fun setStudio(s: Studio?) {
+        perform(Native.viewStudio(handle, s != null, s?.backdrop ?: 0, s?.light ?: 0f, s?.bright ?: 1f, s?.floor ?: true))
+        trace("studio ${if (s == null) "off" else "${s.backdrop} ${s.light} ${s.bright} ${s.floor}"}")
+    }
+    fun redraw() = perform(Native.REDRAW)
+
     fun setSection(s: Section?) {
         val side = if (s?.flipped == true) -1 else 1
         perform(if (s == null) Native.viewSection(handle, false, 0f, 0f, 1f, 0f) else Native.viewSection(handle, true, s.x * side, s.y * side, s.z * side, (s.base + s.offset) * side))

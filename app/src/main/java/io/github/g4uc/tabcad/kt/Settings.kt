@@ -29,6 +29,9 @@ class Settings(context: Context) {
     var penMode by saved(store.getBoolean("penMode", hasPen())) { putBoolean("penMode", it) }
     /** Which hand has the pen: a finger of the other one is held on the screen to select several. */
     var leftHanded by saved(store.getBoolean("leftHanded", false)) { putBoolean("leftHanded", it) }
+    /** How far the window of a command was moved from its place at the right, in dp */
+    var windowX by saved(store.getFloat("windowX", 0f)) { putFloat("windowX", it) }
+    var windowY by saved(store.getFloat("windowY", 0f)) { putFloat("windowY", it) }
     /** Commands of the marking menu, clockwise from the top. */
     var menu by saved(readMenu(store.getString("menu", null), DEFAULT_MENU)) { list -> putString("menu", list.joinToString(",") { it.name }) }
 

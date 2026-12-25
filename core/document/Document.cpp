@@ -24,12 +24,19 @@ namespace {
 constexpr size_t kMaxSteps = 1000;
 constexpr size_t kMaxHistory = 200;
 const char* const kNoMesh = "Meshes cannot be edited yet.";
+// Of the solids that are left without the hidden ones; they keep their order.
+std::vector<std::string> keysOf(const Body& body, const std::vector<std::string>& hidden) {
+    std::vector<std::string> keys;
+    for (const auto& k : bodyKeys(body)) if (std::find(hidden.begin(), hidden.end(), k) == hidden.end()) keys.push_back(k);
+    return keys;
+}
 }
 
 void Scene::setMesh(std::shared_ptr<const Mesh> mesh, bool changed) {
     static std::atomic<int> next{0};
     std::lock_guard<std::mutex> l(m_mutex);
     m_mesh = std::move(mesh);
+    m_bodies = m_mesh ? std::make_shared<const std::vector<MeshBody>>(m_mesh->bodies) : nullptr;
     m_preview = nullptr;
     if (changed) m_revision = ++next;
 }
@@ -95,6 +102,12 @@ const Body& Document::seen(const Body& body) const {
 
 // ---- the browser -----------------------------------------------------------------------
 
+std::string Document::look(const std::string& key) const {
+    if (!meshOnly()) return steps()[0]->feature->value(key);
+    const auto i = m_looks.find(key);
+    return i == m_looks.end() ? "" : i->second;
+}
+
 std::string Document::home(const std::string& id) const {
     const std::string g = look("in." + id);
     return g.empty() || look("group." + g).empty() ? "" : g;
@@ -127,7 +140,7 @@ std::vector<Document::Entry> Document::browser() const {
     std::map<std::string, std::vector<Entry>> inside; // by what is around them
     for (const auto& b : bodies) {
         const std::string name = look("name." + b.key);
-        inside[home(b.key)].push_back({"body", b.key, name.empty() ? "Body" + std::to_string(place(b) + 1) : name, 0, look("hide." + b.key) != "1", -1});
+        inside[home(b.key)].push_back({"body", b.key, name.empty() ? "Body" + std::to_string(place(b) + 1) : name, 0, look("hide." + b.key) != "1", -1, look("paint." + b.key)});
     }
     for (size_t i = 1; i < base(); ++i) {
         const auto& s = *steps()[i];
@@ -136,11 +149,11 @@ std::vector<Document::Entry> Document::browser() const {
         std::string around = home(id);
         for (size_t k = i + 1; k < base() && around.empty(); ++k) if (model().uses(k, s.feature->id)) // the first body that it made a part of
             for (const auto& b : bodies) if (std::binary_search(b.steps.begin(), b.steps.end(), steps()[k]->feature->id)) { around = b.key; break; }
-        inside[around].push_back({"sketch", id, title(int(i)), 0, visible(int(i)), int(i)});
+        inside[around].push_back({"sketch", id, title(int(i)), 0, visible(int(i)), int(i), ""});
     }
     for (const auto& [k, v] : steps()[0]->feature->values) if (k.rfind("group.", 0) == 0) {
         const std::string id = k.substr(6), name = look("name." + id);
-        inside[home(id)].push_back({v, id, name.empty() ? v == "folder" ? "Folder" : "Component" : name, 0, look("hide." + id) != "1", -1});
+        inside[home(id)].push_back({v, id, name.empty() ? v == "folder" ? "Folder" : "Component" : name, 0, look("hide." + id) != "1", -1, ""});
     }
     const std::function<void(const std::string&, int)> add = [&](const std::string& around, int depth) {
         if (depth > 8) return;
@@ -258,13 +271,16 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
             }
             for (const auto& c : s.sketch->curves) {
                 m_curves.push_back({{}, "c:" + id + ":" + std::to_string(c.id), {}});
-                const int parts = c.kind == CurveKind::Line ? 1 : std::max(8, int(sweep(*s.sketch, c) / 5));
                 const double end = c.kind == CurveKind::Line ? 1 : sweep(*s.sketch, c);
+                const double length = c.kind == CurveKind::Line ? size(s.sketch->at(c.b) - s.sketch->at(c.a)) : c.r * end * M_PI / 180;
+                const int dashes = c.construction ? std::clamp(int(length / 4), 3, 60) : 0; // 4 of each 6 parts are drawn, or 7 of 12 and 2 of 12
+                const int parts = dashes ? dashes * (c.centre ? 12 : 6) - (c.centre ? 5 : 2) : c.kind == CurveKind::Line ? 1 : std::max(8, int(end / 5));
+                const auto drawn = [&](int k) { return !dashes || (c.centre ? k % 12 < 7 || k % 12 == 9 : k % 6 < 4); };
                 gp_Pnt a = place(s.plane, along(*s.sketch, c, 0));
                 if (c.kind != CurveKind::Circle) for (const double t : {0., end}) point(place(s.plane, along(*s.sketch, c, t)), kCurveBit | std::uint32_t(m_curves.size()));
                 for (int k = 1; k <= parts; ++k) {
                     const gp_Pnt b = place(s.plane, along(*s.sketch, c, end * k / parts));
-                    all->curves.push_back({{float(a.X()), float(a.Y()), float(a.Z())}, {float(b.X()), float(b.Y()), float(b.Z())}, kCurveBit | std::uint32_t(m_curves.size())});
+                    if (drawn(k - 1)) all->curves.push_back({{float(a.X()), float(a.Y()), float(a.Z())}, {float(b.X()), float(b.Y()), float(b.Z())}, kCurveBit | std::uint32_t(m_curves.size())});
                     a = b;
                 }
             }
@@ -282,6 +298,7 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
 void Document::refresh(bool changed) {
     m_last = {};
     m_scene->setMesh(mesh(shown()), changed);
+    paintBodies();
 }
 
 bool Document::item(std::uint32_t id, Item& out) const {
@@ -369,6 +386,27 @@ std::vector<std::uint32_t> Document::areaIds(int step, const std::string& text) 
     return ids;
 }
 
+std::uint32_t Document::centreOf(const std::vector<std::uint32_t>& areas) const {
+    std::string of; // "c:3:"
+    for (const auto id : areas) {
+        Item area;
+        if (!(id & kAreaBit) || !item(id, area)) return 0;
+        const std::string sketch = "c" + area.name.substr(1, area.name.find(':', 2));
+        if (!of.empty() && sketch != of) return 0;
+        of = sketch;
+    }
+    std::uint32_t found = 0;
+    if (!of.empty()) for (size_t i = 0; i < m_curves.size(); ++i) {
+        if (m_curves[i].name.compare(0, of.size(), of) != 0) continue;
+        const int step = model().find(std::atoi(of.c_str() + 2));
+        const auto* c = step < 0 || !steps()[size_t(step)]->sketch ? nullptr : steps()[size_t(step)]->sketch->curve(std::atoi(m_curves[i].name.c_str() + of.size()));
+        if (!c || !c->centre) continue;
+        if (found) return 0; // it is not clear which one is meant
+        found = kCurveBit | std::uint32_t(i + 1);
+    }
+    return found;
+}
+
 std::vector<std::uint32_t> Document::idsOf(const std::string& entry) const {
     std::vector<std::uint32_t> ids;
     if (meshOnly() || entry.size() < 2) return ids;
@@ -380,15 +418,82 @@ std::vector<std::uint32_t> Document::idsOf(const std::string& entry) const {
     }
     const auto hidden = hiddenBodies();
     if (entry[0] != 'b' || std::find(hidden.begin(), hidden.end(), entry) != hidden.end()) return ids;
-    // The solids that are shown are the ones of the whole body without the hidden ones, in the same order.
-    std::vector<std::string> keys;
-    for (const auto& k : bodyKeys(body())) if (std::find(hidden.begin(), hidden.end(), k) == hidden.end()) keys.push_back(k);
+    const auto keys = shownBodies();
     const Body& b = shown();
     TopTools_IndexedMapOfShape solids, faces;
     if (!b.empty()) { TopExp::MapShapes(b.shape, TopAbs_SOLID, solids); TopExp::MapShapes(b.shape, TopAbs_FACE, faces); }
     for (int i = 1; i <= solids.Extent() && size_t(i) <= keys.size(); ++i) if (keys[size_t(i - 1)] == entry)
         for (TopExp_Explorer f(solids(i), TopAbs_FACE); f.More(); f.Next()) ids.push_back(std::uint32_t(faces.FindIndex(f.Current())));
     return ids;
+}
+
+std::vector<std::string> Document::shownBodies() const { return meshOnly() ? std::vector<std::string>{"b0"} : shown().empty() ? std::vector<std::string>() : keysOf(steps()[base() - 1]->body, hiddenBodies()); }
+std::vector<std::string> Document::bodiesOf(const std::vector<std::uint32_t>& ids) const {
+    std::vector<std::string> found;
+    const auto content = m_scene->content();
+    if (!content.mesh) return found;
+    const std::set<std::uint32_t> wanted(ids.begin(), ids.end());
+    const auto keys = shownBodies();
+    const Mesh& m = *content.mesh;
+    for (size_t i = 0; i < m.bodies.size() && i < keys.size(); ++i) {
+        const MeshBody& b = m.bodies[i];
+        const auto face = m.triangles.begin() + b.first;
+        const auto edge = m.segments.begin() + b.line;
+        if (std::any_of(face, face + b.count, [&](const TriVertex& v) { return wanted.count(v.id); }) || std::any_of(edge, edge + b.lines, [&](const Segment& l) { return wanted.count(l.id); })) found.push_back(keys[i]);
+    }
+    return found;
+}
+
+// ---- the Render mode ---------------------------------------------------------------
+
+std::vector<MeshBody> Document::painted(const Mesh& mesh, const std::vector<std::string>& keys) const {
+    auto bodies = mesh.bodies;
+    for (size_t i = 0; i < bodies.size() && i < keys.size(); ++i) readPaint(look("paint." + keys[i]), bodies[i].paint);
+    return bodies;
+}
+void Document::paintBodies() { if (const auto c = m_scene->content(); c.mesh) m_scene->setBodies(painted(*c.mesh, shownBodies())); }
+
+StudioLook Document::studio() const {
+    StudioLook s;
+    const auto number = [&](const char* key, double usual, double low, double high) {
+        const std::string t = look(key);
+        std::istringstream in(t);
+        in.imbue(std::locale::classic());
+        double v = usual;
+        return t.empty() || !(in >> v) || !(v >= low && v <= high) ? usual : v;
+    };
+    s.backdrop = Backdrop(int(number("render.backdrop", 0, 0, int(Backdrop::Count) - 1)));
+    s.light = float(number("render.light", 0, -360, 360));
+    s.bright = float(number("render.bright", 1, 0.2, 3));
+    s.floor = look("render.floor") != "0";
+    return s;
+}
+std::string Document::render(const std::string& command) {
+    std::istringstream in(command);
+    std::string what, id, rest;
+    in >> what;
+    if (what == "paint") {
+        in >> id;
+        std::getline(in >> std::ws, rest);
+        Paint p;
+        if (rest != "none" && !readPaint(rest, p)) return "There is no such material.";
+        const auto shown = shownBodies();
+        std::map<std::string, std::string> values;
+        std::istringstream list(id);
+        if (id == "-") for (const auto& k : shown) values["paint." + k] = rest == "none" ? "" : rest;
+        else for (std::string k; std::getline(list, k, ',');) if (std::find(shown.begin(), shown.end(), k) != shown.end()) values["paint." + k] = rest == "none" ? "" : rest;
+        if (values.empty()) return "It does not exist any more.";
+        if (std::all_of(values.begin(), values.end(), [&](const auto& v) { return look(v.first) == v.second; })) return {};
+        if (meshOnly()) for (const auto& [k, v] : values) m_looks[k] = v;
+        else { State next = m_history[m_now]; const int editing = m_editing; setLook(next, values); record(std::move(next)); m_editing = editing; }
+        paintBodies();
+        return {};
+    }
+    in >> rest;
+    if (what != "backdrop" && what != "light" && what != "bright" && what != "floor") return "Unknown command.";
+    if (rest.empty() || rest.find_first_not_of("0123456789.-") != std::string::npos) return "This is not a number.";
+    if (meshOnly()) m_looks["render." + what] = rest; else for (auto& s : m_history) setLook(s, {{"render." + what, rest}}); // no step to undo
+    return {};
 }
 
 // ---- commands --------------------------------------------------------------------
@@ -452,7 +557,9 @@ std::string Document::apply(int step, const std::string& spec, int revision, boo
         m_last.step = model().compute(f, step < 0 ? base() : size_t(step));
         if (m_last.step.error.empty()) {
             const Body& now = seen(m_last.step.body);
-            m_last.mesh = buildMesh(now.shape);
+            auto mesh = std::make_shared<Mesh>(*buildMesh(now.shape));
+            mesh->bodies = painted(*mesh, keysOf(m_last.step.body, hiddenBodies()));
+            m_last.mesh = mesh;
             if (!now.empty() && m_last.mesh->triangles.empty()) m_last.step.error = "The result cannot be displayed. The part is unchanged.";
         }
         m_last.key = key;

@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -21,6 +22,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,16 +32,18 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.Executors
+import kotlin.coroutines.resume
 
 /** One step of the timeline. */
 class StepInfo(val kind: String, val suppressed: Boolean, val visible: Boolean, val error: String, val label: String) {
     val isSketch get() = kind == Kind.Sketch.id
 }
 /** A line of the browser. [step] is where a sketch is in the timeline. */
-class BrowserItem(val kind: String, val id: String, val depth: Int, val visible: Boolean, val step: Int, val name: String)
+class BrowserItem(val kind: String, val id: String, val depth: Int, val visible: Boolean, val step: Int, val paint: String, val name: String)
 /** What Measure found: labels with their values, titles without one, and lines for the view. */
 class Measured(answer: Array<String>) {
     val rows = answer.filter { !it.startsWith("@") }.map { it.split('\t', limit = 2).let { r -> r[0] to r[1] } }
@@ -65,6 +69,8 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     var section by mutableStateOf<Section?>(null)
     /** Its drawing, when that is what the tab shows */
     var sheet: Sheet? = null
+    /** The same for its Render mode */
+    var studio: Studio? = null
     var parameters by mutableStateOf(emptyList<ParameterInfo>())
     var message by mutableStateOf("")
         private set
@@ -130,6 +136,9 @@ class Workspace(private val context: Context, private val settings: Settings) {
     var parametersOpen by mutableStateOf(false)
     /** The 2D drawing that is shown in place of the 3D view. */
     var sheet by mutableStateOf<Sheet?>(null)
+        private set
+    /** The Render mode is on. */
+    var studio by mutableStateOf<Studio?>(null)
         private set
     var exportOpen by mutableStateOf(false)
     var files by mutableStateOf<FileWindow?>(null)
@@ -197,7 +206,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private class Snapshot(handle: Long) {
         val steps = Native.steps(handle).map { line -> line.split('\t', limit = 5).let { StepInfo(it[0], it[1] == "1", it[2] == "1", it[3], it[4]) } }
         val state: IntArray = Native.state(handle)
-        val browser = Native.browser(handle).map { line -> line.split('\t', limit = 6).let { BrowserItem(it[0], it[1], it[2].toInt(), it[3] == "1", it[4].toInt(), it[5]) } }
+        val browser = Native.browser(handle).map { line -> line.split('\t', limit = 7).let { BrowserItem(it[0], it[1], it[2].toInt(), it[3] == "1", it[4].toInt(), it[5], it[6]) } }
         val parameters = Native.parameters(handle).toList().chunked(3) { ParameterInfo(it[0], it[1], it[2]) }
     }
     private fun refresh(part: Part, s: Snapshot) {
@@ -223,6 +232,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
         exportOpen = false
         current?.sheet = sheet
         sheet = part.sheet
+        studio = part.studio
+        resetPicking()
         scene.covered = sheet != null
         browsed = emptySet()
         current = part
@@ -234,6 +245,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             error?.let(part::say)
             scene.show(Native.scene(part.handle))
             scene.setSection(part.section)
+            scene.setStudio(part.studio)
             refresh(part, now)
             val old = shown
             shown = part
@@ -245,7 +257,6 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private suspend fun rest(part: Part) { onKernel(part, null) { if (part === current) null else Native.setActive(it, false) } }
 
     fun newFile() = create("Untitled", "New file", Native::newFile)
-    fun newTestPart() = create("Test part", "Select an edge, then use Fillet", Native::newTestPart)
     private fun create(name: String, message: String, make: () -> Long) = launch { createNow(name, message, make) }
     private suspend fun createNow(name: String, message: String, make: () -> Long) {
         val handle = withContext(kernel) { make() }
@@ -259,6 +270,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (sketch?.part === part) { sketch = null; scene.closeSketch() }
         if (current === part) { closeMeasure(); form = null; stopPreview(); resetPicking() }
         if (sheet?.part === part) closeDrawing()
+        if (studio?.part === part) closeRender()
         parts.removeAt(index)
         scope.launch(kernel) { part.closed = true; Native.free(part.handle); File(sessionDir, part.id).delete() }
         if (shown === part) shown = null
@@ -290,6 +302,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         touch(part)
         part.say(if (more) "$wrong step${if (wrong == 1) "" else "s"} in the timeline cannot be done any more" else done ?: part.steps[part.step].label)
         if (shown === part) scene.contentChanged()
+        if (studio?.part === part && !part.hasBody) closeRender()
         sheet?.let { if (it.part === part) draw(null) }
     }
     private fun touch(part: Part) {
@@ -325,7 +338,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     /** A tap on an entry of the browser selects what belongs to it, for the open command as well. */
     fun browse(item: BrowserItem) {
         val part = current ?: return
-        if (sketch != null || sheet != null || measuring || sectioning || part.isMesh) return
+        if (sketch != null || sheet != null || measuring || sectioning || part.isMesh || studio != null && item.kind == "sketch") return
         val at = part.browser.indexOf(item)
         val inside = part.browser.drop(at + 1).takeWhile { it.depth > item.depth }
         val entries = (if (item.kind == "body" || item.kind == "sketch") listOf(item) else inside.filter { it.kind == "body" }).filter { it.visible }.map { it.id }
@@ -377,7 +390,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun openDrawing() {
         closeMeasure()
         val part = current ?: return
-        if (!part.canEdit || !part.hasBody || sketch != null || sheet != null) return
+        if (!part.canEdit || !part.hasBody || sketch != null || sheet != null || studio != null) return
         val closing = closeForm()
         sheet = Sheet(part)
         scene.covered = true
@@ -412,11 +425,107 @@ class Workspace(private val context: Context, private val settings: Settings) {
         }
     }
 
+    // ---- the Render mode -------------------------------------------------------------
+
+    fun openRender() {
+        val part = current ?: return
+        if (part.busy || !part.hasBody || sketch != null || sheet != null || studio != null) return
+        closeMeasure()
+        val closing = closeForm()
+        val s = Studio(part)
+        studio = s
+        part.studio = s
+        resetPicking()
+        scene.select(emptyList())
+        launch {
+            closing?.join()
+            onKernel(part, null) { Native.studio(it) }?.let(s::read)
+            if (studio === s) showStudio()
+        }
+    }
+    fun closeRender() {
+        val s = studio ?: return
+        s.part.studio = null
+        studio = null
+        resetPicking()
+        scene.select(emptyList())
+        scene.setStudio(null)
+    }
+    fun showStudio() { if (studio?.part === shown) scene.setStudio(studio) }
+    private fun chooseBodies(s: Studio, ids: List<Int>) {
+        if (ids.isEmpty()) { s.bodies = emptySet(); return }
+        launch {
+            s.bodies = onKernel(s.part, emptySet()) { Native.bodiesOf(it, ids.toIntArray()).toSet() }
+            trace("render bodies ${s.bodies.joinToString(" ")}")
+        }
+    }
+    /** For the selected bodies, or for all of them */
+    fun paint(paint: Paint) {
+        val s = studio ?: return
+        val part = s.part
+        if (part.busy) return
+        part.busy = true
+        val bodies = if (s.bodies.isEmpty()) "-" else s.bodies.joinToString(",")
+        launch {
+            val result = onKernel(part, null) { Native.render(it, "paint $bodies $paint") to Snapshot(it) }
+            part.busy = false
+            val (error, after) = result ?: return@launch
+            if (error != null) { part.say(error); return@launch }
+            s.own = paint
+            refresh(part, after)
+            if (!part.isMesh) touch(part)
+            part.say("${s.about}: ${paint.material.title}")
+            if (shown === part) scene.redraw()
+            trace("painted $bodies $paint")
+        }
+    }
+    /** Keeps light, shadow or background in the file, see Document::render() in C++. */
+    fun studioChanged(command: String) {
+        val s = studio ?: return
+        showStudio()
+        launch { if (onKernel(s.part, "") { Native.render(it, command) } == null && !s.part.isMesh) touch(s.part) }
+    }
+
+    fun savePicture() = makePicture { part, image ->
+        val name = Library.clean(part.name).ifEmpty { "Picture" }
+        if (!withContext(Dispatchers.IO) { runCatching { library.picture(name) { image.compress(Bitmap.CompressFormat.PNG, 100, it) } }.getOrDefault(false) }) return@makePicture false
+        part.say("Picture saved to ${Library.PICTURES}")
+        true
+    }
+    /** Makes a picture for another app; [then] gets the file. */
+    fun sharePicture(then: (File) -> Unit) = makePicture { part, image ->
+        val file = withContext(Dispatchers.IO) { shareFile(part.name, ".png") }
+        val done = withContext(Dispatchers.IO) { runCatching { FileOutputStream(file).use { image.compress(Bitmap.CompressFormat.PNG, 100, it) } }.getOrDefault(false) }
+        if (done) then(file)
+        done
+    }
+    private fun makePicture(use: suspend (Part, Bitmap) -> Boolean) {
+        val s = studio ?: return
+        val view = scene.surface ?: return
+        if (s.making || view.width < 1 || view.height < 1) return
+        s.making = true
+        s.part.say("Making the picture…")
+        launch {
+            val scale = PICTURE_SIZE.toDouble() / maxOf(view.width, view.height)
+            val width = (view.width * scale).toInt()
+            val height = (view.height * scale).toInt()
+            val pixels = suspendCancellableCoroutine<ByteBuffer?> { next -> view.picture(width, height) { next.resume(it) } }
+            val image = if (pixels == null) null else withContext(Dispatchers.Default) {
+                runCatching { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(pixels); setHasAlpha(s.backdrop == Studio.BACKDROPS.lastIndex) } }.getOrNull()
+            }
+            val done = image != null && use(s.part, image)
+            image?.recycle()
+            s.making = false
+            if (!done) { s.part.say(""); problem = "The picture could not be made." }
+            trace("picture $width x $height $done")
+        }
+    }
+
     // ---- measuring -------------------------------------------------------------------
 
     fun openMeasure() {
         val part = current ?: return
-        if (measuring || sketch != null || sheet != null || part.busy) return
+        if (measuring || sketch != null || sheet != null || studio != null || part.busy) return
         val picked = scene.selected
         val closing = closeForm()
         launch {
@@ -462,7 +571,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         when {
             sketch != null -> cut(null)
             sectioning -> closeSection()
-            sheet == null && !part.busy && part.hasBody -> {
+            sheet == null && studio == null && !part.busy && part.hasBody -> {
                 val closing = closeForm()
                 closeMeasure()
                 launch {
@@ -547,7 +656,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun editStep(step: Int) {
         val part = current ?: return
         val kind = Kind.of(part.steps.getOrNull(step)?.kind ?: return) ?: return
-        if (!part.canEdit || sketch != null) return
+        if (!part.canEdit || sketch != null || studio != null) return
         closeForm()
         part.busy = true
         launch {
@@ -594,6 +703,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (scene.projecting) { if (ids.isNotEmpty()) project(ids); return }
         if (measuring) { measure(ids); return }
         if (sectioning) { ids.lastOrNull()?.let(::cutAlongFace); return }
+        studio?.let { chooseBodies(it, ids); return }
         val f = form ?: return
         val role = f.active ?: return
         val before = f.picks[role.key].orEmpty()
@@ -608,7 +718,16 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private fun advance() {
         val f = form ?: return
         if (f.picks[f.active?.key].isNullOrEmpty()) return
-        f.kind.roles.firstOrNull { !it.optional && f.picks[it.key].isNullOrEmpty() }?.let(::use)
+        val next = f.kind.roles.firstOrNull { !it.optional && f.picks[it.key].isNullOrEmpty() } ?: return
+        use(next)
+        if (f.kind != Kind.Revolve || next.key != "axis") return
+        val part = current ?: return
+        launch { // the centreline of the sketch is meant to be the axis
+            val axis = onKernel(part, 0) { Native.centreOf(it, Form.ids(f.picks["profile"]).toIntArray()) }
+            if (axis == 0 || form !== f || !f.picks[next.key].isNullOrEmpty()) return@launch
+            f.picks[next.key] = listOf(axis.toString())
+            if (f.active === next) use(next)
+        }
     }
 
     fun confirm() {
@@ -639,7 +758,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             if (shown === part) { if (f.step >= 0) scene.contentChanged() else scene.previewChanged(emptyList()) }
         }
     }
-    private fun resetPicking() = scene.pickable(Native.ALL)
+    private fun resetPicking() = scene.pickable(if (studio != null) Native.FACES else Native.ALL)
     private fun stopPreview() { wanted = false; onlySelection = false; previewJob?.cancel(); limitJob?.cancel(); waitJob?.cancel() }
 
     /**
@@ -756,7 +875,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun editSketch(step: Int) = openSketch(step) { doc, error -> Native.editSketch(doc, step, error) }
     private fun openSketch(step: Int, begin: (Long, Array<String?>) -> Long) {
         val part = current ?: return
-        if (!part.canEdit || sketch != null) return
+        if (!part.canEdit || sketch != null || studio != null) return
         if (step >= 0) closeForm()
         closeMeasure()
         part.busy = true
@@ -986,16 +1105,17 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (ok) part.say("${output.title} exported") else problem = "The ${output.title} file could not be written."
         return ok
     }
+    private fun shareFile(name: String, extension: String): File { // the one of the last time is not needed any more
+        val dir = File(context.cacheDir, SHARE_DIR)
+        dir.deleteRecursively()
+        dir.mkdirs()
+        return File(dir, name.map { if (it.isLetterOrDigit() || it in " .-_()") it else '_' }.joinToString("").take(80).trim('.', ' ').ifEmpty { "part" } + extension)
+    }
     /** Makes a file for another app; [then] gets it. */
     fun share(part: Part, output: Output, quality: Int, name: String, then: (File) -> Unit) = launch {
         if (part.busy || part !in parts) return@launch
         part.busy = true
-        val file = withContext(Dispatchers.IO) { // the one of the last time is not needed any more
-            val dir = File(context.cacheDir, SHARE_DIR)
-            dir.deleteRecursively()
-            dir.mkdirs()
-            File(dir, name.map { if (it.isLetterOrDigit() || it in " .-_()") it else '_' }.joinToString("").take(80).trim('.', ' ').ifEmpty { "part" } + output.extension)
-        }
+        val file = withContext(Dispatchers.IO) { shareFile(name, output.extension) }
         val ok = make(part, file, output.kind, quality) != 0L
         part.busy = false
         if (ok) then(file) else problem = "The ${output.title} file could not be written."
@@ -1111,11 +1231,12 @@ class Workspace(private val context: Context, private val settings: Settings) {
         val first = parts.firstOrNull { it.id == session.optString("current") } ?: parts.firstOrNull()
         if (first != null) onKernel(first, null) { Native.setActive(it, true) }
         withContext(kernel) { startMark.delete() }
-        if (first != null) select(first) else createNow("Test part", "Select an edge, then use Fillet", Native::newTestPart)
+        if (first != null) select(first) else createNow("Untitled", "Start with Create Sketch or Box", Native::newFile)
     }
 
     private companion object {
         const val MAX_FILE = 200L shl 20
+        const val PICTURE_SIZE = 3000 // pixels of the longer side
         val CLOSED = setOf(
             ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED,
             ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE, ApplicationExitInfo.REASON_PACKAGE_UPDATED,

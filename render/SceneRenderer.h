@@ -1,6 +1,7 @@
 #pragma once
 #include "Camera.h"
 #include "Mesh.h"
+#include "Studio.h"
 #include <GLES3/gl3.h>
 #include <memory>
 #include <unordered_map>
@@ -14,6 +15,7 @@ struct SceneStyle {
     bool endless = false;  // the grid has no border and its spacing follows the zoom
     bool contrast = false; // strong colours and thicker lines
     Section section = {};
+    StudioLook studio = {};
 };
 struct GridPlane { Vec3 origin, x{1, 0, 0}, y{0, 1, 0}; bool sketch = false; }; // the ground, or an open sketch
 // What a tap may find
@@ -35,8 +37,13 @@ public:
     void init();        // new context; whatever an old one held is gone with it
     bool ready() const { return m_faces.id != 0; }
     void setMesh(const Mesh& mesh);
+    void setBodies(const std::vector<MeshBody>& bodies); // the same mesh with other paints
     void setPreview(const Mesh* mesh); // drawn in place of the model, but never picked
     void draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane = {}, bool usedAreas = false);
+    // The Render mode in place of draw()
+    Studio::Next drawStudio(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style);
+    Studio::Made picture(const Camera& cam, const StudioLook& look, int width, int height, unsigned char* out);
+    void closeStudio() { m_studio.close(); }
     // The nearest edge or curve inside `radius` wins, otherwise the area or face right under the point.
     // Between edges that are close together only a tap right on one of them finds it.
     std::uint32_t pick(const Camera& cam, Vec2 px, Vec2 at, int radius, float density, SceneStyle style, unsigned kinds = PickAll);
@@ -60,9 +67,10 @@ private:
     void drawFaces(const Frame& f, Vec3 color, const Buffer& b, Range r, float alpha = 1, float bias = 0);
     void drawAreas(const Frame& f, Vec3 color, Range r, float alpha);
     void drawLines(const Frame& f, Vec3 color, float width, float bias, const Buffer& b, Range r);
-    void drawWalls(const Camera& cam, const Frame& f, Vec3 color, const Buffer& faces);
+    void drawWalls(const Camera& cam, const Frame& f, Vec3 color, const Buffer& faces, const std::vector<MeshBody>& bodies);
+    Studio::View studioView(const Camera& cam, Vec2 px, const StudioLook& look) const;
     void fillCut(const Camera& cam, const Frame& f);
-    void drawBody(const Camera& cam, const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines);
+    void drawBody(const Camera& cam, const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines, const std::vector<MeshBody>& bodies);
     void drawMarks(const Frame& f, float density, const Marks& marks, SceneStyle style);
     void drawEndlessGrid(const Camera& cam, const Frame& f, float density, Vec3 color, const GridPlane& plane);
     static void begin(const Frame& f);
@@ -72,6 +80,10 @@ private:
     GLuint m_emptyVao = 0;
     Ranges m_faceRanges, m_edgeRanges, m_areaRanges, m_curveRanges;
     bool m_preview = false;
+    std::vector<MeshBody> m_bodies, m_previewBodies;
+    Vec3 m_min, m_max;
+    int m_content = 0;
+    Studio m_studio;
     GLuint m_pickFbo = 0, m_pickColor = 0, m_pickDepth = 0;
     std::vector<PointMark> m_points;
     int m_pickSize = 0, m_freeAreas = 0;

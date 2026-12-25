@@ -53,6 +53,7 @@ import io.github.g4uc.tabcad.kt.Output
 import io.github.g4uc.tabcad.kt.Part
 import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.Workspace
+import java.io.File
 
 /** Space above and below the 3D view, which is a separate Android view underneath. */
 const val TOP_HEIGHT = 156
@@ -66,6 +67,7 @@ interface Actions {
     fun saveAs(part: Part)
     fun export(part: Part, output: Output, quality: Int = 1, name: String = part.name)
     fun share(part: Part, output: Output, quality: Int = 1, name: String = part.name)
+    fun sharePicture(file: File)
     val settings: Settings
     fun toggleTheme()
     fun close(part: Part)
@@ -88,12 +90,12 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                 Ribbon(work, actions)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val sheet = work.sheet
-                    if (sheet != null) { DrawingView(work, sheet, actions.settings.penMode); return@BoxWithConstraints }
+                    if (sheet != null) { DrawingView(work, sheet, actions.settings); return@BoxWithConstraints }
                     SketchOverlay(work.scene)
                     PullArrows(work)
                     MeasuredLines(work)
                     Browser(work, Modifier.padding(8.dp))
-                    CubeAndCommand(work)
+                    CubeAndCommand(work, actions.settings)
                     NavigationBar(work, actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
                     val notice = if (work.scene.holding) "Selecting several: ${work.scene.selection.lowercase()}" else work.scene.hint
                     if (notice.isNotEmpty()) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
@@ -133,6 +135,7 @@ private fun TopBar(work: Workspace, actions: Actions) {
                 MenuItem("Save", part?.canEdit == true, item { part?.let(actions::save) })
                 MenuItem("Save As…", part?.canEdit == true, item { part?.let(actions::saveAs) })
                 MenuItem("Export for 3D Print…", part?.busy == false && part.hasBody && work.sketch == null, item { work.exportOpen = true })
+                MenuItem("Render…", Command.Render.enabled(work), item(work::openRender))
                 MenuItem("Drawing…", Command.Drawing.enabled(work), item(work::openDrawing))
                 MenuItem("Close", part != null, item { part?.let(actions::close) })
                 MenuLine()
@@ -154,7 +157,6 @@ private fun TopBar(work: Workspace, actions: Actions) {
             MenuPopup(newMenu, { newMenu = false }) {
                 fun item(action: () -> Unit) = { newMenu = false; action() }
                 MenuItem("New File", onClick = item(work::newFile))
-                MenuItem("Test Part with Round Pocket", onClick = item(work::newTestPart))
                 MenuItem("Open…", onClick = item(actions::open))
                 if (work.recent.isNotEmpty()) MenuLine()
                 for (r in work.recent) MenuItem(r.name, onClick = item { work.open(r.uri) })
@@ -181,22 +183,26 @@ private val IntrinsicTab = 170.dp
 private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Box, Command.Thread)
 private val PATTERN = listOf(Command.RectangularPattern, Command.CircularPattern, Command.MirrorBody)
 private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Move, Command.Combine, Command.SplitBody, Command.Parameters)
-private val OUTPUT = listOf(Command.Drawing, Command.Print)
+private val OUTPUT = listOf(Command.Render, Command.Drawing, Command.Print)
 
 @Composable
 private fun Ribbon(work: Workspace, actions: Actions) {
     val c = LocalPalette.current
     val sketching = work.scene.sketch != null
     val sheet = work.sheet
-    val special = sketching || sheet != null
+    val studio = work.studio
+    val special = sketching || sheet != null || studio != null
     Box(Modifier.fillMaxWidth().height(112.dp).background(c.panel)) {
         Box(Modifier.at((if (special) 12 else 126).dp, 0.dp).height(28.dp)) {
-            Label(if (sheet != null) "DRAWING" else if (sketching) "SKETCH" else "SOLID", Modifier.align(Alignment.Center).padding(horizontal = 4.dp), 12, c.accent, bold = true)
+            Label(if (sheet != null) "DRAWING" else if (studio != null) "RENDER" else if (sketching) "SKETCH" else "SOLID", Modifier.align(Alignment.Center).padding(horizontal = 4.dp), 12, c.accent, bold = true)
             Spacer(Modifier.align(Alignment.BottomCenter).size(48.dp, 2.dp).background(c.accent))
         }
         if (sheet != null) {
             DrawingRibbon(work, sheet, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
             FinishButton("Finish Drawing", work::closeDrawing, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
+        } else if (studio != null) {
+            RenderRibbon(work, studio, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
+            FinishButton("Finish Render", work::closeRender, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
         } else if (sketching) {
             SketchRibbon(work, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
             FinishButton("Finish Sketch", work::finishSketch, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
@@ -240,15 +246,21 @@ fun Group(title: String, tools: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BoxScope.CubeAndCommand(work: Workspace) {
+private fun BoxScope.CubeAndCommand(work: Workspace, settings: Settings) {
     val scene = work.scene
-    val tall = scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Rectangular } // it needs the whole height, so the cube goes beside it
+    val place = remember { WindowPlace(settings) }
+    val studio = work.studio
+    val tall = scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Rectangular } && !place.moved // it needs the whole height, so the cube goes beside it
     Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = if (tall) 302.dp else 8.dp).size(124.dp).pointerInput(Unit) {}) {
         ViewCube(scene, Modifier.align(Alignment.Center))
         IconButton("home", "Home view", scene::fit, size = 32.dp)
     }
-    Box(Modifier.align(Alignment.TopEnd).padding(top = if (tall) 0.dp else 132.dp, end = 8.dp, bottom = 8.dp)) {
-        if (scene.sketch != null) SketchPalette(work, Modifier.padding(top = 8.dp).aboveKeyboard()) else if (work.measuring) MeasureWindow(work, Modifier.padding(top = 8.dp)) else if (work.sectioning) SectionWindow(work, Modifier.padding(top = 8.dp).aboveKeyboard()) else CommandWindow(work, Modifier.padding(top = 8.dp).aboveKeyboard())
+    SideWindow(place, if (tall) 8.dp else 140.dp) {
+        if (scene.sketch != null) SketchPalette(work, Modifier.aboveKeyboard())
+        else if (studio != null) RenderWindow(work, studio, Modifier)
+        else if (work.measuring) MeasureWindow(work, Modifier)
+        else if (work.sectioning) SectionWindow(work, Modifier.aboveKeyboard())
+        else if (work.form != null) CommandWindow(work, Modifier.aboveKeyboard())
     }
 }
 
@@ -261,7 +273,7 @@ private fun NavigationBar(work: Workspace, actions: Actions, modifier: Modifier)
             IconButton("fit", "Fit", scene::fit)
             IconButton("plus", "Zoom in", { scene.zoom(1.3f) })
             IconButton("minus", "Zoom out", { scene.zoom(1 / 1.3f) })
-            IconButton("grid", "Grid", scene::toggleGrid, lit = scene.gridVisible)
+            IconButton("grid", "Grid", scene::toggleGrid, enabled = work.studio == null, lit = scene.gridVisible)
             IconButton("section", "Section view", { Command.Section.run(work, actions) }, enabled = Command.Section.enabled(work), lit = work.current?.section != null)
             if (!penMode) IconButton("wheel", "Commands", scene::openMenu)
         }

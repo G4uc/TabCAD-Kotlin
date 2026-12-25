@@ -113,7 +113,10 @@ static std::shared_ptr<const Mesh> build(const TopoDS_Shape& shape, double defle
     if (shape.IsNull()) return mesh;
     TopTools_IndexedMapOfShape faces, edges, solids;
     TopExp::MapShapes(shape, TopAbs_SOLID, solids);
-    if (solids.IsEmpty() || TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID).More()) add(shape, deflection, angle, mesh.get());
+    if (solids.IsEmpty() || TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID).More()) {
+        add(shape, deflection, angle, mesh.get());
+        mesh->bodies.push_back({0, int(mesh->triangles.size()), 0, int(mesh->segments.size()), {}});
+    }
     else {
         TopExp::MapShapes(shape, TopAbs_FACE, faces);
         TopExp::MapShapes(shape, TopAbs_EDGE, edges);
@@ -135,6 +138,7 @@ static std::shared_ptr<const Mesh> build(const TopoDS_Shape& shape, double defle
             };
             mesh->triangles.reserve(mesh->triangles.size() + part->triangles.size());
             mesh->segments.reserve(mesh->segments.size() + part->segments.size());
+            mesh->bodies.push_back({int(mesh->triangles.size()), int(part->triangles.size()), int(mesh->segments.size()), int(part->segments.size()), {}});
             for (TriVertex v : part->triangles) { v.id = face[v.id]; if (!here) { move(v.p, 1); move(v.n, 0); } mesh->triangles.push_back(v); }
             for (Segment l : part->segments) { l.id = edge[l.id & ~kEdgeBit]; if (!here) { move(l.a, 1); move(l.b, 1); } mesh->segments.push_back(l); }
         }

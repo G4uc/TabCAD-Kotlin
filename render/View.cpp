@@ -67,7 +67,13 @@ unsigned View::previewChanged(std::vector<std::uint32_t> failed) {
 unsigned View::setStyle(SceneStyle style) {
     Lock l(m_mutex);
     style.section = m_style.section;
+    style.studio = m_style.studio;
     m_style = style;
+    return Redraw;
+}
+unsigned View::setStudio(StudioLook look) {
+    Lock l(m_mutex);
+    m_style.studio = look;
     return Redraw;
 }
 unsigned View::setSection(Section section) {
@@ -458,6 +464,8 @@ void View::contextCreated() {
     m_renderer.init();
     m_uploaded = -1;
     m_uploadedPreview = nullptr;
+    m_uploadedBodies = nullptr;
+    m_studioOpen = false;
 }
 void View::resize(int width, int height, float density) {
     Lock gl(m_gl);
@@ -475,6 +483,10 @@ void View::upload() {
     if (c.revision != m_uploaded) {
         m_renderer.setMesh(*c.mesh);
         m_uploaded = c.revision;
+    }
+    if (c.bodies != m_uploadedBodies) {
+        if (c.bodies) m_renderer.setBodies(*c.bodies);
+        m_uploadedBodies = c.bodies;
     }
     if (c.preview != m_uploadedPreview) {
         m_renderer.setPreview(c.preview.get());
@@ -499,6 +511,7 @@ unsigned View::pick() {
         if (wanted.empty() || m_marksRevision != m_uploaded) return 0; // the model is just changing
         camera = m_camera;
         style = m_style;
+        if (style.studio.on) style.section = {}; // it shows the whole part
     }
     unsigned change = 0;
     for (const Request& r : wanted) {
@@ -530,9 +543,9 @@ unsigned View::answer(const Request& r, std::uint32_t id) {
     return Selection | Redraw;
 }
 
-void View::draw() {
+Studio::Next View::draw() {
     Lock gl(m_gl);
-    if (!m_renderer.ready()) return;
+    if (!m_renderer.ready()) return Studio::Next::Nothing;
     upload();
     Camera camera;
     SceneStyle style;
@@ -547,7 +560,19 @@ void View::draw() {
         style = m_style;
         if (m_marksRevision == m_uploaded) marks = m_marks;
     }
+    if (style.studio.on) { m_studioOpen = true; return m_renderer.drawStudio(camera, m_px, m_density, marks, style); }
+    if (m_studioOpen) { m_renderer.closeStudio(); m_studioOpen = false; }
     m_renderer.draw(camera, m_px, m_density, marks, style, plane, usedAreas);
+    return Studio::Next::Nothing;
+}
+Studio::Made View::picture(int width, int height, unsigned char* out) {
+    Lock gl(m_gl);
+    if (!m_renderer.ready()) return Studio::Made::Failed;
+    upload();
+    Camera camera;
+    StudioLook look;
+    { Lock l(m_mutex); camera = m_camera; look = m_style.studio; }
+    return m_renderer.picture(camera, look, width, height, out);
 }
 
 } // namespace tabcad

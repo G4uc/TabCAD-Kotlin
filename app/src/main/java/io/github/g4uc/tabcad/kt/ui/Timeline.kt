@@ -36,7 +36,7 @@ fun Timeline(work: Workspace) {
     val part = work.current
     val now = part?.step ?: 0
     val last = (part?.steps?.size ?: 1) - 1
-    val free = part?.canEdit == true && work.sketch == null && work.sheet == null
+    val free = part?.canEdit == true && work.sketch == null && work.sheet == null && work.studio == null
     Column(Modifier.fillMaxWidth().height(BOTTOM_HEIGHT.dp).background(c.panel)) {
         Spacer(Modifier.fillMaxWidth().height(1.dp).background(c.line))
         Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
