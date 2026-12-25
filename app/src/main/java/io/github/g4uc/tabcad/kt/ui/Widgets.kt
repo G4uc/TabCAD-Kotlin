@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,8 +63,8 @@ import kotlinx.coroutines.delay
 val Rounded = RoundedCornerShape(4.dp)
 
 @Composable
-fun Label(text: String, modifier: Modifier = Modifier, size: Int = 13, color: Color = LocalPalette.current.text, bold: Boolean = false, lines: Int = 1, align: TextAlign = TextAlign.Start) {
-    BasicText(text, modifier, TextStyle(color = color, fontSize = size.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal, textAlign = align),
+fun Label(text: String, modifier: Modifier = Modifier, size: Int = 13, color: Color = LocalPalette.current.text, bold: Boolean = false, lines: Int = 1, align: TextAlign = TextAlign.Start, font: FontFamily? = null) {
+    BasicText(text, modifier, TextStyle(color = color, fontSize = size.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal, fontFamily = font, textAlign = align),
         overflow = TextOverflow.Ellipsis, maxLines = lines)
 }
 

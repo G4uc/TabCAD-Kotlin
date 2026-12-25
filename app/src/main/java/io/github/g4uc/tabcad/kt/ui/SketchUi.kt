@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.g4uc.tabcad.kt.Command
@@ -98,7 +99,7 @@ fun FinishButton(name: String, onClick: () -> Unit, modifier: Modifier) {
 
 /** Options at the side, like Fusion's sketch palette */
 @Composable
-fun SketchPalette(work: Workspace, modifier: Modifier) {
+fun SketchPalette(work: Workspace, actions: Actions, modifier: Modifier) {
     val scene = work.scene
     val sketch = scene.sketch ?: return
     var sides by rememberSaveable { mutableStateOf("6") }
@@ -112,7 +113,7 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
     Panel(modifier.width(224.dp)) {
         Heading(if (writing) "TEXT" else if (shape != null) shape.name.uppercase() else "SKETCH PALETTE")
         Column(Modifier.verticalScroll(rememberScrollState())) {
-        if (writing) TextOptions(work, sketch.text)
+        if (writing) TextOptions(work, actions, sketch.text)
         else if (shape != null) key(sketch.tool, work.sketch) { ShapeOptions(work, shape, sketch) }
         if (!writing) Toggle("Construction", sketch.construction) { scene.sketchDo(Native.SKETCH_CONSTRUCTION) }
         Toggle("Snap to grid", snaps) { snaps = !snaps; scene.sketchDo(Native.SKETCH_GRID, if (snaps) 1.0 else 0.0) }
@@ -209,9 +210,13 @@ private fun ShapeOptions(work: Workspace, shape: Shape, sketch: SketchState) {
     Spacer(Modifier.padding(vertical = 4.dp).height(1.dp).fillMaxWidth().background(c.line))
 }
 
+/** The letters of a font, so that its name shows what it looks like */
+@Composable
+private fun previewOf(font: String): FontFamily? = remember(font, Letters.fonts) { Letters.preview(font)?.let { FontFamily(it) } }
+
 /** The letters and sizes of the selected text, or of the next one */
 @Composable
-private fun TextOptions(work: Workspace, id: Int) {
+private fun TextOptions(work: Workspace, actions: Actions, id: Int) {
     val c = LocalPalette.current
     val scene = work.scene
     val focus = LocalFocusManager.current
@@ -222,15 +227,25 @@ private fun TextOptions(work: Workspace, id: Int) {
         if (id != 0 && error == null) scene.words()?.let { words = w.copy(height = it.height, angle = it.angle) } // dimensions around the text may decide them
     }
     LaunchedEffect(id) { if (id == 0) change(work.words) else scene.words()?.let { words = it; work.words = it } }
+    LaunchedEffect(work.newFont) { work.newFont?.let { work.newFont = null; change(words.copy(font = it)) } }
     TextBox(words.text, { change(words.copy(text = it.take(100))) }, "Text of the sketch", Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp).fillMaxWidth(), "Text", { if (words.text.isBlank()) change(work.words) }, { focus.clearFocus() }, letters = true)
     Row(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-            val name = Letters.FONTS.firstOrNull { it.first == words.font }?.second ?: words.font
+            val name = Letters.name(words.font)
             Pressable({ focus.clearFocus(); choosing = true }, Modifier.fillMaxWidth().height(34.dp), idle = c.raised, border = c.line, hint = "Font: $name") {
-                Label(name, Modifier.align(Alignment.CenterStart).padding(start = 10.dp, end = 30.dp))
+                Label(name, Modifier.align(Alignment.CenterStart).padding(start = 10.dp, end = 30.dp), 15, font = previewOf(words.font))
                 Glyph("down", c.dim, c.dim, 18.dp, Modifier.align(Alignment.CenterEnd))
             }
-            MenuPopup(choosing, { choosing = false }) { for ((font, title) in Letters.FONTS) MenuItem(title) { choosing = false; change(words.copy(font = font)) } }
+            MenuPopup(choosing, { choosing = false }) {
+                for ((font, title) in Letters.fonts) key(font) {
+                    Pressable({ choosing = false; change(words.copy(font = font)) }, Modifier.fillMaxWidth().height(44.dp), lit = font == words.font, hint = "Font $title") {
+                        Label(title, Modifier.align(Alignment.CenterStart).padding(start = 14.dp, end = if (Letters.isOwn(font)) 48.dp else 14.dp), 18, font = previewOf(font))
+                        if (Letters.isOwn(font)) Box(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) { IconButton("close", "Remove the font $title", { Letters.remove(font) }, size = 34.dp) }
+                    }
+                }
+                MenuLine()
+                PictureItem("Add Font…", true, "plus") { choosing = false; actions.addFont() }
+            }
         }
         for ((bit, name) in listOf(Letters.BOLD to "Bold", Letters.ITALIC to "Italic")) {
             val on = words.style and bit != 0

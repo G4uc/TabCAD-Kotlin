@@ -178,6 +178,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
     val ways = mutableStateMapOf<Int, Int>()
     /** The next text of a sketch */
     var words by mutableStateOf(Words())
+    /** The font that was just added, for the text whose window is open */
+    var newFont by mutableStateOf<String?>(null)
     private var previewJob: Job? = null
     private var limitJob: Job? = null
     private var waitJob: Job? = null
@@ -1008,6 +1010,13 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private suspend fun <T> withTemp(block: suspend (File) -> T): T {
         val temp = File(context.cacheDir, "file-${UUID.randomUUID()}")
         try { return block(temp) } finally { temp.delete() }
+    }
+
+    fun addFont(uri: Uri) = launch {
+        val name = withContext(Dispatchers.IO) { displayName(uri) }
+        val font = withTemp { temp -> withContext(Dispatchers.IO) { runCatching { copy(uri, temp); Letters.add(temp, name) } } }
+        font.onFailure { problem = "$name: ${it.message}" }
+        font.onSuccess { Letters.added(it); newFont = it; trace("font $it") }
     }
 
     /** [lent]: another app shows its file, and perhaps only this once. */

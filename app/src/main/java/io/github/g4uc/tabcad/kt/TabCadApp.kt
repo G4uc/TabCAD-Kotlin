@@ -5,6 +5,10 @@ import android.util.Log
 
 /** Open parts live as long as the process, so a new window finds them as they were. */
 class TabCadApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Letters.start(filesDir)
+    }
     val settings by lazy { Settings(this) }
     val workspace by lazy { Workspace(this, settings) }
 }

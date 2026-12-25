@@ -68,6 +68,7 @@ const val BOTTOM_HEIGHT = 46
 interface Actions {
     fun open()
     fun otherPlace(window: FileWindow, name: String)
+    fun addFont()
     fun save(part: Part)
     fun saveAs(part: Part)
     fun export(part: Part, output: Output, quality: Int = 1, name: String = part.name)
@@ -274,7 +275,7 @@ private fun BoxScope.CubeAndCommand(work: Workspace, settings: Settings) {
         IconButton("home", "Home view", scene::fit, size = 32.dp)
     }
     SideWindow(place, if (tall) 8.dp else 140.dp) {
-        if (scene.sketch != null) SketchPalette(work, Modifier.aboveKeyboard())
+        if (scene.sketch != null) SketchPalette(work, actions, Modifier.aboveKeyboard())
         else if (studio != null) RenderWindow(work, studio, Modifier)
         else if (work.measuring) MeasureWindow(work, Modifier)
         else if (work.sectioning) SectionWindow(work, Modifier.aboveKeyboard())

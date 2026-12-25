@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity(), Actions {
         inserting = null
         if (uri != null) if (window != null) work.insert(uri, window.step) else work.open(uri)
     }
+    private val fontPicker = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) work.addFont(uri) }
     private var inserting: FileWindow? = null // what the picker was opened for
     private val savePicker = registerForActivityResult(CreateDocument(FILE_TYPE)) { uri -> saved(uri) }
     private var output = Output.ThreeMf
@@ -141,6 +142,7 @@ class MainActivity : ComponentActivity(), Actions {
             else -> { output = kind; quality = window.quality; exportPicker.launch(name) }
         }
     }
+    override fun addFont() = fontPicker.launch(arrayOf("*/*")) // many apps do not know the type of a font
     override fun save(part: Part) = save(part, false)
     private fun save(part: Part, thenClose: Boolean) {
         if (!part.canEdit) return
