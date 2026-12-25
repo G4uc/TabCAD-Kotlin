@@ -151,7 +151,7 @@ unsigned View::openSketch(std::shared_ptr<SketchEditor> editor, const gp_Ax3& pl
         m_x = v(plane.XDirection().XYZ());
         m_y = v(plane.YDirection().XYZ());
         m_fingerDraws = fingerDraws;
-        m_picking = m_stroke = false;
+        m_picking = m_stroke = m_sketchBodies = false;
         m_marks = {};
     }
     return lookAtSketch() | Selection | Drawing;
@@ -559,9 +559,9 @@ Studio::Next View::draw() {
     {
         Lock l(m_mutex);
         usedAreas = m_pickable & PickUsed;
-        if (m_editor) plane = {m_origin, m_x, m_y, true};
         camera = m_camera;
         style = m_style;
+        if (m_editor) { plane = {m_origin, m_x, m_y, true}; style.body = style.body && (m_picking || m_sketchBodies); }
         if (m_marksRevision == m_uploaded) marks = m_marks;
     }
     if (style.studio.on) { m_studioOpen = true; return m_renderer.drawStudio(camera, m_px, m_density, marks, style); }
