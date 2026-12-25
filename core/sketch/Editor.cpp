@@ -574,7 +574,11 @@ double SketchEditor::beside(Dot p, double mm) const {
 }
 void SketchEditor::offsetTap(Dot p, double mm) {
     if (m_selected.empty() || (m_way == 1 && m_add)) {
-        const int id = hit(p, mm);
+        int id = hit(p, mm);
+        if (m_sketch.point(id)) { // a point of the curve is as good as the curve
+            const Dot at = m_sketch.at(id);
+            for (const auto& c : m_sketch.curves) if (distanceTo(m_sketch, c, at) < 1e-6) { id = c.id; break; }
+        }
         if (!m_sketch.curve(id)) return;
         if (m_way == 0) m_selected = m_sketch.chain(id);
         else if (has(m_selected, id)) m_selected.erase(std::find(m_selected.begin(), m_selected.end(), id));
