@@ -1,6 +1,6 @@
 package io.github.g4uc.tabcad.kt
 
-import java.nio.ByteBuffer
+import android.graphics.Bitmap
 
 /** The C++ core; see app/src/main/cpp/jni.cpp. */
 object Native {
@@ -170,6 +170,6 @@ object Native {
     external fun glCreated(view: Long)
     external fun glResize(view: Long, width: Int, height: Int, density: Float)
     external fun glDraw(view: Long): Int
-    external fun glPicture(view: Long, width: Int, height: Int, out: ByteBuffer): Int
+    external fun glPicture(view: Long, out: Bitmap): Int
     external fun glPick(view: Long): Int
 }

@@ -273,7 +273,8 @@ private fun BoxScope.CubeAndCommand(work: Workspace, settings: Settings) {
     val scene = work.scene
     val place = remember { WindowPlace(settings) }
     val studio = work.studio
-    val tall = scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Insert || it == Kind.Rectangular } && !place.moved // it needs the whole height, so the cube goes beside it
+    val wide = LocalConfiguration.current.screenWidthDp >= 600 // not on a phone
+    val tall = wide && scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Insert || it == Kind.Rectangular } && !place.moved // it needs the whole height, so the cube goes beside it
     Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = if (tall) 302.dp else 8.dp).size(124.dp).pointerInput(Unit) {}) {
         ViewCube(scene, Modifier.align(Alignment.Center))
         IconButton("home", "Home view", scene::fit, size = 32.dp)

@@ -35,7 +35,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -500,7 +499,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
 
     fun savePicture() = makePicture { part, image ->
         val name = Library.clean(part.name).ifEmpty { "Picture" }
-        if (!withContext(Dispatchers.IO) { runCatching { library.picture(name) { image.compress(Bitmap.CompressFormat.PNG, 100, it) } }.getOrDefault(false) }) return@makePicture false
+        if (!withContext(Dispatchers.IO) { runCatching { library.picture(name) { image.compress(Bitmap.CompressFormat.PNG, 100, it) } }.getOrElse { trace("picture not saved: $it"); false } }) return@makePicture false
         part.say("Picture saved to ${Library.PICTURES}")
         true
     }
@@ -521,11 +520,10 @@ class Workspace(private val context: Context, private val settings: Settings) {
             val scale = PICTURE_SIZE.toDouble() / maxOf(view.width, view.height)
             val width = (view.width * scale).toInt()
             val height = (view.height * scale).toInt()
-            val pixels = suspendCancellableCoroutine<ByteBuffer?> { next -> view.picture(width, height) { next.resume(it) } }
-            val image = if (pixels == null) null else withContext(Dispatchers.Default) {
-                runCatching { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(pixels); setHasAlpha(s.backdrop == Studio.BACKDROPS.lastIndex) } }.getOrNull()
-            }
-            val done = image != null && use(s.part, image)
+            val image = runCatching { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) }.getOrNull()
+            val drawn = image != null && suspendCancellableCoroutine<Boolean> { next -> view.picture(image) { next.resume(it) } }
+            image?.setHasAlpha(s.backdrop == Studio.BACKDROPS.lastIndex)
+            val done = image != null && drawn && use(s.part, image)
             image?.recycle()
             s.making = false
             if (!done) { s.part.say(""); problem = "The picture could not be made." }

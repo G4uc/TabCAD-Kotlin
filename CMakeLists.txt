@@ -36,7 +36,7 @@ target_link_libraries(tabcad_core PUBLIC
 
 if(ANDROID)
   add_library(tabcad SHARED app/src/main/cpp/jni.cpp)
-  target_link_libraries(tabcad PRIVATE tabcad_core EGL log)
+  target_link_libraries(tabcad PRIVATE tabcad_core EGL jnigraphics log)
   target_link_options(tabcad PRIVATE -Wl,--exclude-libs,ALL)
 elseif(EXISTS ${CMAKE_SOURCE_DIR}/tests/CMakeLists.txt) # tests are kept out of the public repository
   enable_testing()

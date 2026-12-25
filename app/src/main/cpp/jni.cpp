@@ -3,6 +3,7 @@
 #include <EGL/egl.h>
 #include <Standard_Failure.hxx>
 #include <algorithm>
+#include <android/bitmap.h>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -590,11 +591,16 @@ FN(void, glCreated)(JNIEnv*, jobject, jlong h) { view(h).contextCreated(); }
 FN(void, glResize)(JNIEnv*, jobject, jlong h, jint w, jint height, jfloat density) { view(h).resize(w, height, density); }
 // 0: done; 1: draw again at once; 2: draw again when nothing moved for a while
 FN(jint, glDraw)(JNIEnv*, jobject, jlong h) { return jint(view(h).draw()); }
-// Fills a buffer with width * height * 4 bytes. 0: not possible, 1: call it again at once, 2: done, 3: in the background nothing can be drawn
-FN(jint, glPicture)(JNIEnv* env, jobject, jlong h, jint width, jint height, jobject buffer) {
-    auto* out = static_cast<unsigned char*>(env->GetDirectBufferAddress(buffer));
-    if (!out || width < 1 || height < 1 || env->GetDirectBufferCapacity(buffer) < jlong(width) * height * 4) return 0;
-    return eglGetCurrentContext() == EGL_NO_CONTEXT ? 3 : jint(view(h).picture(width, height, out));
+// Fills a bitmap. 0: not possible, 1: call it again at once, 2: done, 3: in the background nothing can be drawn
+FN(jint, glPicture)(JNIEnv* env, jobject, jlong h, jobject bitmap) { // straight into the bitmap: a second copy would take 12 MB and more
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT) return 3;
+    AndroidBitmapInfo about{};
+    void* out = nullptr;
+    if (AndroidBitmap_getInfo(env, bitmap, &about) != ANDROID_BITMAP_RESULT_SUCCESS || about.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || about.stride != about.width * 4) return 0;
+    if (AndroidBitmap_lockPixels(env, bitmap, &out) != ANDROID_BITMAP_RESULT_SUCCESS || !out) return 0;
+    const jint state = jint(view(h).picture(int(about.width), int(about.height), static_cast<unsigned char*>(out)));
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return state;
 }
 FN(jint, glPick)(JNIEnv*, jobject, jlong h) {
     return eglGetCurrentContext() == EGL_NO_CONTEXT ? 0 : jint(view(h).pick()); // in the background there is none
