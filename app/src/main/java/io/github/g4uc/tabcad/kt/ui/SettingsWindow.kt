@@ -33,6 +33,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.g4uc.tabcad.kt.Command
 import io.github.g4uc.tabcad.kt.Settings
+import io.github.g4uc.tabcad.kt.ToolGroup
+import io.github.g4uc.tabcad.kt.Tools
 import io.github.g4uc.tabcad.kt.Workspace
 
 @Composable
@@ -58,6 +60,8 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
                 Switch("Pen mode", "On: the pen draws and its button opens the menu, fingers move the view. Off: one finger draws in sketches, two move the view, and the menu has its own button at the bottom.", settings.penMode) { settings.penMode = it }
                 Switcher("Pen hand", listOf(false to "Right", true to "Left"), settings.leftHanded) { settings.leftHanded = it }
                 Label(if (settings.leftHanded) "To select several with the pen, hold a finger on the screen to the right of it." else "To select several with the pen, hold a finger on the screen to the left of it.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 2)
+                Title("TOOLBAR")
+                ToolbarEditor(settings)
                 Title("MENU")
                 var sketch by remember { mutableStateOf(false) }
                 Switcher("Menu for", listOf(false to "Solid", true to "Sketch"), sketch) { sketch = it }
@@ -107,6 +111,42 @@ internal fun <T> Switcher(name: String, options: List<Pair<T, String>>, now: T, 
                     Label(text, Modifier.padding(horizontal = 9.dp), color = if (lit) c.onAccent else c.text, bold = lit)
                 }
             }
+        }
+    }
+}
+
+/** What stands in the toolbar, section by section, and what is in the menu at the end of each. */
+@Composable
+private fun ToolbarEditor(settings: Settings) {
+    val c = LocalPalette.current
+    var sketch by remember { mutableStateOf(false) }
+    var opened by remember { mutableStateOf<ToolGroup?>(null) }
+    Switcher("Toolbar for", listOf(false to "Solid", true to "Sketch"), sketch) { sketch = it; opened = null }
+    Label("Choose which tools each section shows. The others are in a menu at its end.", size = 12, color = c.dim, lines = 2)
+    for (section in ToolGroup.entries) if (section.sketch == sketch) key(section) {
+        val tools = settings.tools[section] ?: section.first
+        fun change(to: Tools) { settings.tools = settings.tools + (section to to) }
+        val open = opened == section
+        Pressable({ opened = if (open) null else section }, Modifier.fillMaxWidth().padding(top = 6.dp).height(42.dp), idle = c.raised, border = c.line, hint = "Tools of ${section.title}") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Label(section.title, Modifier.weight(1f), 13, bold = true)
+                Label(if (tools.more.isEmpty()) "all shown" else "${tools.shown.size} shown, ${tools.more.size} in the menu", size = 12, color = c.dim)
+                Glyph(if (open) "up" else "down", c.dim, c.dim, 18.dp, Modifier.padding(start = 8.dp))
+            }
+        }
+        if (open) {
+            for ((i, t) in (tools.shown + tools.more).withIndex()) key(t) {
+                val on = i < tools.shown.size
+                if (i == tools.shown.size) Label("In the menu", Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp), 12, c.accent)
+                Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(t.glyph, if (on) c.text else c.dim, if (on) c.accent else c.dim, 24.dp)
+                    Label(t.title, Modifier.weight(1f).padding(start = 12.dp), 14, if (on) c.text else c.dim)
+                    IconButton("up", "Move ${t.title} up", { change(tools.moved(t, false)) }, enabled = i > 0)
+                    IconButton("down", "Move ${t.title} down", { change(tools.moved(t, true)) }, enabled = i < tools.shown.size + tools.more.size - 1 || on)
+                    Pressable({ change(tools.switched(t)) }, Modifier.width(86.dp).height(34.dp), idle = c.raised, border = c.line, hint = if (on) "Put ${t.title} into the menu" else "Show ${t.title}") { Label(if (on) "To menu" else "Show", size = 12) }
+                }
+            }
+            DialogButton("Reset ${section.title}", { change(section.first) }, Modifier.padding(top = 4.dp), enabled = tools != section.first)
         }
     }
 }

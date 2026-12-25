@@ -316,28 +316,42 @@ TopoDS_Shape wallsOf(const TopoDS_Shape& solid, const TopTools_ListOfShape& open
         BRepAlgoAPI_Cut cut;
         cut.SetArguments(one);
         cut.SetTools(tools);
-        cut.SetRunParallel(Standard_True);
-        cut.Build();
+        cut.SetCheckInverted(Standard_False); // addSolid() has turned them the right way
+        cut.Build(); // on one core: such small cuts are slower on several, which then have no time for the screen either
         if (!cut.IsDone() || cut.HasErrors()) return false;
         out = onlySolids(cut.Shape());
         return true;
     };
-    // One wall after the other: what is left gets simpler every time, and walls that no longer reach it cost nothing.
+    // Two walls that are apart from each other at a time: what is left gets simpler with every step, and walls that no
+    // longer reach it cost nothing.
     std::vector<std::pair<double, TopoDS_Shape>> order;
     for (const auto& p : parts) order.push_back({-volumeOf(p), p});
     std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     const auto boxOf = [](const TopoDS_Shape& s) { Bnd_Box b; BRepBndLib::Add(s, b, Standard_False); return b; };
+    struct Pair { TopoDS_Shape wall[2]; Bnd_Box box[2]; double size = 0; };
+    std::vector<Pair> pairs;
+    for (const auto& [size, wall] : order) {
+        Bnd_Box box = boxOf(wall);
+        box.SetGap(box.GetGap() + 1e-3);
+        auto to = std::find_if(pairs.begin(), pairs.end(), [&](const Pair& p) { return p.wall[1].IsNull() && p.box[0].IsOut(box); });
+        const int k = to == pairs.end() ? 0 : 1;
+        if (!k) to = pairs.insert(to, Pair{});
+        to->wall[k] = wall;
+        to->box[k] = box;
+        to->size += size;
+    }
     const auto stepwise = [&](TopoDS_Shape& left) {
         left = solid;
         double volume = volumeOf(solid);
-        for (const auto& [size, wall] : order) {
-            if (boxOf(left).IsOut(boxOf(wall))) continue;
-            TopTools_ListOfShape one;
-            one.Append(wall);
+        for (const auto& p : pairs) {
+            const Bnd_Box rest = boxOf(left);
+            TopTools_ListOfShape walls;
+            for (int k = 0; k < 2; ++k) if (!p.wall[k].IsNull() && !rest.IsOut(p.box[k])) walls.Append(p.wall[k]);
+            if (walls.IsEmpty()) continue;
             TopoDS_Shape next;
-            if (!minus(left, one, next)) return false;
+            if (!minus(left, walls, next)) return false;
             const double now = next.IsNull() ? 0 : volumeOf(next), little = 1e-6 * (1 + volume);
-            if (now > volume + little || now < volume + size - little) return false; // more than this wall cannot be gone
+            if (now > volume + little || now < volume + p.size - little) return false; // more than these walls cannot be gone
             left = next;
             volume = now;
             if (left.IsNull()) break;

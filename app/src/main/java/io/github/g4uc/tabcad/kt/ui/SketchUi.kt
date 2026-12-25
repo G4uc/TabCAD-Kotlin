@@ -54,44 +54,28 @@ import io.github.g4uc.tabcad.kt.Format
 import io.github.g4uc.tabcad.kt.Letters
 import io.github.g4uc.tabcad.kt.Native
 import io.github.g4uc.tabcad.kt.Scene3D
+import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.Size
 import io.github.g4uc.tabcad.kt.SketchState
 import io.github.g4uc.tabcad.kt.Words
 import io.github.g4uc.tabcad.kt.Workspace
 
-private val DRAW = listOf(Command.Freehand, Command.Line, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Slot, Command.Point, Command.Text, Command.Project)
-private val LINES = listOf(Command.Construction, Command.Centerline)
-private val MODIFY = listOf(Command.Dimension, Command.Trim, Command.Corner, Command.Mirror, Command.Delete)
-private val CONSTRAIN = Command.entries.filter { it.rule >= 0 }
-
 /** The toolbar while a sketch is open */
 @Composable
-fun SketchRibbon(work: Workspace, actions: Actions, modifier: Modifier) {
+fun SketchRibbon(work: Workspace, settings: Settings, actions: Actions, modifier: Modifier) =
+    Row(modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { Sections(true, work, settings, actions) }
+
+/** Constraints; the ones that fit the selection stand out. */
+@Composable
+fun SmallTools(tools: List<Command>, work: Workspace, actions: Actions) {
     val c = LocalPalette.current
     val possible = work.scene.possible
-    Row(modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-        Group("SELECT") { Tool(Command.Select, work, actions, 50) }
-        Divider()
-        Group("SOLID") { Tool(Command.Extrude, work, actions, 50) }
-        Divider()
-        Group("CREATE") { for (t in DRAW) Tool(t, work, actions, 48) }
-        Group("LINES") {
-            Column {
-                for (t in LINES) Pressable({ t.run(work, actions) }, Modifier.size(40.dp, 30.dp), lit = t.lit(work), hint = t.title, border = if (t.lit(work)) c.accent else Color.Transparent) { Glyph(t.glyph, c.text, c.accent, 20.dp) }
-            }
-        }
-        Divider()
-        Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions, 48) }
-        Divider()
-        Group("CONSTRAINTS") {
-            Column {
-                for (row in CONSTRAIN.chunked((CONSTRAIN.size + 1) / 2)) Row {
-                    for (t in row) { // the ones that fit the selection stand out
-                        val fits = t.rule in possible
-                        Pressable({ t.run(work, actions) }, Modifier.size(38.dp, 30.dp), lit = t.lit(work), hint = t.title, border = if (fits) c.accent else Color.Transparent) {
-                            Glyph(t.glyph, if (possible.isEmpty() || fits) c.text else c.off, if (possible.isEmpty() || fits) c.accent else c.off, 20.dp)
-                        }
-                    }
+    Column {
+        for (row in tools.chunked(((tools.size + 1) / 2).coerceAtLeast(1))) Row {
+            for (t in row) {
+                val fits = t.rule in possible
+                Pressable({ t.run(work, actions) }, Modifier.size(38.dp, 30.dp), lit = t.lit(work), hint = t.title, border = if (fits) c.accent else Color.Transparent) {
+                    Glyph(t.glyph, if (possible.isEmpty() || fits) c.text else c.off, if (possible.isEmpty() || fits) c.accent else c.off, 20.dp)
                 }
             }
         }

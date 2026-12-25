@@ -186,10 +186,15 @@ fun MenuPopup(open: Boolean, onClose: () -> Unit, content: @Composable ColumnSco
 }
 
 @Composable
-fun MenuItem(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+fun MenuItem(text: String, enabled: Boolean = true, onClick: () -> Unit) = PictureItem(text, enabled, null, onClick)
+
+/** The same with a picture in front */
+@Composable
+fun PictureItem(text: String, enabled: Boolean, glyph: String?, onClick: () -> Unit) {
     val c = LocalPalette.current
     Pressable(onClick, Modifier.fillMaxWidth().height(44.dp), enabled) {
-        Label(text, Modifier.align(Alignment.CenterStart).padding(horizontal = 14.dp), 14, if (enabled) c.text else c.off)
+        if (glyph != null) Glyph(glyph, if (enabled) c.text else c.off, if (enabled) c.accent else c.off, 22.dp, Modifier.align(Alignment.CenterStart).padding(start = 10.dp))
+        Label(text, Modifier.align(Alignment.CenterStart).padding(start = if (glyph != null) 42.dp else 14.dp, end = 14.dp), 14, if (enabled) c.text else c.off)
     }
 }
 

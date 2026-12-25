@@ -1020,12 +1020,12 @@ std::vector<Mark> SketchEditor::marks(double mm) const {
     for (const auto& r : m_regions) {
         Mark m{Mark::Area, std::find(m_areas.begin(), m_areas.end(), r.key) != m_areas.end() ? Ink::PickedArea : r.key == m_hoverArea ? Ink::HoverArea : Ink::Area, {}, {}};
         const auto add = [&](const Loop& l) {
-            const Dot start = l[0].a;
+            const size_t start = m.points.size(); // not l[0].a: while something is dragged, the curves are already somewhere else
             for (const auto& p : l) { const auto o = outline(*full().curve(p.curve), p.from, p.to); m.points.insert(m.points.end(), o.begin(), o.end()); }
-            m.points.push_back(start);
+            m.points.push_back(Dot(m.points[start]));
         };
         add(r.outer); // even-odd filling: the way to a hole and back cancels out
-        for (const auto& h : r.holes) { add(h); m.points.push_back(r.outer[0].a); }
+        for (const auto& h : r.holes) { add(h); m.points.push_back(Dot(m.points[0])); }
         (rubs && std::all_of(r.outer.begin(), r.outer.end(), [&](const Piece& p) { return byHand(*full().curve(p.curve)); }) ? rubbed : out).push_back(std::move(m));
     }
     const Dot o{};

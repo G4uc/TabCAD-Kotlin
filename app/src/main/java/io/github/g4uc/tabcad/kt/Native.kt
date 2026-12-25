@@ -79,6 +79,7 @@ object Native {
     external fun checksum(fd: Int): Long
     external fun apply(doc: Long, step: Int, spec: String, revision: Int, preview: Boolean): String?
     external fun works(doc: Long, step: Int, spec: String, revision: Int): Boolean
+    external fun shellLimits(doc: Long, step: Int): DoubleArray
     external fun endPreview(doc: Long)
     external fun edit(doc: Long, step: Int): String?
     external fun endEdit(doc: Long)
@@ -152,6 +153,7 @@ object Native {
     external fun sketchPossible(view: Long): IntArray
     external fun sketchAreas(view: Long): String
     external fun centreOf(doc: Long, areas: IntArray): Int
+    external fun darken(doc: Long): Boolean
     external fun areaIds(doc: Long, step: Int, areas: String): IntArray
     external fun idsOf(doc: Long, entry: String): IntArray
     external fun sketchHint(view: Long): String

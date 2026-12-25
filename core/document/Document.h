@@ -59,6 +59,7 @@ public:
     // Step -1 adds a new step behind the current one, others are changed.
     std::string apply(int step, const std::string& spec, int revision, bool preview);
     bool works(int step, const std::string& spec, int revision) const;
+    std::vector<double> shellLimits(int step) const; // see Operations.h
     // The bodies of another file, for the next step of the kind "insert" that has a line "offer=1".
     // `beside` is how far to the right they have to go to stand beside what is there.
     std::string offer(const std::string& data, const std::string& name, double& beside);
@@ -125,7 +126,8 @@ public:
     const std::vector<StepPtr>& steps() const { return model().steps; }
     std::vector<std::string> labels() const;
     // Ids of areas of a sketch in the view; `text` has one line for each: key, x and y of a point in it.
-    std::vector<std::uint32_t> areaIds(int step, const std::string& text) const;
+    std::vector<std::uint32_t> areaIds(int step, const std::string& text); // shows the sketch when it was hidden, until darken()
+    bool darken();
     std::uint32_t centreOf(const std::vector<std::uint32_t>& areas) const; // the only centreline in the sketch of these areas, or 0
     std::vector<std::uint32_t> idsOf(const std::string& entry) const; // what of a body or sketch of the browser can be selected in the view
     // Sizes and distances of items in the view
@@ -191,6 +193,7 @@ private:
     Offer m_offer;
     std::shared_ptr<Feature> m_draft; // the sketch that is open in the editor
     int m_draftStep = -1;
+    int m_lit = 0; // the id of a sketch that is shown although a step has used it, until the next step is made or given up
     gp_Ax3 m_draftPlane;
     std::string m_draftText;
     std::map<std::string, std::string> m_looks; // of an opened mesh, which has no timeline that could keep them

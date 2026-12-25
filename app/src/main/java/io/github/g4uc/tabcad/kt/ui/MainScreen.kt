@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,6 +55,7 @@ import io.github.g4uc.tabcad.kt.Kind
 import io.github.g4uc.tabcad.kt.Output
 import io.github.g4uc.tabcad.kt.Part
 import io.github.g4uc.tabcad.kt.Settings
+import io.github.g4uc.tabcad.kt.ToolGroup
 import io.github.g4uc.tabcad.kt.Workspace
 import io.github.g4uc.tabcad.kt.scaledDensity
 import java.io.File
@@ -91,7 +93,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
             Column(Modifier.weight(1f)) {
                 Spacer(Modifier.windowInsetsTopHeight(insets).fillMaxWidth().background(palette.bar))
                 TopBar(work, actions)
-                Ribbon(work, actions)
+                Ribbon(work, settings, actions)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val sheet = work.sheet
                     if (sheet != null) { DrawingView(work, sheet, actions.settings); return@BoxWithConstraints }
@@ -186,18 +188,11 @@ private fun Tab(part: Part, active: Boolean, onSelect: () -> Unit, onClose: () -
 }
 private val IntrinsicTab = 170.dp
 
-private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve)
-private val ALONG = listOf(Command.Sweep, Command.Loft)
-private val CREATE_MORE = listOf(Command.Box, Command.Thread)
-private val PATTERN = listOf(Command.RectangularPattern, Command.CircularPattern, Command.MirrorBody)
-private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Move)
-private val BODIES = listOf(Command.Combine, Command.SplitBody)
 private const val NARROW = 56 // so that all of the ribbon fits on a screen of 1333 dp
-private val CONSTRUCT = listOf(Command.OffsetPlane, Command.AnglePlane, Command.Midplane, Command.TangentPlane, Command.AxisAlong, Command.CrossAxis, Command.NormalAxis)
 private val OUTPUT = listOf(Command.Render, Command.Drawing, Command.Print)
 
 @Composable
-private fun Ribbon(work: Workspace, actions: Actions) {
+private fun Ribbon(work: Workspace, settings: Settings, actions: Actions) {
     val c = LocalPalette.current
     val sketching = work.scene.sketch != null
     val sheet = work.sheet
@@ -215,7 +210,7 @@ private fun Ribbon(work: Workspace, actions: Actions) {
             RenderRibbon(work, studio, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
             FinishButton("Finish Render", work::closeRender, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
         } else if (sketching) {
-            SketchRibbon(work, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
+            SketchRibbon(work, settings, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
             FinishButton("Finish Sketch", work::finishSketch, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
         } else {
             Box(Modifier.at(8.dp, 30.dp)) {
@@ -226,36 +221,33 @@ private fun Ribbon(work: Workspace, actions: Actions) {
                 MenuPopup(open, { open = false }) { for (t in OUTPUT) MenuItem(t.title, t.enabled(work)) { open = false; t.run(work, actions) } }
             }
             Row(Modifier.padding(start = 122.dp, top = 30.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                Group("CREATE") {
-                    for (t in CREATE) Tool(t, work, actions, NARROW)
-                    ToolMenu("sweep", "Sweep, Loft", ALONG, work, actions)
-                    for (t in CREATE_MORE) Tool(t, work, actions, NARROW)
-                    ToolMenu("pattern", "Pattern", PATTERN, work, actions)
-                }
-                Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-                Group("MODIFY") {
-                    for (t in MODIFY) Tool(t, work, actions, NARROW)
-                    ToolMenu("combine", "Combine, Split", BODIES, work, actions)
-                    Tool(Command.Parameters, work, actions, NARROW)
-                }
-                Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-                Group("CONSTRUCT") { ToolMenu("offsetplane", "Plane, Axis", CONSTRUCT, work, actions) }
-                Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-                Group("ASSEMBLE") { Tool(Command.InsertPart, work, actions, NARROW, "Insert"); Tool(Command.Align, work, actions, NARROW) }
-                Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-                Group("INSPECT") { Tool(Command.Measure, work, actions, NARROW); Tool(Command.Section, work, actions, NARROW, "Section") }
+                Sections(false, work, settings, actions)
             }
         }
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.line))
     }
 }
 
-/** Several commands under one button */
+/** The sections of the toolbar with what the user wants to see of them; the rest of each is in a menu at its end. */
 @Composable
-private fun ToolMenu(glyph: String, title: String, tools: List<Command>, work: Workspace, actions: Actions) = Box {
-    var open by remember { mutableStateOf(false) }
-    RibbonTool(glyph, title, { open = true }, tools.any { it.enabled(work) }, tools.any { it.lit(work) }, NARROW.dp)
-    MenuPopup(open, { open = false }) { for (t in tools) MenuItem(t.title, t.enabled(work)) { open = false; t.run(work, actions) } }
+fun Sections(sketch: Boolean, work: Workspace, settings: Settings, actions: Actions) {
+    var first = true
+    for (section in ToolGroup.entries) if (section.sketch == sketch) key(section) {
+        val tools = settings.tools[section] ?: section.first
+        if (!first) Divider()
+        first = false
+        Group(section.title) {
+            if (section.small) SmallTools(tools.shown, work, actions) else for (t in tools.shown) Tool(t, work, actions, if (sketch) 48 else NARROW, t.brief)
+            if (tools.more.isNotEmpty()) Box {
+                var open by remember { mutableStateOf(false) }
+                val lit = tools.more.any { it.lit(work) }
+                Pressable({ open = true }, Modifier.size(28.dp, 60.dp), lit = lit, hint = "More of ${section.title}", border = if (lit) LocalPalette.current.accent else Color.Transparent) {
+                    Glyph("down", LocalPalette.current.text, LocalPalette.current.accent, 18.dp)
+                }
+                MenuPopup(open, { open = false }) { for (t in tools.more) PictureItem(t.title, t.enabled(work), t.glyph) { open = false; t.run(work, actions) } }
+            }
+        }
+    }
 }
 
 @Composable

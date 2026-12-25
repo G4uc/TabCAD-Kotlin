@@ -536,8 +536,8 @@ Outcome shell(const Body& in, const std::vector<TopoDS_Face>& open, double thick
                 } catch (const Standard_Failure&) {
                 }
             }
-            if (hollow.IsNull() && plain) hollow = wallsOf(s.Current(), removed, thickness);
-            if (!good(hollow)) return failed("This thickness is not possible here. Try a smaller one.");
+            if (hollow.IsNull() && plain) if (hollow = wallsOf(s.Current(), removed, thickness); !good(hollow)) hollow = {};
+            if (hollow.IsNull()) return failed("This thickness is not possible here. Try a smaller one.");
             if (volumeOf(hollow) >= before * (1 - 1e-7)) return failed("Nothing would be hollow with this thickness. Try a smaller one.");
             for (TopExp_Explorer h(hollow, TopAbs_SOLID); h.More(); h.Next()) builder.Add(all, h.Current());
             any = true;
@@ -546,6 +546,30 @@ Outcome shell(const Body& in, const std::vector<TopoDS_Face>& open, double thick
         names.add(in);
         return {nameBody(onlySolids(all), names, in, step), {}};
     });
+}
+
+std::vector<double> shellLimits(const TopoDS_Shape& in) {
+    std::vector<double> v;
+    for (TopExp_Explorer s(in, TopAbs_SOLID); s.More(); s.Next()) {
+        std::vector<gp_Pln> planes;
+        std::vector<gp_Cylinder> rounds;
+        for (TopExp_Explorer x(s.Current(), TopAbs_FACE); x.More(); x.Next()) {
+            const BRepAdaptor_Surface f(TopoDS::Face(x.Current()), Standard_False);
+            if (f.GetType() == GeomAbs_Plane && planes.size() < 200) planes.push_back(f.Plane());
+            if (f.GetType() == GeomAbs_Cylinder && rounds.size() < 200) rounds.push_back(f.Cylinder());
+        }
+        const auto add = [&](double d) { v.push_back(d); v.push_back(d / 2); };
+        for (size_t i = 0; i < planes.size(); ++i) for (size_t k = i + 1; k < planes.size(); ++k)
+            if (planes[i].Axis().Direction().IsParallel(planes[k].Axis().Direction(), 1e-6)) add(planes[i].Distance(planes[k].Location()));
+        for (size_t i = 0; i < rounds.size(); ++i) {
+            v.push_back(rounds[i].Radius());
+            for (size_t k = i + 1; k < rounds.size(); ++k) if (rounds[i].Axis().IsCoaxial(rounds[k].Axis(), 1e-6, 1e-6)) add(std::abs(rounds[i].Radius() - rounds[k].Radius()));
+        }
+    }
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end(), [](double a, double b) { return b - a < 0.02; }), v.end());
+    v.erase(v.begin(), std::find_if(v.begin(), v.end(), [](double d) { return d > 0.02; }));
+    return v;
 }
 
 Outcome fillet(const Body& in, const std::vector<TopoDS_Edge>& edges, double radius, const std::string& step) {

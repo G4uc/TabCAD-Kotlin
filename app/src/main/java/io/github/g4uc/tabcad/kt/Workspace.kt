@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.annotation.RequiresApi
@@ -164,7 +165,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     val recent = mutableStateListOf<Recent>()
 
     private val scope = MainScope()
-    private val kernel = Executors.newSingleThreadExecutor { Thread(null, it, "kernel", 16L shl 20) }.asCoroutineDispatcher()
+    private val kernel = Executors.newSingleThreadExecutor { Thread(null, { Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 4 * Process.THREAD_PRIORITY_LESS_FAVORABLE); it.run() }, "kernel", 16L shl 20) }.asCoroutineDispatcher()
     private val sessionDir = File(context.filesDir, "session")
     private val asideDir = File(context.filesDir, "session-damaged")
     private val sessionFile = File(context.filesDir, "session.json")
@@ -647,7 +648,12 @@ class Workspace(private val context: Context, private val settings: Settings) {
         launch {
             if (!leaveSketch() || current !== part) return@launch
             val step = if (edited < 0) part.step else edited
-            start(part, kind, onKernel(part, null) { Native.areaIds(it, step, areas) }?.toList().orEmpty())
+            val (ids, after) = onKernel(part, null) { Native.areaIds(it, step, areas) to Snapshot(it) } ?: return@launch // shows a sketch that was used before
+            if (current !== part) return@launch
+            refresh(part, after)
+            scene.contentChanged()
+            trace("areas of the sketch ${ids.size}")
+            start(part, kind, ids.toList())
         }
     }
     private fun start(part: Part, kind: Kind, picked: List<Int>) {
@@ -766,9 +772,9 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (!undone) return null
         scene.select(emptyList())
         return scope.launch {
-            val after = onKernel(part, null) { Native.endPreview(it); if (f.offered) Native.withdraw(it); if (f.step >= 0) { Native.endEdit(it); Snapshot(it) } else null }
+            val after = onKernel(part, null) { Native.endPreview(it); if (f.offered) Native.withdraw(it); if (f.step >= 0) Native.endEdit(it); if (Native.darken(it) || f.step >= 0) Snapshot(it) else null }
             if (after != null) refresh(part, after)
-            if (shown === part) { if (f.step >= 0) scene.contentChanged() else scene.previewChanged(emptyList()) }
+            if (shown === part) { if (after != null) scene.contentChanged() else scene.previewChanged(emptyList()) }
         }
     }
     private fun resetPicking() = scene.pickable(if (studio != null) Native.FACES else Native.ANYTHING)
@@ -855,8 +861,21 @@ class Workspace(private val context: Context, private val settings: Settings) {
                 if (works(ids, v)) good = v else bad = v
             }
         }
+        if (f.kind == Kind.Shell) { // walls meet at a few distances only, which the body tells: much sooner than trying all sizes
+            val near = 0.01
+            val at = onKernel(part, DoubleArray(0)) { Native.shellLimits(it, f.step) }.filter { it <= asked + near / 2 }
+            var low = -1
+            var high = at.size
+            while (high - low > 1) {
+                val k = (low + high) / 2
+                if (works(ids, at[k] - near)) { low = k; good = at[k] - near } else { high = k; bad = at[k] - near }
+            }
+            if (low >= 0) preview = Preview(error, searching = true, largest = good)
+            if (low >= 0 && good + 2 * near < bad) { if (works(ids, good + 2 * near)) good += 2 * near else bad = good + 2 * near }
+        }
         // Mostly somebody enters a round number, which itself is just too much.
-        if (works(ids, bad - Limit.STEP)) good = bad - Limit.STEP
+        if (f.kind != Kind.Shell && works(ids, bad - Limit.STEP)) good = bad - Limit.STEP
+        else if (f.kind == Kind.Shell && good > 0 && bad - good < 0.0201) Unit
         else {
             closeIn(10.0)
             // Some sizes fail although larger ones are possible.
@@ -868,7 +887,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             for (grid in listOf(100.0, 1000.0)) {
                 if (grid > 100 && good >= 0.5) break // nobody needs it closer than a hundredth
                 if (good > 0) preview = Preview(error, searching = true, largest = sign * good)
-                if (bad < asked && works(ids, bad - Limit.STEP)) { good = bad - Limit.STEP; break }
+                if (f.kind != Kind.Shell && bad < asked && works(ids, bad - Limit.STEP)) { good = bad - Limit.STEP; break }
                 closeIn(grid)
             }
         }

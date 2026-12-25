@@ -9,7 +9,7 @@ enum class Place { Model, Sketch, Both }
  * Everything the marking menus and the toolbars can hold. The names are stored in the settings, so they must not
  * change. [tool] and [rule] are the numbers of SketchTool and Rule in C++.
  */
-enum class Command(val title: String, val glyph: String, val place: Place = Place.Model, val kind: Kind? = null, val tool: Int = -1, val rule: Int = -1) {
+enum class Command(val title: String, val glyph: String, val place: Place = Place.Model, val kind: Kind? = null, val tool: Int = -1, val rule: Int = -1, val brief: String = title) {
     None("Empty", "", Place.Both),
     Sketch("Create Sketch", "sketch", kind = Kind.Sketch),
     Extrude("Extrude", "extrude", kind = Kind.Extrude),
@@ -22,22 +22,22 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     Shell("Shell", "shell", kind = Kind.Shell),
     Move("Move", "move", kind = Kind.Move),
     Thread("Thread", "thread", kind = Kind.Thread),
-    RectangularPattern("Rectangular Pattern", "pattern", kind = Kind.Rectangular),
-    CircularPattern("Circular Pattern", "circular", kind = Kind.Circular),
+    RectangularPattern("Rectangular Pattern", "pattern", kind = Kind.Rectangular, brief = "Pattern"),
+    CircularPattern("Circular Pattern", "circular", kind = Kind.Circular, brief = "Circular"),
     MirrorBody("Mirror", "mirror", kind = Kind.Mirror),
     Combine("Combine", "combine", kind = Kind.Combine),
-    SplitBody("Split Body", "split", kind = Kind.Split),
-    OffsetPlane("Offset Plane", "offsetplane", kind = Kind.OffsetPlane),
-    AnglePlane("Plane at Angle", "angleplane", kind = Kind.AnglePlane),
+    SplitBody("Split Body", "split", kind = Kind.Split, brief = "Split"),
+    OffsetPlane("Offset Plane", "offsetplane", kind = Kind.OffsetPlane, brief = "Plane"),
+    AnglePlane("Plane at Angle", "angleplane", kind = Kind.AnglePlane, brief = "At Angle"),
     Midplane("Midplane", "midplane", kind = Kind.Midplane),
-    TangentPlane("Tangent Plane", "tangentplane", kind = Kind.TangentPlane),
-    AxisAlong("Axis Along Edge or Cylinder", "axis", kind = Kind.Axis),
-    CrossAxis("Axis of Two Planes", "crossaxis", kind = Kind.CrossAxis),
-    NormalAxis("Upright Axis on a Face", "normalaxis", kind = Kind.NormalAxis),
-    InsertPart("Insert Part", "insert", kind = Kind.Insert),
+    TangentPlane("Tangent Plane", "tangentplane", kind = Kind.TangentPlane, brief = "Tangent"),
+    AxisAlong("Axis Along Edge or Cylinder", "axis", kind = Kind.Axis, brief = "Axis"),
+    CrossAxis("Axis of Two Planes", "crossaxis", kind = Kind.CrossAxis, brief = "Cross Axis"),
+    NormalAxis("Upright Axis on a Face", "normalaxis", kind = Kind.NormalAxis, brief = "Upright"),
+    InsertPart("Insert Part", "insert", kind = Kind.Insert, brief = "Insert"),
     Align("Align", "align", kind = Kind.Align),
     Measure("Measure", "measure"),
-    Section("Section Analysis", "section", Place.Both),
+    Section("Section Analysis", "section", Place.Both, brief = "Section"),
     Parameters("Parameters", "fx"),
     Render("Render", "render"),
     Drawing("Drawing", "drawing"),
@@ -94,7 +94,7 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     fun enabled(work: Workspace): Boolean {
         val part = work.current ?: return this == NewFile || this == Open
         val sketch = work.scene.sketch
-        if (sketch != null && (this == Extrude || this == Revolve)) return !part.busy && sketch.pickedAreas > 0 // it finishes the sketch
+        if (sketch != null && (this == Extrude || this == Revolve || this == Sweep || this == Loft)) return !part.busy && sketch.pickedAreas > 0 // it finishes the sketch
         if (!fits(sketch != null) || work.sheet != null && this !in ON_PAPER || work.studio != null && this !in IN_STUDIO) return false
         return when (this) {
             None -> false

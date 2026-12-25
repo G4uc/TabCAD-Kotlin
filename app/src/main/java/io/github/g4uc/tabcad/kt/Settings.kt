@@ -38,6 +38,9 @@ class Settings(context: Context) {
     /** The same for an open sketch */
     var sketchMenu by saved(readMenu(store.getString("sketchMenu", null), DEFAULT_SKETCH_MENU)) { list -> putString("sketchMenu", list.joinToString(",") { it.name }) }
 
+    /** What stands in the toolbar, for every section of it */
+    var tools by saved(ToolGroup.entries.associateWith { Tools.read(store.getString("tools${it.name}", null), it) }) { all -> for ((section, t) in all) if (t == section.first) remove("tools${section.name}") else putString("tools${section.name}", t.text()) }
+
     private fun readMenu(text: String?, first: List<Command>): List<Command> {
         val names = text?.split(',') ?: return first
         return List(DEFAULT_MENU.size) { i -> Command.entries.firstOrNull { it.name == names.getOrNull(i) } ?: Command.None }

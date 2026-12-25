@@ -183,6 +183,7 @@ private class Icon {
             }
             "moon" -> { ink.arc(12f, 12f, 8f, -63f, 216f, true); ink.quadraticTo(15f, 15f, 15.6f, 4.9f) }
             "down" -> line(7f, 10f, 12f, 15f, 17f, 10f)
+            "up" -> line(7f, 14f, 12f, 9f, 17f, 14f)
             "right" -> line(10f, 7f, 15f, 12f, 10f, 17f)
         }
     }

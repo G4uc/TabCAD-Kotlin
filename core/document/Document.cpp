@@ -105,6 +105,7 @@ bool Document::visible(int step) const {
     const auto& s = *steps()[size_t(step)];
     if (s.isConstruction()) return s.stands() && s.feature->value("visible") != "0";
     if (!s.sketch) return false;
+    if (s.feature->id == m_lit) return true;
     if (const std::string v = s.feature->value("visible"); !v.empty()) return v == "1";
     for (size_t i = size_t(step) + 1; i < base(); ++i) if (model().uses(i, s.feature->id)) return false; // used: out of the way
     return true;
@@ -487,9 +488,13 @@ Measured Document::measured(const std::vector<std::uint32_t>& ids, int revision)
     return measure(items);
 }
 
-std::vector<std::uint32_t> Document::areaIds(int step, const std::string& text) const {
+std::vector<std::uint32_t> Document::areaIds(int step, const std::string& text) {
     std::vector<std::uint32_t> ids;
     if (meshOnly() || step < 1 || step >= int(steps().size())) return ids;
+    if (!visible(step)) { // hidden, because an earlier step was made from it; now the next one is
+        m_lit = steps()[size_t(step)]->feature->id;
+        refresh();
+    }
     std::istringstream in(text);
     std::string key;
     double x, y;
@@ -771,6 +776,16 @@ bool Document::works(int step, const std::string& spec, int revision) const {
     std::shared_ptr<Feature> f;
     return feature(step, spec, revision, f).empty() && model().compute(f, step < 0 ? base() : size_t(step)).error.empty();
 }
+std::vector<double> Document::shellLimits(int step) const {
+    const size_t count = step < 0 ? base() : size_t(step);
+    return count ? tabcad::shellLimits(model().steps[count - 1]->body.shape) : std::vector<double>();
+}
+bool Document::darken() {
+    if (!m_lit) return false;
+    m_lit = 0;
+    refresh();
+    return true;
+}
 void Document::endPreview() {
     m_scene->setPreview(nullptr);
     m_last = {};
@@ -794,6 +809,7 @@ void Document::commit(State state) {
     refresh();
 }
 void Document::record(State state) {
+    m_lit = 0;
     m_history.resize(m_now + 1);
     m_history.push_back(std::move(state));
     if (m_history.size() > kMaxHistory) m_history.erase(m_history.begin());

@@ -190,6 +190,13 @@ FN(jboolean, works)(JNIEnv* env, jobject, jlong h, jint step, jstring spec, jint
     guarded([&] { ok = doc(h).works(step, s, revision); return std::string(); });
     return ok;
 }
+FN(jdoubleArray, shellLimits)(JNIEnv* env, jobject, jlong h, jint step) {
+    std::vector<double> v;
+    guarded([&] { v = doc(h).shellLimits(step); return std::string(); });
+    jdoubleArray a = env->NewDoubleArray(jsize(v.size()));
+    if (a) env->SetDoubleArrayRegion(a, 0, jsize(v.size()), v.data());
+    return a;
+}
 FN(void, endPreview)(JNIEnv*, jobject, jlong h) { doc(h).endPreview(); }
 FN(jstring, edit)(JNIEnv* env, jobject, jlong h, jint step) { return message(env, guarded([&] { return doc(h).edit(step); })); }
 FN(void, endEdit)(JNIEnv*, jobject, jlong h) { guarded([&] { doc(h).endEdit(); return std::string(); }); }
@@ -506,6 +513,11 @@ FN(jstring, sketchAreas)(JNIEnv* env, jobject, jlong h) {
     return text(env, all);
 }
 FN(jint, centreOf)(JNIEnv* env, jobject, jlong h, jintArray areas) { return jint(doc(h).centreOf(idList(env, areas))); }
+FN(jboolean, darken)(JNIEnv*, jobject, jlong h) {
+    bool was = false;
+    guarded([&] { was = doc(h).darken(); return std::string(); });
+    return was;
+}
 FN(jintArray, areaIds)(JNIEnv* env, jobject, jlong h, jint step, jstring areas) { return ints(env, doc(h).areaIds(step, str(env, areas))); }
 // The items of the view that belong to an entry of the browser
 FN(jintArray, idsOf)(JNIEnv* env, jobject, jlong h, jstring entry) { return ints(env, doc(h).idsOf(str(env, entry))); }

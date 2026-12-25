@@ -32,6 +32,8 @@ Outcome revolve(const Body& in, const std::vector<ProfileFace>& profiles, const 
 Outcome sweepAlong(const Body& in, const std::vector<ProfileFace>& profiles, const std::vector<TopoDS_Edge>& path, Combine how, const std::string& step);
 Outcome loft(const Body& in, const std::vector<ProfileFace>& profiles, bool ruled, Combine how, const std::string& step);
 Outcome shell(const Body& in, const std::vector<TopoDS_Face>& open, double thickness, const std::string& step);
+// Where a shell can get impossible: at the distances between parallel faces and at half of them, and at radii. In order.
+std::vector<double> shellLimits(const TopoDS_Shape& in);
 Outcome fillet(const Body& in, const std::vector<TopoDS_Edge>& edges, double radius, const std::string& step);
 Outcome chamfer(const Body& in, const std::vector<TopoDS_Edge>& edges, double distance, const std::string& step);
 
