@@ -59,6 +59,10 @@ public:
     // Step -1 adds a new step behind the current one, others are changed.
     std::string apply(int step, const std::string& spec, int revision, bool preview);
     bool works(int step, const std::string& spec, int revision) const;
+    // The bodies of another file, for the next step of the kind "insert" that has a line "offer=1".
+    // `beside` is how far to the right they have to go to stand beside what is there.
+    std::string offer(const std::string& data, const std::string& name, double& beside);
+    void withdraw() { m_offer = {}; }
     void endPreview();
     // While a step is edited, the view shows the part as it was before that step.
     std::string edit(int step);
@@ -162,6 +166,8 @@ private:
     std::uint32_t idOf(const Item& item) const;
     TopoDS_Shape shapeOf(std::uint32_t id) const; // null when there is none
     State changed(int step, StepPtr next) const; // the part with this step added or replaced
+    void nameParts(State& s, const Step& inserted) const; // a new step: its bodies get the names and paints of the other file
+    void withComponent(Feature& f) const; // the bodies that an aligned part takes with it
     void commit(State state);
     void record(State state);
     std::string travel(int by);
@@ -181,6 +187,8 @@ private:
     std::vector<Item> m_areas, m_curves, m_planes; // of the sketches and the construction in the view, by id
     std::vector<gp_Pnt> m_points;
     Result m_last; // of the last command, so that OK after a preview costs nothing
+    struct Offer { std::shared_ptr<const Body> body; std::string name; std::vector<std::pair<std::string, std::string>> looks; }; // names and paints
+    Offer m_offer;
     std::shared_ptr<Feature> m_draft; // the sketch that is open in the editor
     int m_draftStep = -1;
     gp_Ax3 m_draftPlane;

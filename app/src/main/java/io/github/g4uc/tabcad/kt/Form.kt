@@ -73,6 +73,20 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
         Size("turny", "Y Angle", "0", 15.0, "°", flips = true),
         Size("turnz", "Z Angle", "0", 15.0, "°", flips = true),
         Choice("copy", "Result", listOf("0" to "Move", "1" to "Create Copy")))),
+    Insert("insert", "Insert Part", "insert", emptyList(), listOf(
+        Size("x", "X Distance", "0", 1.0, flips = true),
+        Size("y", "Y Distance", "0", 1.0, flips = true),
+        Size("z", "Z Distance", "0", 1.0, flips = true),
+        Size("turnx", "X Angle", "0", 15.0, "°", flips = true),
+        Size("turny", "Y Angle", "0", 15.0, "°", flips = true),
+        Size("turnz", "Z Angle", "0", 15.0, "°", flips = true))),
+    Align("align", "Align", "align", listOf(
+        Role("from", "Moves", "On the part that moves", Native.FACES or Native.EDGES),
+        Role("to", "Goes To", "Where it should go", Native.FACES or Native.EDGES or Native.PLANES or Native.CURVES, PLANES)), listOf(
+        Choice("fit", "Position", listOf("centre" to "Centers Meet", "touch" to "Only Touch")),
+        Choice("flip", "Side", listOf("0" to "Facing", "1" to "Turned Over")),
+        Size("offset", "Offset", "0", 1.0, flips = true),
+        Size("angle", "Angle", "0", 15.0, "°", flips = true))),
     Thread("thread", "Thread", "thread", listOf(Role("face", "Face", "Select a round face", Native.FACES)), listOf(
         Choice("size", "Size", THREADS),
         Choice("pitch", "Pitch", PITCHES),
@@ -108,15 +122,15 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
     NormalAxis("normalaxis", "Upright Axis", "normalaxis", listOf(flat("plane", "Face", "A flat face or plane")), emptyList());
 
     /** Has arrows in the view that change its sizes */
-    val pulls get() = this == Extrude || this == Move || this == Rectangular || this == OffsetPlane
+    val pulls get() = this == Extrude || this == Move || this == Rectangular || this == OffsetPlane || this == Insert || this == Align
     /** Makes a plane or an axis, no body. */
     val constructs get() = this in OffsetPlane..NormalAxis
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } }
 }
 
-/** What is entered in the window of a command. [step] is the one that is edited, or -1 for a new one. */
-class Form(val kind: Kind, val step: Int = -1) {
+/** What is entered in the window of a command. [step] is the one that is edited, or -1 for a new one. [offered]: it takes the part that Native.offer() read. */
+class Form(val kind: Kind, val step: Int = -1, val offered: Boolean = false) {
     val values = mutableStateMapOf<String, String>().apply { for (f in kind.fields) put(f.key, f.first) }
     /** Ids of the view or names, by role. */
     val picks = mutableStateMapOf<String, List<String>>()
@@ -130,6 +144,7 @@ class Form(val kind: Kind, val step: Int = -1) {
         append("kind=").append(kind.id).append('\n')
         for (f in kind.fields) append(f.key).append('=').append(if (with?.first == f.key) with.second else clean(f, values[f.key] ?: f.first)).append('\n')
         for (r in kind.roles) append('@').append(r.key).append('=').append(if (only?.first == r.key) only.second else picks[r.key].orEmpty().joinToString(" ")).append('\n')
+        if (offered) append("offer=1\n")
     }
     private fun clean(f: Field, text: String) = if (f is Size) text.replace('\n', ' ').trim() else text
 

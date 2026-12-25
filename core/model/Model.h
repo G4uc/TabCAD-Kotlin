@@ -20,12 +20,14 @@ struct Projection { int id = 0; Item edge; }; // the curve or point of the sketc
 struct Feature {
     int id = 0;
     std::string kind; // new body box sketch extrude revolve sweep loft shell fillet chamfer move thread mirror rectangular circular combine split
+                      // insert align
                       // offsetplane angleplane midplane tangentplane axis crossaxis normalaxis
     std::map<std::string, std::string> values; // expressions and choices
     std::vector<Item> items;
     bool suppressed = false;
     Sketch sketch;
     std::vector<Projection> projections;
+    std::shared_ptr<const Body> part; // insert: the bodies as they were in the other file
 
     std::string value(const std::string& key, const std::string& other = {}) const { const auto v = values.find(key); return v == values.end() ? other : v->second; }
     std::vector<const Item*> with(const std::string& role) const;

@@ -63,6 +63,7 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 - Parameters such as `width / 2 + 3 mm`, usable in every value
 - Timeline: edit, suppress, delete or insert steps
 - Construction planes (offset, at an angle, in the middle, tangent) and axes, for sketches, mirrors and patterns
+- Assemblies: insert parts from other files and align them by their faces, edges and holes; a changed part can be replaced
 - Several bodies, with folders and components in the browser
 - Measure, and a section analysis that looks inside
 
@@ -95,7 +96,7 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 
 ## Not there yet
 
-Assemblies and support for older Android versions are planned next. Ideas and problems are
+Joints that move, and support for older Android versions, are planned. Ideas and problems are
 welcome in the [issues](https://github.com/G4uc/TabCAD-Kotlin/issues); please add the version,
 which stands at the bottom of the settings.
 

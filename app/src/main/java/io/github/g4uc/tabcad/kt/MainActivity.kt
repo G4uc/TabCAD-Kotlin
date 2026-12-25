@@ -41,7 +41,12 @@ class MainActivity : ComponentActivity(), Actions {
     private var closeAfterSave = false
 
     // Every picker has its own answer, so a cancelled one can never do another one's work.
-    private val openPicker = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) work.open(uri) }
+    private val openPicker = registerForActivityResult(OpenDocument()) { uri ->
+        val window = inserting
+        inserting = null
+        if (uri != null) if (window != null) work.insert(uri, window.step) else work.open(uri)
+    }
+    private var inserting: FileWindow? = null // what the picker was opened for
     private val savePicker = registerForActivityResult(CreateDocument(FILE_TYPE)) { uri -> saved(uri) }
     private var output = Output.ThreeMf
     private var quality = 1
@@ -126,7 +131,7 @@ class MainActivity : ComponentActivity(), Actions {
         val part = window.part
         val kind = window.output
         when {
-            part == null -> openPicker.launch(arrayOf("*/*"))
+            part == null -> { inserting = window.takeIf { it.inserts }; openPicker.launch(arrayOf("*/*")) }
             kind == null -> { closeAfterSave = window.thenClose; savePicker.launch(name) }
             else -> { output = kind; quality = window.quality; exportPicker.launch(name) }
         }

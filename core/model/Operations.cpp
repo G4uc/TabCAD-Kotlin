@@ -53,7 +53,10 @@
 #include <gp_Ax3.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Cylinder.hxx>
+#include <gp_Cone.hxx>
+#include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Torus.hxx>
 #include <map>
 
 namespace tabcad {
@@ -604,6 +607,25 @@ Body replaced(const Body& in, const std::vector<std::string>& gone, const Body& 
     for (int i = 1; i <= faces.Extent(); ++i) { const auto* n = known.find(faces(i)); out.names.push_back(n ? *n : "0:?"); }
     return out;
 }
+Body only(const Body& in, const std::vector<std::string>& keys);
+gp_Trsf turned(const gp_Pnt& around, const gp_Vec& degrees) {
+    gp_Trsf x, y, z;
+    x.SetRotation(gp_Ax1(around, gp::DX()), degrees.X() * kPi / 180);
+    y.SetRotation(gp_Ax1(around, gp::DY()), degrees.Y() * kPi / 180);
+    z.SetRotation(gp_Ax1(around, gp::DZ()), degrees.Z() * kPi / 180);
+    return z * y * x;
+}
+gp_Trsf shifted(const gp_Vec& by) { gp_Trsf t; t.SetTranslation(by); return t; }
+// The same geometry at another place: nothing to check or to cut into triangles again. New names when it is a copy.
+Body placed(const Body& of, const gp_Trsf& where, bool copy, const std::string& step) {
+    BRepBuilderAPI_Transform moved(of.shape, where, Standard_False);
+    if (moved.Shape().IsNull()) return {};
+    FaceNames names;
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(of.shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) names.set(moved.ModifiedShape(faces(i)), copy ? step + ":" + shortened(of.names[size_t(i - 1)]) : of.names[size_t(i - 1)]);
+    return nameBody(onlySolids(moved.Shape()), names, {}, step);
+}
 Body only(const Body& in, const std::vector<std::string>& keys) {
     std::vector<std::string> others;
     for (const auto& k : bodyKeys(in)) if (std::find(keys.begin(), keys.end(), k) == keys.end()) others.push_back(k);
@@ -693,9 +715,10 @@ Body threaded(const Body& notch, const ThreadSides& sides, const gp_Ax2& place, 
 }
 } // namespace
 
-gp_Pnt middleOf(const Body& in, const std::vector<TopoDS_Face>& of) {
+gp_Pnt middleOf(const Body& in, const std::vector<TopoDS_Face>& of) { return middleOf(only(in, owners(in, of)).shape); }
+gp_Pnt middleOf(const TopoDS_Shape& shape) {
     Bnd_Box box;
-    BRepBndLib::AddOptimal(only(in, owners(in, of)).shape, box, Standard_False, Standard_False);
+    if (!shape.IsNull()) BRepBndLib::AddOptimal(shape, box, Standard_False, Standard_False);
     if (box.IsVoid()) return {};
     const gp_Pnt a = box.CornerMin(), b = box.CornerMax();
     return gp_Pnt((a.X() + b.X()) / 2, (a.Y() + b.Y()) / 2, (a.Z() + b.Z()) / 2);
@@ -707,22 +730,95 @@ Outcome move(const Body& in, const std::vector<TopoDS_Face>& of, const gp_Vec& b
         const auto keys = owners(in, of);
         const Body moving = only(in, keys);
         if (moving.empty()) return failed("Select a body first.");
-        const gp_Pnt centre = middleOf(in, of);
-        gp_Trsf t, x, y, z;
-        x.SetRotation(gp_Ax1(centre, gp::DX()), turn.X() * kPi / 180);
-        y.SetRotation(gp_Ax1(centre, gp::DY()), turn.Y() * kPi / 180);
-        z.SetRotation(gp_Ax1(centre, gp::DZ()), turn.Z() * kPi / 180);
-        t.SetTranslation(by);
-        BRepBuilderAPI_Transform moved(moving.shape, t * z * y * x, Standard_False); // the same geometry at another place: nothing to check or to cut into triangles again
-        FaceNames names;
-        TopTools_IndexedMapOfShape faces;
-        TopExp::MapShapes(moving.shape, TopAbs_FACE, faces);
-        for (int i = 1; i <= faces.Extent(); ++i) names.set(moved.ModifiedShape(faces(i)), copy ? step + ":" + shortened(moving.names[size_t(i - 1)]) : moving.names[size_t(i - 1)]);
-        if (moved.Shape().IsNull()) return failed("This body cannot be moved.");
-        const Body there = nameBody(onlySolids(moved.Shape()), names, {}, step);
+        const Body there = placed(moving, shifted(by) * turned(middleOf(moving.shape), turn), copy, step);
+        if (there.empty()) return failed("This body cannot be moved.");
         return {copy ? together(in, there) : replaced(in, keys, there), {}};
     });
 }
+Outcome insertPart(const Body& in, const Body& part, const gp_Vec& by, const gp_Vec& turn, const std::string& step) {
+    const char* sorry = "This part cannot be inserted.";
+    return guarded(sorry, [&]() -> Outcome {
+        const Body there = placed(part, shifted(by) * turned(middleOf(part.shape), turn), true, step);
+        return there.empty() ? failed(sorry) : Outcome{together(in, there), {}};
+    });
+}
+
+// ---- putting parts together ------------------------------------------------------------
+
+std::vector<std::string> bodiesAt(const Body& in, const TopoDS_Shape& picked) {
+    std::vector<std::string> keys, all = bodyKeys(in);
+    TopTools_IndexedMapOfShape solids;
+    if (!in.empty()) TopExp::MapShapes(in.shape, TopAbs_SOLID, solids);
+    for (int i = 1; i <= solids.Extent(); ++i) {
+        TopTools_IndexedMapOfShape its;
+        TopExp::MapShapes(solids(i), picked.ShapeType(), its);
+        if (its.Contains(picked)) keys.push_back(all[size_t(i - 1)]);
+    }
+    return keys;
+}
+bool seatOn(const Body& body, const TopoDS_Shape& picked, Seat& seat) {
+    if (picked.ShapeType() == TopAbs_FACE) {
+        const TopoDS_Face& face = TopoDS::Face(picked);
+        if (ProfileFace p; profileFace(body, face, p)) { // the middle of the box around it, as it lies: a hole in it changes nothing
+            const gp_Ax3 plane = gp_Ax3(gp_Pnt(), p.up);
+            gp_Trsf flat;
+            flat.SetTransformation(plane, gp_Ax3());
+            Bnd_Box box;
+            BRepBndLib::AddOptimal(BRepBuilderAPI_Transform(face, flat, Standard_False).Shape(), box, Standard_False, Standard_False);
+            if (box.IsVoid()) return false;
+            const gp_Pnt a = box.CornerMin(), b = box.CornerMax();
+            seat = {gp_Pnt((a.X() + b.X()) / 2, (a.Y() + b.Y()) / 2, (a.Z() + b.Z()) / 2).Transformed(flat.Inverted()), p.up, false, true};
+            return true;
+        }
+        const BRepAdaptor_Surface s(face);
+        const auto type = s.GetType();
+        gp_Ax1 axis;
+        if (type == GeomAbs_Cylinder) axis = s.Cylinder().Axis();
+        else if (type == GeomAbs_Cone) axis = s.Cone().Axis();
+        else if (type == GeomAbs_Torus) axis = s.Torus().Axis();
+        else if (type == GeomAbs_SurfaceOfRevolution) axis = s.AxeOfRevolution();
+        else return false;
+        const gp_Vec way(axis.Direction());
+        seat = {axis.Location().Translated(way * gp_Vec(axis.Location(), middleOf(face)).Dot(way)), axis.Direction(), true, false};
+        return true;
+    }
+    if (picked.ShapeType() != TopAbs_EDGE) return false;
+    const BRepAdaptor_Curve c(TopoDS::Edge(picked));
+    if (c.GetType() == GeomAbs_Line) {
+        seat = {c.Value((c.FirstParameter() + c.LastParameter()) / 2), c.Line().Direction(), true, false};
+        return true;
+    }
+    if (c.GetType() != GeomAbs_Circle) return false;
+    seat = {c.Circle().Location(), c.Circle().Axis().Direction(), false, false};
+    TopTools_IndexedDataMapOfShapeListOfShape around;
+    if (!body.empty()) TopExp::MapShapesAndAncestors(body.shape, TopAbs_EDGE, TopAbs_FACE, around);
+    if (around.Contains(picked)) for (const auto& f : around.FindFromKey(picked)) // the end of a pin or the rim of a hole: up is out of the flat face
+        if (ProfileFace p; profileFace(body, TopoDS::Face(f), p) && p.up.IsParallel(seat.up, 1e-6)) { seat.up = p.up; seat.out = true; }
+    return true;
+}
+Outcome align(const Body& in, const std::vector<TopoDS_Face>& of, const Seat& from, const Seat& to, const Fit& fit, const std::string& step) {
+    const char* sorry = "This body cannot be moved.";
+    return guarded(sorry, [&]() -> Outcome {
+        const auto keys = owners(in, of);
+        const Body moving = only(in, keys);
+        if (moving.empty()) return failed("Select a body first.");
+        // Faces look at each other. Axes have no front: the part is turned as little as possible.
+        const bool against = from.out && to.out ? true : from.up.Dot(to.up) < 0;
+        const gp_Dir aim = against != fit.flip ? to.up.Reversed() : to.up;
+        gp_Trsf turn, spin;
+        if (from.up.IsOpposite(aim, 1e-9)) turn.SetRotation(gp_Ax1(from.at, std::abs(aim.Z()) < 0.9 ? gp_Dir(gp_Vec(gp::DZ()) - gp_Vec(aim) * aim.Z()) : gp_Dir(gp_Vec(gp::DX()) - gp_Vec(aim) * aim.X())), kPi); // over, but standing if it can
+        else if (!from.up.IsEqual(aim, 1e-12)) turn.SetRotation(gp_Ax1(from.at, from.up.Crossed(aim)), from.up.Angle(aim));
+        spin.SetRotation(gp_Ax1(from.at, to.up), fit.angle * kPi / 180);
+        const gp_Vec up(to.up);
+        const double along = gp_Vec(to.at, from.at).Dot(up);
+        gp_Pnt there = to.at.Translated(up * fit.offset);
+        if (from.line || to.line) there.Translate(up * along);              // it stays where it is along the axis
+        else if (fit.touch) there = from.at.Translated(up * (fit.offset - along)); // and here beside it
+        const Body put = placed(moving, shifted(gp_Vec(from.at, there)) * spin * turn, false, step);
+        return put.empty() ? failed(sorry) : Outcome{replaced(in, keys, put), {}};
+    });
+}
+
 Outcome repeat(const Body& in, const std::vector<TopoDS_Face>& of, const std::vector<gp_Trsf>& places, bool join, const std::string& step) {
     const char* sorry = "The copies cannot be made.";
     if (in.empty() || of.empty()) return failed("Select a body first.");

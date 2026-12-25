@@ -95,6 +95,8 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
                     preview.failed -> Label(preview.error.orEmpty(), note, 12, c.warning, lines = 4)
                     form.kind == Kind.Sketch && form.step < 0 -> Label("Set the offset first when the sketch should lie above the plane.", note, 11, c.dim, lines = 3)
                     form.kind == Kind.Move -> Label("Pull an arrow or enter the distances. A face stands for its whole body.", note, 11, c.dim, lines = 3)
+                    form.kind == Kind.Insert -> Label("Pull an arrow, or press OK and use Align to put it in its place.", note, 11, c.dim, lines = 3)
+                    form.kind == Kind.Align -> Label("Flat faces go against each other, round faces and edges into one line. A component moves as a whole.", note, 11, c.dim, lines = 3)
                     form.kind == Kind.Rectangular && form.picks["axis2"].isNullOrEmpty() -> Label("Direction 2 is square to the first one unless you select another.", note, 11, c.dim, lines = 2)
                     form.kind == Kind.Split -> Label("A line of a sketch cuts straight through, upright on its sketch.", note, 11, c.dim, lines = 2)
                     form.kind == Kind.Thread -> Label("Standard fits ordinary bolts and nuts. For printing use a clearance of 0.1 to 0.2 mm.", note, 11, c.dim, lines = 3)

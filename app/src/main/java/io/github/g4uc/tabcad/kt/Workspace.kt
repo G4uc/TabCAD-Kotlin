@@ -93,8 +93,8 @@ class FreePen {
     var erases by mutableStateOf(false)
     var joins by mutableStateOf(true)
 }
-/** The window for files: opens one, or saves [part] with this [output] (null = the part itself). */
-class FileWindow(val part: Part?, val output: Output? = null, val quality: Int = 1, val thenClose: Boolean = false, val name: String = part?.name.orEmpty()) {
+/** The window for files: opens one, puts one into the part in view ([inserts], in place of the one of a [step]), or saves [part] with this [output] (null = the part itself). */
+class FileWindow(val part: Part?, val output: Output? = null, val quality: Int = 1, val thenClose: Boolean = false, val name: String = part?.name.orEmpty(), val inserts: Boolean = false, val step: Int = -1) {
     val saves get() = part != null
     val extension get() = output?.extension ?: PART_EXTENSION
 }
@@ -361,7 +361,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
                 role == null -> emptyList()
                 item.kind == "sketch" -> if (role.kinds and Native.AREAS != 0) ids.filter { it and Native.AREA_BIT != 0 } else if (role.key == "path") ids.filter { it and Native.CURVE_BIT != 0 } else emptyList()
                 item.kind == "plane" -> if (role.kinds and Native.PLANES != 0) ids else emptyList()
-                item.kind == "axis" -> if (role.key.startsWith("axis")) ids else emptyList()
+                item.kind == "axis" -> if (role.key.startsWith("axis") || role.key == "to") ids else emptyList()
                 role.key in WHOLE_BODIES -> ids
                 else -> emptyList() // it wants one face or line
             }
@@ -659,13 +659,13 @@ class Workspace(private val context: Context, private val settings: Settings) {
             if (fitting.isEmpty() && role.key == "body" && part.browser.count { it.kind == "body" } == 1) fitting = listOf(1) // any face stands for the only body
             next.picks[role.key] = fitting.map(Int::toString)
             val other = kind.roles.getOrNull(1)
-            if (fitting.size == 2 && other?.key == "plane2") { next.picks[role.key] = listOf("${fitting[0]}"); next.picks[other.key] = listOf("${fitting[1]}") }
+            if (fitting.size == 2 && (other?.key == "plane2" || other?.key == "to")) { next.picks[role.key] = listOf("${fitting[0]}"); next.picks[other.key] = listOf("${fitting[1]}") }
         }
         open(next)
         if (kind == Kind.Sketch) beginIfPicked() else advance()
     }
     /** Opens the window of a step; the view shows the part as it was before that step. */
-    fun editStep(step: Int) {
+    fun editStep(step: Int, offered: Boolean = false) {
         val part = current ?: return
         val kind = Kind.of(part.steps.getOrNull(step)?.kind ?: return) ?: return
         if (!part.canEdit || sketch != null || studio != null) return
@@ -679,7 +679,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             refresh(part, after)
             if (current !== part) { onKernel(part, Unit) { Native.endEdit(it) }; return@launch }
             scene.contentChanged()
-            open(Form(kind, step).apply { read(answer.second) })
+            open(Form(kind, step, offered).apply { read(answer.second) })
         }
     }
     private fun open(next: Form) {
@@ -766,7 +766,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (!undone) return null
         scene.select(emptyList())
         return scope.launch {
-            val after = onKernel(part, null) { Native.endPreview(it); if (f.step >= 0) { Native.endEdit(it); Snapshot(it) } else null }
+            val after = onKernel(part, null) { Native.endPreview(it); if (f.offered) Native.withdraw(it); if (f.step >= 0) { Native.endEdit(it); Snapshot(it) } else null }
             if (after != null) refresh(part, after)
             if (shown === part) { if (f.step >= 0) scene.contentChanged() else scene.previewChanged(emptyList()) }
         }
@@ -1017,6 +1017,29 @@ class Workspace(private val context: Context, private val settings: Settings) {
         select(part)
         if (part.isMesh) problem = "$name can be viewed, rendered and exported, but not edited. $note"
         if (kept || !lent) remember(uri, name)
+    }
+    /** Puts the bodies of another file into the part in view; with a [step] in place of those that it inserted. */
+    fun insert(uri: Uri, step: Int = -1) {
+        val part = current ?: return
+        if (!part.canEdit || sketch != null || studio != null) return
+        val closing = closeForm()
+        part.busy = true
+        launch {
+            closing?.join()
+            val name = withContext(Dispatchers.IO) { displayName(uri) }
+            part.say("Reading $name…")
+            val beside = DoubleArray(1)
+            val error = withTemp { temp ->
+                val copied = withContext(Dispatchers.IO) { runCatching { copy(uri, temp) } }
+                if (copied.isFailure) copied.exceptionOrNull()?.message ?: "The file cannot be opened."
+                else onKernel(part, null) { doc -> ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY).use { Native.offer(doc, it.fd, baseName(name), beside) } }
+            }
+            part.busy = false
+            part.say("")
+            if (error != null) { problem = "$name: $error"; return@launch }
+            if (current !== part || !part.canEdit || sketch != null || studio != null) { onKernel(part, Unit) { Native.withdraw(it) }; return@launch }
+            if (step >= 0) editStep(step, true) else { closeForm()?.join(); open(Form(Kind.Insert, offered = true).apply { values["x"] = Format.number(beside[0]) }) }
+        }
     }
     private fun copy(uri: Uri, to: File) {
         val input = try { resolver.openInputStream(uri) } catch (e: Exception) { null }

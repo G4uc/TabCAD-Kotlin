@@ -8,7 +8,9 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <Bnd_Box.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -607,6 +609,85 @@ std::string Document::render(const std::string& command) {
 
 // ---- commands --------------------------------------------------------------------
 
+std::string Document::offer(const std::string& data, const std::string& name, double& beside) {
+    beside = 0;
+    if (meshOnly()) return kNoMesh;
+    std::string error;
+    const auto other = open(data, error);
+    if (!other) return error;
+    if (other->meshOnly()) return other->note().empty() ? "This file can only be looked at." : other->note();
+    const Body& body = other->shown();
+    if (body.empty()) return "There is no body in this file.";
+    Offer o{std::make_shared<const Body>(body), name.empty() ? "Part" : name, {}};
+    for (char& c : o.name) if ((unsigned char)c < 32) c = ' '; // the name becomes a line of the file
+    const auto tree = other->browser();
+    for (const auto& k : other->shownBodies()) {
+        const auto e = std::find_if(tree.begin(), tree.end(), [&](const Entry& t) { return t.id == k; });
+        o.looks.push_back({e == tree.end() ? "" : e->name, other->look("paint." + k)});
+    }
+    m_offer = std::move(o);
+    m_last = {};
+    const auto side = [](const Body& b, bool right) {
+        Bnd_Box box;
+        BRepBndLib::AddOptimal(b.shape, box, Standard_False, Standard_False);
+        return right ? box.CornerMax().X() : box.CornerMin().X();
+    };
+    if (!shown().empty()) beside = std::ceil((side(shown(), true) - side(body, false)) / 5 + 1) * 5;
+    return {};
+}
+void Document::nameParts(State& s, const Step& inserted) const {
+    const std::string first = "b" + std::to_string(inserted.feature->id);
+    const auto keyAt = [&](size_t i) { return i ? first + "." + std::to_string(i + 1) : first; };
+    const auto taken = [&](const std::string& name) {
+        const auto& values = steps()[0]->feature->values;
+        return std::any_of(values.begin(), values.end(), [&](const auto& v) { return v.first.rfind("name.", 0) == 0 && v.second == name; });
+    };
+    std::string name = m_offer.name;
+    for (int n = 2; taken(name); ++n) name = m_offer.name + " " + std::to_string(n);
+    std::map<std::string, std::string> values;
+    std::string group;
+    if (m_offer.looks.size() > 1) { // several bodies stay together as a component
+        int n = 1;
+        while (!look("group.g" + std::to_string(n)).empty()) ++n;
+        group = "g" + std::to_string(n);
+        values["group." + group] = "component";
+        values["name." + group] = name;
+    }
+    for (size_t i = 0; i < m_offer.looks.size(); ++i) {
+        const auto& [own, paint] = m_offer.looks[i];
+        values["name." + keyAt(i)] = group.empty() ? name : own;
+        values["in." + keyAt(i)] = group;
+        values["paint." + keyAt(i)] = paint;
+    }
+    setLook(s, values);
+}
+void Document::withComponent(Feature& f) const {
+    const Body& b = model().steps[base() - 1]->body;
+    f.items.erase(std::remove_if(f.items.begin(), f.items.end(), [](const Item& i) { return i.role == "body"; }), f.items.end());
+    const auto from = f.with("from");
+    if (from.empty() || b.empty() || (from[0]->name[0] != 'f' && from[0]->name[0] != 'e')) return;
+    const std::string name = from[0]->name.substr(2);
+    const TopoDS_Shape picked = from[0]->name[0] == 'f' ? TopoDS_Shape(findFace(b, name, from[0]->near)) : TopoDS_Shape(findEdge(b, name, from[0]->near));
+    if (picked.IsNull()) return;
+    const auto own = bodiesAt(b, picked);
+    const auto around = [&](std::string id) { // the largest component that it is in
+        std::string found;
+        for (int k = 0; k < 10 && !(id = home(id)).empty(); ++k) if (look("group." + id) == "component") found = id;
+        return found;
+    };
+    const std::string component = own.empty() ? "" : around(own[0]);
+    const auto keys = bodyKeys(b);
+    TopTools_IndexedMapOfShape solids, faces;
+    TopExp::MapShapes(b.shape, TopAbs_SOLID, solids);
+    TopExp::MapShapes(b.shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= solids.Extent(); ++i) {
+        const std::string& k = keys[size_t(i - 1)];
+        if (std::find(own.begin(), own.end(), k) == own.end() && (component.empty() || around(k) != component)) continue;
+        const TopoDS_Face face = TopoDS::Face(TopExp_Explorer(solids(i), TopAbs_FACE).Current());
+        f.items.push_back({"body", "f:" + b.names[size_t(faces.FindIndex(face) - 1)], middle(face)});
+    }
+}
+
 std::string Document::feature(int step, const std::string& spec, int revision, std::shared_ptr<Feature>& out) const {
     if (meshOnly()) return kNoMesh;
     if (step >= int(steps().size()) || step == 0) return "This step cannot be changed.";
@@ -619,6 +700,7 @@ std::string Document::feature(int step, const std::string& spec, int revision, s
         if (is == std::string::npos) continue;
         const std::string key = line.substr(0, is), value = line.substr(is + 1);
         if (key == "kind") { out->kind = value; continue; }
+        if (key == "offer") { if (value == "1" && m_offer.body) { out->part = m_offer.body; out->values["name"] = m_offer.name; } continue; }
         if (key[0] != '@') { out->values[key] = value; continue; }
         const std::string role = key.substr(1);
         const std::vector<Item> old = out->items;
@@ -635,6 +717,7 @@ std::string Document::feature(int step, const std::string& spec, int revision, s
             out->items.push_back(std::move(i));
         }
     }
+    if (out->kind == "align" && spec.find("@from=") != std::string::npos) withComponent(*out);
     if (step < 0 && !out->value("operation").empty()) { // hidden bodies are left alone
         std::string skip;
         for (const auto& k : hiddenBodies()) skip += (skip.empty() ? "" : " ") + k;
@@ -677,7 +760,11 @@ std::string Document::apply(int step, const std::string& spec, int revision, boo
     if (!m_last.step.error.empty()) { m_scene->setPreview(nullptr); return m_last.step.error; }
     if (preview) { m_scene->setPreview(m_last.mesh); return {}; }
     if (step < 0 && steps().size() >= kMaxSteps) return "The timeline is full.";
-    commit(changed(step, std::make_shared<const Step>(std::move(m_last.step))));
+    const auto next = std::make_shared<const Step>(std::move(m_last.step));
+    State state = changed(step, next);
+    if (step < 0 && next->feature->part) nameParts(state, *next);
+    if (next->feature->part) m_offer = {};
+    commit(std::move(state));
     return {};
 }
 bool Document::works(int step, const std::string& spec, int revision) const {

@@ -20,7 +20,7 @@ const std::string kMagic("TABCAD\x01\n", 8);
 const std::string kEmptyMagic("TABCAD\x02\n", 8); // no body yet; older versions say that the file is too new
 const std::string kTimeline("TIMELINE", 8);
 const std::string kDrawing("DRAWING2", 8); // the sheet comes last, so versions without drawings do not notice it
-constexpr std::uint32_t kTimelineVersion = 1;
+constexpr std::uint32_t kTimelineVersion = 1, kWithParts = 2; // 2: with parts from other files, which older versions do not know
 constexpr std::uint32_t kMaxSteps = 5000;
 constexpr std::uint32_t kMaxGeometry = 256u << 20; // keep 4 GB tablets safe
 
@@ -128,10 +128,11 @@ Item readItem(Reader& r) {
 }
 
 // version, step count, current step, parameters; per step: feature, label, error, number
-// of its shape (0 = none, 1 = the current one, others as stored), face names; then the shapes
+// of its shape (0 = none, 1 = the current one, others as stored), face names; then the shapes.
+// A step that inserts a part has the number and the face names of that part before its own.
 std::string timelineBytes(const Model& model, int at) {
     std::string b;
-    put(b, kTimelineVersion);
+    put(b, std::any_of(model.steps.begin(), model.steps.end(), [](const StepPtr& s) { return s->feature->part != nullptr; }) ? kWithParts : kTimelineVersion);
     put(b, std::uint32_t(model.steps.size()));
     put(b, std::uint32_t(at));
     put(b, std::uint32_t(model.parameters.items.size()));
@@ -141,6 +142,14 @@ std::string timelineBytes(const Model& model, int at) {
     builder.MakeCompound(others);
     std::vector<TopoDS_Shape> shapes{model.steps[size_t(at)]->body.shape};
     const std::vector<std::string>* last = nullptr;
+    const auto numberOf = [&](const TopoDS_Shape& shape) {
+        std::uint32_t number = 0;
+        if (shape.IsNull()) return number;
+        while (number < shapes.size() && !shape.IsSame(shapes[number])) ++number;
+        if (number == shapes.size()) { shapes.push_back(shape); builder.Add(others, shape); } // faces that steps share are written once
+        return number + 1;
+    };
+    const auto putNames = [&](const Body& of) { put(b, std::uint32_t(of.names.size())); for (const auto& n : of.names) put(b, n); };
     for (const auto& s : model.steps) {
         const Feature& f = *s->feature;
         put(b, std::uint32_t(f.id));
@@ -158,17 +167,11 @@ std::string timelineBytes(const Model& model, int at) {
         }
         put(b, s->label);
         put(b, s->error);
-        const TopoDS_Shape& shape = s->body.shape;
-        std::uint32_t number = 0;
-        if (!shape.IsNull()) {
-            while (number < shapes.size() && !shape.IsSame(shapes[number])) ++number;
-            if (number == shapes.size()) { shapes.push_back(shape); builder.Add(others, shape); } // faces that steps share are written once
-            ++number;
-        }
-        put(b, number);
+        if (f.part) { put(b, numberOf(f.part->shape)); putNames(*f.part); }
+        put(b, numberOf(s->body.shape));
         const bool same = last && *last == s->body.names;
         put(b, std::uint8_t(same));
-        if (!same) { put(b, std::uint32_t(s->body.names.size())); for (const auto& n : s->body.names) put(b, n); }
+        if (!same) putNames(s->body);
         last = &s->body.names;
     }
     put(b, std::uint32_t(shapes.size() - 1));
@@ -188,13 +191,16 @@ int faceCount(const TopoDS_Shape& s) {
 
 bool parseTimeline(const std::string& raw, const TopoDS_Shape& current, LoadedFile& f) {
     Reader r{raw};
-    if (r.number<std::uint32_t>() != kTimelineVersion) return false;
+    const auto version = r.number<std::uint32_t>();
+    if (version != kTimelineVersion && version != kWithParts) return false;
     const std::uint32_t count = r.count(kMaxSteps), at = r.count(kMaxSteps);
     if (!r.good || count == 0 || at >= count) return false;
     Model model;
     for (std::uint32_t n = r.count(1000); n && r.good; --n) { Parameter p; p.name = r.line(); p.text = r.line(); model.parameters.items.push_back(p); }
     std::vector<std::shared_ptr<Step>> steps;
     std::vector<std::uint32_t> shapeOf;
+    std::vector<std::pair<std::shared_ptr<Body>, std::uint32_t>> parts;
+    const auto readNames = [&](Body& to) { for (std::uint32_t n = r.count(1000000); n && r.good; --n) to.names.push_back(r.line()); };
     std::set<int> ids;
     for (std::uint32_t i = 0; i < count && r.good; ++i) {
         auto s = std::make_shared<Step>();
@@ -214,12 +220,19 @@ bool parseTimeline(const std::string& raw, const TopoDS_Shape& current, LoadedFi
         s->feature = feature;
         s->label = r.line();
         s->error = r.line();
+        if (feature->kind == "insert") {
+            if (version != kWithParts) return false;
+            auto part = std::make_shared<Body>();
+            parts.push_back({part, r.number<std::uint32_t>()});
+            readNames(*part);
+            feature->part = part;
+        }
         shapeOf.push_back(r.number<std::uint32_t>());
         if (r.number<std::uint8_t>()) { if (steps.empty()) return false; s->body.names = steps.back()->body.names; }
-        else for (std::uint32_t n = r.count(1000000); n && r.good; --n) s->body.names.push_back(r.line());
+        else readNames(s->body);
         steps.push_back(s);
     }
-    const std::uint32_t stored = r.count(kMaxSteps);
+    const std::uint32_t stored = r.count(2 * kMaxSteps);
     if (!r.good || (shapeOf[at] == 1) != !current.IsNull() || shapeOf[at] > 1) return false;
     std::vector<TopoDS_Shape> shapes{{}, current};
     if (stored) {
@@ -235,6 +248,10 @@ bool parseTimeline(const std::string& raw, const TopoDS_Shape& current, LoadedFi
         if (n >= shapes.size() || (n && !faces[n]) || steps[i]->body.names.size() != size_t(faces[n])) return false;
         steps[i]->body.shape = shapes[n];
         model.steps.push_back(steps[i]);
+    }
+    for (const auto& [part, n] : parts) {
+        if (!n || n >= shapes.size() || !faces[n] || part->names.size() != size_t(faces[n])) return false;
+        part->shape = shapes[n];
     }
     model.restore();
     f.model = std::move(model);

@@ -77,7 +77,7 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
     Dialog(close, DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp), Alignment.Center) { Column(Modifier.widthIn(max = 560.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Label(if (!window.saves) "Open" else window.output?.let { "Export ${it.title}" } ?: "Save", Modifier.weight(1f), 17, bold = true)
+                Label(if (window.inserts) "Insert Part" else if (!window.saves) "Open" else window.output?.let { "Export ${it.title}" } ?: "Save", Modifier.weight(1f), 17, bold = true)
                 IconButton("close", "Close files", close)
             }
             MenuLine()
@@ -107,7 +107,7 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
                 items(folders, { "/$it" }) { f -> FileRow("folder", f, "", false) { folder = "$folder$f/" } }
                 items(here, { it.uri.toString() }) { f ->
                     FileRow("block", f.name, DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(f.changed)), f === old) {
-                        if (window.saves) name = f.name.dropLast(window.extension.length) else { close(); work.open(f.uri) }
+                        if (window.saves) name = f.name.dropLast(window.extension.length) else { close(); if (window.inserts) work.insert(f.uri, window.step) else work.open(f.uri) }
                     }
                 }
                 if (folders.isEmpty() && here.isEmpty()) item { Label(if (files == null) "Looking for files…" else if (window.saves) "No files here yet" else "No saved parts here yet. Files from elsewhere are under Other Place.", Modifier.padding(14.dp), color = c.dim, lines = 2) }
@@ -115,6 +115,7 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
             val note = when {
                 open != null -> "This file is open in another tab. Choose another name."
                 old != null -> "A file with this name exists and will be replaced."
+                window.inserts -> "Tap the file whose bodies should come into this part. A copy is kept in here."
                 else -> "Files are kept in Documents/TabCAD on this tablet."
             }
             Label(note, Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp), 12, if (old != null) c.warning else c.dim, lines = 2)

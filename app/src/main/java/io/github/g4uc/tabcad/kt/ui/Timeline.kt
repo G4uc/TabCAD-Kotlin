@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
+import io.github.g4uc.tabcad.kt.FileWindow
 import io.github.g4uc.tabcad.kt.Kind
 import io.github.g4uc.tabcad.kt.StepInfo
 import io.github.g4uc.tabcad.kt.Workspace
@@ -86,6 +87,7 @@ private fun StepButton(work: Workspace, i: Int, step: StepInfo, marker: Boolean,
                 MenuItem("Edit ${kind?.title}…", onClick = item { work.editStep(i) })
                 MenuItem(if (step.visible) "Hide" else "Show", !step.suppressed && !wrong && !later, item { work.showSketch(i, !step.visible) })
             } else if (kind != null) MenuItem("Edit ${kind.title}…", onClick = item { work.editStep(i) })
+            if (kind == Kind.Insert) MenuItem("Replace Part…", onClick = item { work.files = FileWindow(null, inserts = true, step = i) })
             if (!marker) MenuItem("Move Marker Here", onClick = item { work.goTo(i) })
             if (i > 0) {
                 MenuItem(if (step.suppressed) "Unsuppress" else "Suppress", onClick = item { work.suppress(i, !step.suppressed) })

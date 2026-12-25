@@ -39,6 +39,22 @@ Outcome chamfer(const Body& in, const std::vector<TopoDS_Edge>& edges, double di
 // then shifted. With `copy` they also stay where they were.
 Outcome move(const Body& in, const std::vector<TopoDS_Face>& of, const gp_Vec& by, const gp_Vec& turn, bool copy, const std::string& step);
 gp_Pnt middleOf(const Body& in, const std::vector<TopoDS_Face>& of); // of the box around those bodies
+gp_Pnt middleOf(const TopoDS_Shape& shape);
+// Adds the bodies of another file: first turned around their middle, then shifted.
+Outcome insertPart(const Body& in, const Body& part, const gp_Vec& by, const gp_Vec& turn, const std::string& step);
+// A place where bodies are put together
+struct Seat {
+    gp_Pnt at;
+    gp_Dir up;
+    bool line = false; // only the axis counts: of a round face or a straight edge
+    bool out = false;  // `up` leads out of the material
+};
+bool seatOn(const Body& body, const TopoDS_Shape& picked, Seat& seat); // a flat or round face, a straight or round edge
+struct Fit { bool touch = false, flip = false; double offset = 0, angle = 0; }; // touch: only flush, not centre on centre; degrees
+// Moves the bodies that `moving` belong to so that `from` comes to `to`: flat faces against each other, axes into one line.
+Outcome align(const Body& in, const std::vector<TopoDS_Face>& moving, const Seat& from, const Seat& to, const Fit& fit, const std::string& step);
+// The bodies that a face or an edge belongs to, by their keys
+std::vector<std::string> bodiesAt(const Body& in, const TopoDS_Shape& faceOrEdge);
 // Copies of the bodies that these faces belong to, one at each of `places`: bodies of their own, or joined with them.
 Outcome repeat(const Body& in, const std::vector<TopoDS_Face>& of, const std::vector<gp_Trsf>& places, bool join, const std::string& step);
 // Joins, cuts or intersects whole bodies. With `keep` the tools also stay as they were.

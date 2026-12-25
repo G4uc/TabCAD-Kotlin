@@ -180,9 +180,12 @@ private fun Tab(part: Part, active: Boolean, onSelect: () -> Unit, onClose: () -
 }
 private val IntrinsicTab = 170.dp
 
-private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Box, Command.Thread)
+private val CREATE = listOf(Command.Sketch, Command.Extrude, Command.Revolve)
+private val ALONG = listOf(Command.Sweep, Command.Loft)
+private val CREATE_MORE = listOf(Command.Box, Command.Thread)
 private val PATTERN = listOf(Command.RectangularPattern, Command.CircularPattern, Command.MirrorBody)
-private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Move, Command.Combine, Command.SplitBody, Command.Parameters)
+private val MODIFY = listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Move)
+private val BODIES = listOf(Command.Combine, Command.SplitBody)
 private const val NARROW = 56 // so that all of the ribbon fits on a screen of 1333 dp
 private val CONSTRUCT = listOf(Command.OffsetPlane, Command.AnglePlane, Command.Midplane, Command.TangentPlane, Command.AxisAlong, Command.CrossAxis, Command.NormalAxis)
 private val OUTPUT = listOf(Command.Render, Command.Drawing, Command.Print)
@@ -219,14 +222,22 @@ private fun Ribbon(work: Workspace, actions: Actions) {
             Row(Modifier.padding(start = 122.dp, top = 30.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Group("CREATE") {
                     for (t in CREATE) Tool(t, work, actions, NARROW)
+                    ToolMenu("sweep", "Sweep, Loft", ALONG, work, actions)
+                    for (t in CREATE_MORE) Tool(t, work, actions, NARROW)
                     ToolMenu("pattern", "Pattern", PATTERN, work, actions)
                 }
                 Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-                Group("MODIFY") { for (t in MODIFY) Tool(t, work, actions, NARROW) }
+                Group("MODIFY") {
+                    for (t in MODIFY) Tool(t, work, actions, NARROW)
+                    ToolMenu("combine", "Combine, Split", BODIES, work, actions)
+                    Tool(Command.Parameters, work, actions, NARROW)
+                }
                 Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
                 Group("CONSTRUCT") { ToolMenu("offsetplane", "Plane, Axis", CONSTRUCT, work, actions) }
                 Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
-                Group("INSPECT") { Tool(Command.Measure, work, actions, NARROW); Tool(Command.Section, work, actions, NARROW) }
+                Group("ASSEMBLE") { Tool(Command.InsertPart, work, actions, NARROW, "Insert"); Tool(Command.Align, work, actions, NARROW) }
+                Spacer(Modifier.size(1.dp, 68.dp).background(c.line))
+                Group("INSPECT") { Tool(Command.Measure, work, actions, NARROW); Tool(Command.Section, work, actions, NARROW, "Section") }
             }
         }
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.line))
@@ -242,8 +253,8 @@ private fun ToolMenu(glyph: String, title: String, tools: List<Command>, work: W
 }
 
 @Composable
-fun Tool(command: Command, work: Workspace, actions: Actions, width: Int) =
-    RibbonTool(command.glyph, command.title, { command.run(work, actions) }, command.enabled(work), command.lit(work), width.dp)
+fun Tool(command: Command, work: Workspace, actions: Actions, width: Int, title: String = command.title) =
+    RibbonTool(command.glyph, title, { command.run(work, actions) }, command.enabled(work), command.lit(work), width.dp)
 
 @Composable
 fun Group(title: String, tools: @Composable () -> Unit) {
@@ -258,7 +269,7 @@ private fun BoxScope.CubeAndCommand(work: Workspace, settings: Settings) {
     val scene = work.scene
     val place = remember { WindowPlace(settings) }
     val studio = work.studio
-    val tall = scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Rectangular } && !place.moved // it needs the whole height, so the cube goes beside it
+    val tall = scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Insert || it == Kind.Rectangular } && !place.moved // it needs the whole height, so the cube goes beside it
     Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = if (tall) 302.dp else 8.dp).size(124.dp).pointerInput(Unit) {}) {
         ViewCube(scene, Modifier.align(Alignment.Center))
         IconButton("home", "Home view", scene::fit, size = 32.dp)

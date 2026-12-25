@@ -98,6 +98,9 @@ object Native {
     external fun removeParameter(doc: Long, index: Int): String?
     external fun evaluate(doc: Long, expression: String): Double
     external fun setActive(doc: Long, active: Boolean): String?
+    /** Reads the bodies of another file for a step of the kind "insert". [beside] gets how far to the right they stand free. */
+    external fun offer(doc: Long, fd: Int, name: String, beside: DoubleArray): String?
+    external fun withdraw(doc: Long)
     external fun isNative(doc: Long): Boolean
     /** About a file of another program: its size, or why it can only be shown */
     external fun note(doc: Long): String

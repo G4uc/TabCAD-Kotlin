@@ -254,6 +254,8 @@ std::string Model::label(const Feature& f, size_t count, const std::map<std::str
     }
     if (f.kind == "extrude") return f.value("extent") == "all" ? "Extrude through all" : format("Extrude %g mm", number("distance"));
     if (f.kind == "revolve") return format("Revolve %g deg", number("angle"));
+    if (f.kind == "insert") return f.value("name", "Part");
+    if (f.kind == "align") return "Align";
     if (f.kind == "sweep") return "Sweep";
     if (f.kind == "move") return f.value("copy") == "1" ? "Copy" : "Move";
     if (f.kind == "thread") return "Thread";
@@ -608,6 +610,53 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
                 for (int j = 0; j < n2; ++j) for (int i = 0; i < n1; ++i) if (i || j) { gp_Trsf t; t.SetTranslation(gp_Vec(way) * (d1 * i) + gp_Vec(other) * (d2 * j)); places.push_back(t); }
             }
             return repeat(before, of, places, how == Combine::Join, step);
+        }
+        if (f.kind == "insert") {
+            const gp_Vec by(number("x", -kMaxSize, kMaxSize), number("y", -kMaxSize, kMaxSize), number("z", -kMaxSize, kMaxSize));
+            const gp_Vec turn(number("turnx", -360, 360), number("turny", -360, 360), number("turnz", -360, 360));
+            if (!problem.empty()) return stop(problem);
+            if (!f.part || f.part->empty()) return stop("The inserted part is missing.");
+            const gp_Pnt at = middleOf(f.part->shape);
+            out.pulls = {gp_Ax1(at, gp::DX()), gp_Ax1(at, gp::DY()), gp_Ax1(at, gp::DZ())};
+            return insertPart(before, *f.part, by, turn, step);
+        }
+        if (f.kind == "align") {
+            const auto from = f.with("from"), to = f.with("to");
+            if (from.empty()) return stop("Select a face or an edge of the part that moves.");
+            if (to.empty()) return stop("Select where it should go.");
+            const auto shapeAt = [&](const Item& i) { return i.name[0] == 'f' ? TopoDS_Shape(findFace(before, i.name.substr(2), i.near)) : i.name[0] == 'e' ? TopoDS_Shape(findEdge(before, i.name.substr(2), i.near)) : TopoDS_Shape(); };
+            const char* const wrong = "Select a flat or round face, or a straight or round edge.";
+            Seat a, b;
+            const TopoDS_Shape own = shapeAt(*from[0]), other = shapeAt(*to[0]);
+            if (own.IsNull()) return stop(from[0]->name[0] == 'f' || from[0]->name[0] == 'e' ? "A face or an edge that this step used does not exist any more." : wrong);
+            if (!seatOn(before, own, a)) return stop(wrong);
+            const char kind = to[0]->name[0];
+            if (kind == 'f' || kind == 'e') {
+                if (other.IsNull()) return stop("A face or an edge that this step used does not exist any more.");
+                if (!seatOn(before, other, b)) return stop(wrong);
+            } else if (kind == 'p' || kind == 'w') {
+                gp_Ax3 plane;
+                if (const auto why = planeOf(*to[0], before, count, plane); !why.empty()) return stop(why);
+                b = {plane.Location(), plane.Direction(), false, true};
+            } else {
+                gp_Ax1 axis;
+                if (const auto why = axisOf("to", axis); !why.empty()) return stop(why);
+                b = {axis.Location(), axis.Direction(), true, false};
+            }
+            std::vector<TopoDS_Face> moving;
+            if (const auto why = facesOf("body", moving); !why.empty()) return stop(why);
+            if (!other.IsNull()) {
+                const auto still = bodiesAt(before, other);
+                for (const auto& face : moving) for (const auto& k : bodiesAt(before, face)) if (std::find(still.begin(), still.end(), k) != still.end()) return stop("Both places are on the same part. Select a place on another one.");
+            }
+            Fit fit;
+            fit.touch = f.value("fit") == "touch";
+            fit.flip = f.value("flip") == "1";
+            fit.offset = number("offset", -kMaxSize, kMaxSize);
+            fit.angle = number("angle", -360, 360);
+            if (!problem.empty()) return stop(problem);
+            out.pulls = {gp_Ax1(b.at, b.up)};
+            return align(before, moving, a, b, fit, step);
         }
         if (f.kind == "move" || f.kind == "thread") {
             std::vector<TopoDS_Face> of;

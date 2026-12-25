@@ -170,6 +170,19 @@ FN(jstring, apply)(JNIEnv* env, jobject, jlong h, jint step, jstring spec, jint 
     const std::string s = str(env, spec);
     return message(env, guarded([&] { return doc(h).apply(step, s, revision, preview); }));
 }
+// The bodies of another file, for a step of the kind "insert"
+FN(jstring, offer)(JNIEnv* env, jobject, jlong h, jint fd, jstring name, jdoubleArray beside) {
+    const std::string called = str(env, name);
+    jdouble x = 0;
+    const std::string e = guarded([&] {
+        std::string data, why;
+        if (!readAll(fd, data, why)) return why.empty() ? std::string("The file cannot be opened.") : why;
+        return doc(h).offer(data, called, x);
+    });
+    if (e.empty()) env->SetDoubleArrayRegion(beside, 0, 1, &x);
+    return message(env, e);
+}
+FN(void, withdraw)(JNIEnv*, jobject, jlong h) { doc(h).withdraw(); }
 FN(jboolean, works)(JNIEnv* env, jobject, jlong h, jint step, jstring spec, jint revision) {
     const std::string s = str(env, spec);
     bool ok = false;
