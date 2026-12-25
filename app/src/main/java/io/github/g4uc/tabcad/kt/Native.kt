@@ -96,6 +96,8 @@ object Native {
     external fun evaluate(doc: Long, expression: String): Double
     external fun setActive(doc: Long, active: Boolean): String?
     external fun isNative(doc: Long): Boolean
+    /** About a file of another program: its size, or why it can only be shown */
+    external fun note(doc: Long): String
     external fun timelineSaved(doc: Long): Boolean
     external fun scene(doc: Long): Long
     external fun beginSketch(doc: Long, spec: String, revision: Int, error: Array<String?>): Long

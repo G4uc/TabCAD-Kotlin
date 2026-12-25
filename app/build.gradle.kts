@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.g4uc.tabcad.kt"
         minSdk = 34 // the only version tested so far is 14
         targetSdk = 35
-        versionCode = 8
-        versionName = "3.1.0"
+        versionCode = 9
+        versionName = "3.2.0"
         externalNativeBuild {
             cmake {
                 targets += "tabcad"

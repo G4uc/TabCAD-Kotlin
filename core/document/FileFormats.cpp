@@ -1,4 +1,5 @@
 #include "FileFormats.h"
+#include "MeshFiles.h"
 #include "core/kernel/ShapeIO.h"
 #include "render/Math.h"
 #include <BRep_Builder.hxx>
@@ -8,7 +9,6 @@
 #include <TopoDS_Iterator.hxx>
 #include <cmath>
 #include <cstring>
-#include <locale>
 #include <set>
 #include <sstream>
 #include <zlib.h>
@@ -23,7 +23,6 @@ const std::string kDrawing("DRAWING2", 8); // the sheet comes last, so versions 
 constexpr std::uint32_t kTimelineVersion = 1;
 constexpr std::uint32_t kMaxSteps = 5000;
 constexpr std::uint32_t kMaxGeometry = 256u << 20; // keep 4 GB tablets safe
-constexpr std::uint32_t kMaxTriangles = 1000000;   // about 84 MB in memory
 
 template <class T> T read(const char* p) { T v; std::memcpy(&v, p, sizeof v); return v; }
 template <class T> void put(std::string& b, T v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
@@ -50,39 +49,24 @@ bool addTriangle(Mesh& mesh, const Vec3 (&p)[3]) {
     return true;
 }
 
-LoadedFile parseStl(const std::string& d) {
+LoadedFile parseMesh(const std::string& d) {
     LoadedFile f;
+    const Triangles t = parseTriangles(d);
+    f.error = t.error;
+    if (f.error.empty() && t.corners.empty()) f.error = "This file type is not supported. Open .tabcad, .brep, .stl, .obj or .3mf files.";
+    if (!f.error.empty()) return f;
+    f.metres = t.metres;
+    f.shape = solidOf(t, f.why);
+    if (!f.shape.IsNull()) return f;
     auto mesh = std::make_shared<Mesh>();
-    const std::uint32_t count = d.size() >= 84 ? read<std::uint32_t>(d.data() + 80) : 0;
-    if (count && d.size() == 84 + size_t(count) * 50) {
-        if (count > kMaxTriangles) {
-            f.error = "This STL has " + std::to_string(count) + " triangles, the limit is " + std::to_string(kMaxTriangles) + ".";
-            return f;
-        }
-        mesh->triangles.reserve(size_t(count) * 3);
-        for (size_t i = 0; i < count; ++i) {
-            const char* p = d.data() + 84 + i * 50 + 12;
-            Vec3 v[3];
-            for (int k = 0; k < 3; ++k) v[k] = {read<float>(p + k * 12), read<float>(p + k * 12 + 4), read<float>(p + k * 12 + 8)};
-            if (!addTriangle(*mesh, v)) { f.error = "The STL file is damaged."; return f; }
-        }
-    } else if (d.find("vertex") != std::string::npos) {
-        std::istringstream in(d);
-        in.imbue(std::locale::classic());
-        std::string word;
+    mesh->triangles.reserve(t.corners.size() * 3);
+    for (const auto& c : t.corners) {
         Vec3 v[3];
-        int k = 0;
-        while (in >> word) {
-            if (word != "vertex") continue;
-            if (!(in >> v[k].x >> v[k].y >> v[k].z)) { f.error = "The STL file is damaged."; return f; }
-            if (++k < 3) continue;
-            k = 0;
-            if (mesh->triangles.size() >= size_t(kMaxTriangles) * 3) { f.error = "This STL has too many triangles."; return f; }
-            if (!addTriangle(*mesh, v)) { f.error = "The STL file is damaged."; return f; }
-        }
+        for (size_t k = 0; k < 3; ++k) { const auto& p = t.points[c[k]]; v[k] = {float(p[0]), float(p[1]), float(p[2])}; }
+        if (!addTriangle(*mesh, v)) { f.error = "The file is damaged."; return f; }
     }
-    if (mesh->triangles.empty()) f.error = "This file type is not supported. Open .tabcad, .brep or .stl files.";
-    else { mesh->bodies.push_back({0, int(mesh->triangles.size()), 0, 0, {}}); f.mesh = mesh; }
+    mesh->bodies.push_back({0, int(mesh->triangles.size()), 0, 0, {}});
+    f.mesh = mesh;
     return f;
 }
 
@@ -295,7 +279,7 @@ LoadedFile parseFile(const std::string& data) {
         if (f.shape.IsNull()) f.error = "The BREP file is damaged.";
         return f;
     }
-    return parseStl(data);
+    return parseMesh(data);
 }
 
 std::string nativeBytes(const TopoDS_Shape& shape) {

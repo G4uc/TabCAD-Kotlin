@@ -32,7 +32,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.g4uc.tabcad.kt.FileWindow
 import io.github.g4uc.tabcad.kt.Library
-import io.github.g4uc.tabcad.kt.PART_EXTENSION
+import io.github.g4uc.tabcad.kt.READABLE
 import io.github.g4uc.tabcad.kt.SavedFile
 import io.github.g4uc.tabcad.kt.Workspace
 import java.text.DateFormat
@@ -59,7 +59,7 @@ private fun FilesWindow(work: Workspace, actions: Actions, window: FileWindow) {
 
     val clean = Library.clean(name.removeSuffix(window.extension))
     val full = clean + window.extension
-    val here = files.orEmpty().filter { it.folder == folder && if (window.saves) it.name.endsWith(window.extension, true) else it.name.endsWith(PART_EXTENSION, true) || it.name.endsWith(".stl", true) }
+    val here = files.orEmpty().filter { it.folder == folder && if (window.saves) it.name.endsWith(window.extension, true) else READABLE.any { e -> it.name.endsWith(e, true) } }
     val folders = (files.orEmpty().map { it.folder } + made).filter { it.startsWith(folder) && it.length > folder.length }.map { it.removePrefix(folder).substringBefore('/') }.distinct().sortedBy { it.lowercase() }
     val old = here.firstOrNull { it.name.equals(full, true) }
     val open = work.parts.firstOrNull { it !== window.part && it.uri == old?.uri && old != null } // another tab would lose its file

@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import io.github.g4uc.tabcad.kt.ui.Actions
 import io.github.g4uc.tabcad.kt.ui.BOTTOM_HEIGHT
@@ -88,6 +89,18 @@ class MainActivity : ComponentActivity(), Actions {
         }
         setContentView(root)
         work.scene.surface = view
+        if (savedInstanceState == null) receive(intent)
+    }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); receive(intent) }
+    /** A file that was opened in, or shared from, another app */
+    private fun receive(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val uri = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        }
+        if (uri?.scheme == "content" && uri.authority != "$packageName.files") work.open(uri, lent = true)
     }
 
     override fun onResume() { super.onResume(); view.onResume() }

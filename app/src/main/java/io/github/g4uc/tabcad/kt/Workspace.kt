@@ -98,6 +98,8 @@ class FileWindow(val part: Part?, val output: Output? = null, val quality: Int =
     val extension get() = output?.extension ?: PART_EXTENSION
 }
 const val PART_EXTENSION = ".tabcad"
+/** What can be opened */
+val READABLE = listOf(PART_EXTENSION, ".stl", ".obj", ".3mf", ".brep")
 
 /** How the open command would end; with an [error] it cannot be done like this. */
 class Preview(val error: String? = null, val searching: Boolean = false, val largest: Double? = null) { val failed get() = error != null }
@@ -973,19 +975,20 @@ class Workspace(private val context: Context, private val settings: Settings) {
         }.getOrNull()
         return name ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "Part"
     }
-    private fun keepAccess(uri: Uri) {
+    private fun keepAccess(uri: Uri): Boolean {
         val both = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        runCatching { resolver.takePersistableUriPermission(uri, both) }
-            .recoverCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        return runCatching { resolver.takePersistableUriPermission(uri, both) }
+            .recoverCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.isSuccess
     }
     private suspend fun <T> withTemp(block: suspend (File) -> T): T {
         val temp = File(context.cacheDir, "file-${UUID.randomUUID()}")
         try { return block(temp) } finally { temp.delete() }
     }
 
-    fun open(uri: Uri) = launch {
+    /** [lent]: another app shows its file, and perhaps only this once. */
+    fun open(uri: Uri, lent: Boolean = false) = launch {
         parts.firstOrNull { it.uri == uri }?.let { select(it); return@launch }
-        val name = withContext(Dispatchers.IO) { keepAccess(uri); displayName(uri) }
+        val (kept, name) = withContext(Dispatchers.IO) { keepAccess(uri) to displayName(uri) }
         current?.say("Opening $name…")
         val error = arrayOfNulls<String>(1)
         val handle = withTemp { temp ->
@@ -1002,10 +1005,12 @@ class Workspace(private val context: Context, private val settings: Settings) {
             return@launch
         }
         val part = add(handle, baseName(name))
-        if (withContext(kernel) { Native.isNative(handle) }) part.uri = uri
-        part.say(if (part.isMesh) "STL opened for viewing. Meshes cannot be edited yet." else "Opened $name")
+        val (native, note) = withContext(kernel) { Native.isNative(handle) to Native.note(handle) }
+        if (native) part.uri = uri
+        part.say(if (note.isEmpty() || part.isMesh) "Opened $name" else "Opened $name: $note")
         select(part)
-        remember(uri, name)
+        if (part.isMesh) problem = "$name can be viewed, rendered and exported, but not edited. $note"
+        if (kept || !lent) remember(uri, name)
     }
     private fun copy(uri: Uri, to: File) {
         val input = try { resolver.openInputStream(uri) } catch (e: Exception) { null }
@@ -1247,7 +1252,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE, ApplicationExitInfo.REASON_PACKAGE_UPDATED,
         )
         fun baseName(name: String): String {
-            val ext = listOf(".tabcad", ".brep", ".stl").firstOrNull { name.endsWith(it, ignoreCase = true) } ?: return name
+            val ext = READABLE.firstOrNull { name.endsWith(it, ignoreCase = true) } ?: return name
             return name.dropLast(ext.length).ifEmpty { name }
         }
     }

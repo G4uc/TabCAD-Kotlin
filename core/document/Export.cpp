@@ -48,7 +48,7 @@ void add(std::string& out, const char* format, double x, double y, double z) {
 std::string objBytes(const Indexed& m) {
     std::string o = "# TabCAD export, units: millimetres\no Body\n";
     o.reserve(m.points.size() * 36 + m.triangles.size() * 24);
-    for (const auto& p : m.points) add(o, "v %.6g %.6g %.6g\n", p[0], p[1], p[2]);
+    for (const auto& p : m.points) add(o, "v %.7g %.7g %.7g\n", p[0], p[1], p[2]);
     for (const auto& t : m.triangles) o += "f " + std::to_string(t[0] + 1) + ' ' + std::to_string(t[1] + 1) + ' ' + std::to_string(t[2] + 1) + '\n';
     return o;
 }
@@ -106,7 +106,7 @@ std::string threeMfBytes(const Indexed& m) {
     std::string x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n"
                     "<metadata name=\"Application\">TabCAD</metadata>\n<resources><object id=\"1\" type=\"model\"><mesh>\n<vertices>\n";
     x.reserve(m.points.size() * 56 + m.triangles.size() * 48);
-    for (const auto& p : m.points) add(x, "<vertex x=\"%.6g\" y=\"%.6g\" z=\"%.6g\"/>\n", p[0], p[1], p[2]);
+    for (const auto& p : m.points) add(x, "<vertex x=\"%.7g\" y=\"%.7g\" z=\"%.7g\"/>\n", p[0], p[1], p[2]);
     x += "</vertices>\n<triangles>\n";
     for (const auto& t : m.triangles) x += "<triangle v1=\"" + std::to_string(t[0]) + "\" v2=\"" + std::to_string(t[1]) + "\" v3=\"" + std::to_string(t[2]) + "\"/>\n";
     x += "</triangles>\n</mesh></object></resources>\n<build><item objectid=\"1\"/></build>\n</model>\n";

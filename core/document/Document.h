@@ -116,6 +116,7 @@ public:
     bool meshOnly() const { return m_history.empty(); }
     bool noBody() const { return !meshOnly() && body().empty(); }
     bool native() const { return m_native; }
+    const std::string& note() const { return m_note; } // about a file of another program: its size, or why it is only shown
     int step() const { return meshOnly() ? 0 : m_history[m_now].at; }
     const std::vector<StepPtr>& steps() const { return model().steps; }
     std::vector<std::string> labels() const;
@@ -173,6 +174,7 @@ private:
     size_t m_now = 0;
     int m_editing = -1;
     bool m_native = false, m_timelineSaved = true;
+    std::string m_note;
     struct Seen { TopoDS_Shape of; std::vector<std::string> hidden; Body body; };
     mutable std::list<Seen> m_seen; // the last few
     std::vector<Item> m_areas, m_curves; // of the sketches in the view, by id

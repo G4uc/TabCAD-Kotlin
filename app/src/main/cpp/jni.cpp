@@ -350,6 +350,7 @@ FN(jstring, setActive)(JNIEnv* env, jobject, jlong h, jboolean active) {
 }
 FN(jboolean, timelineSaved)(JNIEnv*, jobject, jlong h) { return doc(h).timelineSaved(); }
 FN(jboolean, isNative)(JNIEnv*, jobject, jlong h) { return doc(h).native(); }
+FN(jstring, note)(JNIEnv* env, jobject, jlong h) { return text(env, doc(h).note()); }
 
 // The view keeps this for itself, so a part can be closed at any time.
 FN(jlong, scene)(JNIEnv*, jobject, jlong h) { return jlong(new std::shared_ptr<Scene>(doc(h).scene())); }

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <locale>
 #include <sstream>
@@ -64,12 +65,23 @@ std::unique_ptr<Document> Document::open(const std::string& data, std::string& e
     LoadedFile f = parseFile(data);
     error = f.error;
     if (!error.empty()) return nullptr;
-    if (f.mesh) return std::unique_ptr<Document>(new Document(f.mesh));
+    if (f.mesh) {
+        std::unique_ptr<Document> d(new Document(f.mesh));
+        d->m_note = f.why;
+        return d;
+    }
     std::unique_ptr<Document> d = f.model.steps.empty() ? with(f.shape, "body", f.timelineLost ? "Body, its timeline was damaged" : "Imported body")
                                                         : std::unique_ptr<Document>(new Document(std::move(f.model), f.at));
     d->refresh(false);
     if (!f.shape.IsNull() && d->m_scene->content().mesh->triangles.empty()) { error = "The file is damaged and cannot be displayed."; return nullptr; }
     d->m_native = f.native;
+    if (!f.native) {
+        const Mesh& m = *d->m_scene->content().mesh;
+        char size[120];
+        std::snprintf(size, sizeof size, "%.4g x %.4g x %.4g mm", double(m.max[0]) - double(m.min[0]), double(m.max[1]) - double(m.min[1]), double(m.max[2]) - double(m.min[2]));
+        const size_t n = d->body().names.size();
+        d->m_note = std::to_string(n) + (n == 1 ? " face, " : " faces, ") + size + (f.metres ? ", read as metres" : "");
+    }
     if (!d->meshOnly()) d->m_history[0].drawing = f.drawing;
     return d;
 }

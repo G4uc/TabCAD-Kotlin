@@ -10,8 +10,10 @@ namespace tabcad {
 
 struct LoadedFile {
     TopoDS_Shape shape;                // exact model, or
-    std::shared_ptr<const Mesh> mesh;  // triangles only (STL)
+    std::shared_ptr<const Mesh> mesh;  // triangles only, when they are no proper body
     std::string error;
+    std::string why;                   // `mesh` cannot be edited
+    bool metres = false;               // an STL or OBJ whose numbers were metres
     bool native = false;               // our own format: Save may overwrite it
     Model model;                       // the timeline, when the file has a readable one
     int at = 0;                        // the step that `shape` belongs to
