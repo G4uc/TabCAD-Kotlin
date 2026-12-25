@@ -38,6 +38,9 @@ class Settings(context: Context) {
     /** The same for an open sketch */
     var sketchMenu by saved(readMenu(store.getString("sketchMenu", null), DEFAULT_SKETCH_MENU)) { list -> putString("sketchMenu", list.joinToString(",") { it.name }) }
 
+    /** Colours of the Render mode that the user mixed, the newest first */
+    var colors by saved(store.getString("colors", null).orEmpty().split(',').mapNotNull { it.toIntOrNull(16) }.take(OWN_COLORS)) { list -> putString("colors", list.joinToString(",") { "%06x".format(it) }) }
+
     /** What stands in the toolbar, for every section of it */
     var tools by saved(ToolGroup.entries.associateWith { Tools.read(store.getString("tools${it.name}", null), it) }) { all -> for ((section, t) in all) if (t == section.first) remove("tools${section.name}") else putString("tools${section.name}", t.text()) }
 
@@ -48,6 +51,7 @@ class Settings(context: Context) {
     private fun hasPen() = InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.supportsSource(InputDevice.SOURCE_STYLUS) == true }
 
     companion object {
+        const val OWN_COLORS = 6
         val DEFAULT_MENU = listOf(Command.Sketch, Command.Extrude, Command.Fit, Command.Fillet, Command.Undo, Command.Redo, Command.Clear, Command.Shell)
         val DEFAULT_SKETCH_MENU = listOf(Command.Line, Command.Rectangle, Command.Dimension, Command.Circle, Command.Undo, Command.Trim, Command.Select, Command.Finish)
         val AUTOSAVE_MINUTES = listOf(0, 1, 2, 5, 10, 30)

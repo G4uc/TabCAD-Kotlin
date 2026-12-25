@@ -93,6 +93,8 @@ object Native {
     external fun studio(doc: Long): FloatArray
     external fun bodiesOf(doc: Long, ids: IntArray): Array<String>
     external fun pull(doc: Long): DoubleArray?
+    /** The same of a step that makes a construction plane */
+    external fun stepPlane(doc: Long, step: Int): FloatArray?
     external fun facePlane(doc: Long, id: Int, revision: Int): FloatArray?
     external fun measure(doc: Long, ids: IntArray, revision: Int): Array<String>
     external fun parameters(doc: Long): Array<String>

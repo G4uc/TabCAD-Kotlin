@@ -276,9 +276,9 @@ private fun BoxScope.CubeAndCommand(work: Workspace, settings: Settings) {
     }
     SideWindow(place, if (tall) 8.dp else 140.dp) {
         if (scene.sketch != null) SketchPalette(work, actions, Modifier.aboveKeyboard())
-        else if (studio != null) RenderWindow(work, studio, Modifier)
-        else if (work.measuring) MeasureWindow(work, Modifier)
         else if (work.sectioning) SectionWindow(work, Modifier.aboveKeyboard())
+        else if (studio != null) RenderWindow(work, studio, settings, Modifier.aboveKeyboard())
+        else if (work.measuring) MeasureWindow(work, Modifier)
         else if (work.form != null) CommandWindow(work, Modifier.aboveKeyboard())
     }
 }

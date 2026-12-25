@@ -169,6 +169,6 @@ enum class Command(val title: String, val glyph: String, val place: Place = Plac
     companion object {
         const val CONSTRAIN = 12
         private val ON_PAPER = setOf(Undo, Redo, Save, NewFile, Open) // while a drawing is shown
-        private val IN_STUDIO = ON_PAPER + setOf(Fit, Top, Front, Right, Clear) // in the Render mode
+        private val IN_STUDIO = ON_PAPER + setOf(Fit, Top, Front, Right, Clear, Section) // in the Render mode
     }
 }

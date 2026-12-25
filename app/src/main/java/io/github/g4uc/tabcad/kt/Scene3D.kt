@@ -11,7 +11,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.IEEErem
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /** The open sketch as the toolbar sees it; the numbers come from sketchState() in jni.cpp. */
@@ -33,8 +35,17 @@ class SketchState(private val n: IntArray) {
     val text get() = n[14]
     fun same(other: IntArray) = n.contentEquals(other)
 }
-/** Section Analysis: what lies above the plane is not shown; with [flipped] what lies below it. [base] is the place of the plane itself. */
-data class Section(val plane: String, val x: Float, val y: Float, val z: Float, val base: Float, val offset: Float, val flipped: Boolean)
+/**
+ * Section Analysis: a cut across [x], [y], [z], along which the part reaches from [low] to [high]. What is taken away
+ * is the part in [front] of the place [at], or the one behind it.
+ */
+data class Section(val plane: String, val x: Float, val y: Float, val z: Float, val low: Float, val high: Float, val at: Float, val front: Boolean) {
+    /** How much is taken away: from the front, or with a minus from the other side; 0 leaves the part whole. */
+    val depth get() = if (front) high - at else low - at
+    val size get() = high - low
+    fun deep(depth: Float) = if (depth >= 0) copy(at = high - depth, front = true) else copy(at = low - depth, front = false)
+    fun flipped() = copy(front = !front)
+}
 
 /** A dimension waits for its size. */
 class Asking(val id: Int, val text: String)
@@ -167,15 +178,26 @@ class Scene3D {
     fun redraw() = perform(Native.REDRAW)
 
     fun setSection(s: Section?) {
-        val side = if (s?.flipped == true) -1 else 1
-        perform(if (s == null) Native.viewSection(handle, false, 0f, 0f, 1f, 0f) else Native.viewSection(handle, true, s.x * side, s.y * side, s.z * side, (s.base + s.offset) * side))
-        trace("section ${if (s == null) "off" else "${s.plane} ${s.offset} flipped ${s.flipped}"}")
+        val side = if (s?.front == false) -1 else 1
+        perform(if (s == null) Native.viewSection(handle, false, 0f, 0f, 1f, 0f) else Native.viewSection(handle, true, s.x * side, s.y * side, s.z * side, s.at * side))
+        trace("section ${if (s == null) "off" else "${s.plane} ${Format.number(s.depth.toDouble())} of ${Format.number(s.size.toDouble())}"}")
     }
-    /** The first and the last offset at which the section still meets the part */
-    fun reach(s: Section): ClosedFloatingPointRange<Float> {
+    /** From where to where the part reaches in this direction */
+    fun reach(x: Float, y: Float, z: Float): ClosedFloatingPointRange<Float> {
         val ends = FloatArray(2)
-        Native.viewExtent(handle, s.x, s.y, s.z, ends)
-        return ends[0] - s.base..ends[1] - s.base
+        Native.viewExtent(handle, x, y, z, ends)
+        return ends[0]..maxOf(ends[0], ends[1])
+    }
+    /** Turns the view when the cut could not be seen from here. */
+    fun faceCut(s: Section) {
+        val side = if (s.front) 1 else -1
+        val n = floatArrayOf(s.x * side, s.y * side, s.z * side)
+        val e = towardsEye()
+        val towards = n[0] * e[0] + n[1] * e[1] + n[2] * e[2]
+        if (towards > 0.08f) return
+        for (i in 0..2) e[i] += n[i] * (if (towards > -0.4f) 0.5f - 2 * towards else -2 * towards) // as in a mirror
+        val flat = hypot(e[0], e[1])
+        turnTo(if (flat < 1e-3f) yaw else Math.toDegrees(atan2(e[1].toDouble(), e[0].toDouble())).toFloat(), Math.toDegrees(atan2(e[2].toDouble(), flat.toDouble())).toFloat())
     }
     /** From the part towards the eye */
     fun towardsEye(): FloatArray {

@@ -465,14 +465,16 @@ TopoDS_Shape Document::shapeOf(std::uint32_t id) const {
     TopExp::MapShapes(b.shape, id & kEdgeBit ? TopAbs_EDGE : TopAbs_FACE, map);
     return int(i) > map.Extent() ? TopoDS_Shape() : map(int(i));
 }
+bool Document::stepPlane(int step, gp_Dir& up, double& at) const {
+    if (meshOnly() || step < 0 || size_t(step) >= steps().size() || !steps()[size_t(step)]->isPlane() || !steps()[size_t(step)]->stands()) return false;
+    up = steps()[size_t(step)]->plane.Direction();
+    at = gp_Vec(gp_Pnt(), steps()[size_t(step)]->plane.Location()).Dot(gp_Vec(up));
+    return true;
+}
 bool Document::facePlane(std::uint32_t id, int revision, gp_Dir& up, double& at) const {
     if (meshOnly() || revision != m_scene->content().revision || (id & (kEdgeBit | kAreaBit | kCurveBit | kPointBit))) return false;
     if (Item on; isPlaneId(id)) {
-        const int step = item(id, on) ? model().find(std::atoi(on.name.c_str() + 2)) : -1;
-        if (step < 0) return false;
-        up = steps()[size_t(step)]->plane.Direction();
-        at = gp_Vec(gp_Pnt(), steps()[size_t(step)]->plane.Location()).Dot(gp_Vec(up));
-        return true;
+        return item(id, on) && stepPlane(model().find(std::atoi(on.name.c_str() + 2)), up, at);
     }
     const TopoDS_Shape s = shapeOf(id);
     ProfileFace p;

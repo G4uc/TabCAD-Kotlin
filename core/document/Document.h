@@ -133,6 +133,7 @@ public:
     // Sizes and distances of items in the view
     // The outward direction of a flat face of the view and how far along it the face lies; false for other faces
     bool facePlane(std::uint32_t id, int revision, gp_Dir& up, double& at) const;
+    bool stepPlane(int step, gp_Dir& up, double& at) const; // the same for a step that makes a construction plane
     Measured measured(const std::vector<std::uint32_t>& ids, int revision) const;
     int areas() const { return int(m_areas.size()); } // of sketches, in the view
     std::string save(); // empty on failure

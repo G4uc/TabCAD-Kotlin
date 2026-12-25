@@ -350,6 +350,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     /** A tap on an entry of the browser selects what belongs to it, for the open command as well. */
     fun browse(item: BrowserItem) {
         val part = current ?: return
+        if (sectioning && sketch == null && item.kind == "plane") { cutAlong(item); return }
         if (sketch != null || sheet != null || measuring || sectioning || part.isMesh || studio != null && item.step >= 0) return
         val at = part.browser.indexOf(item)
         val inside = part.browser.drop(at + 1).takeWhile { it.depth > item.depth }
@@ -459,6 +460,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     }
     fun closeRender() {
         val s = studio ?: return
+        closeSection()
         s.part.studio = null
         studio = null
         resetPicking()
@@ -584,15 +586,16 @@ class Workspace(private val context: Context, private val settings: Settings) {
         when {
             sketch != null -> cut(null)
             sectioning -> closeSection()
-            sheet == null && studio == null && !part.busy && part.hasBody -> {
+            sheet == null && !part.busy && part.hasBody -> {
                 val closing = closeForm()
                 closeMeasure()
                 launch {
                     closing?.join()
                     if (part !== current || form != null || sketch != null) return@launch
-                    if (part.section == null) cutAlong("XZ")
+                    val before = part.section
+                    if (before == null) cutAlong("XZ") else scene.reach(before.x, before.y, before.z).let { cut(before.copy(low = it.start, high = it.endInclusive)) } // the part may have grown
                     sectioning = true
-                    scene.pickable(Native.FACES or Native.PLANES)
+                    scene.pickable(if (studio == null) Native.FACES or Native.PLANES else Native.FACES)
                     scene.select(emptyList())
                 }
             }
@@ -612,14 +615,19 @@ class Workspace(private val context: Context, private val settings: Settings) {
     /** Through the middle of the part, and the half in front is taken away. */
     fun cutAlong(plane: String) {
         val n = when (plane) { "XY" -> floatArrayOf(0f, 0f, 1f); "XZ" -> floatArrayOf(0f, 1f, 0f); else -> floatArrayOf(1f, 0f, 0f) }
-        cutInMiddle(plane, n, 0f)
+        cutThrough(plane, n, null)
     }
-    private fun cutInMiddle(plane: String, n: FloatArray, base: Float) {
+    /** At the place [at], or through the middle when that is not inside the part; the half in front is taken away. */
+    private fun cutThrough(plane: String, n: FloatArray, at: Float?) {
         val eye = scene.towardsEye()
-        val section = Section(plane, n[0], n[1], n[2], base, 0f, n[0] * eye[0] + n[1] * eye[1] + n[2] * eye[2] < 0)
-        val reach = scene.reach(section)
-        cut(section.copy(offset = Format.number(((reach.start + reach.endInclusive) / 2).toDouble()).toFloatOrNull() ?: 0f))
+        val side = if (n[0] * eye[0] + n[1] * eye[1] + n[2] * eye[2] < 0) -1f else 1f
+        val reach = scene.reach(n[0] * side, n[1] * side, n[2] * side)
+        val whole = Section(plane, n[0] * side, n[1] * side, n[2] * side, reach.start, reach.endInclusive, reach.endInclusive, true)
+        val here = at?.times(side)
+        cut(if (here != null && here > reach.start + 0.001f && here < reach.endInclusive - 0.001f) whole.copy(at = here)
+            else whole.deep(Format.number(whole.size / 2.0).toFloatOrNull() ?: 0f))
     }
+    /** Along a flat face or a construction plane */
     private fun cutAlongFace(id: Int) {
         val part = current ?: return
         val revision = Native.viewRevision(scene.handle)
@@ -627,7 +635,16 @@ class Workspace(private val context: Context, private val settings: Settings) {
             val face = onKernel(part, null) { Native.facePlane(it, id, revision) }
             if (!sectioning || part !== current) return@launch
             scene.select(emptyList())
-            if (face == null) part.say("A section needs a flat face") else cutInMiddle("Face", face, face[3])
+            if (face == null) part.say("A section needs a flat face or a plane") else cutThrough(if (kindOf(id) == Native.PLANES) "Plane" else "Face", face, face[3])
+        }
+    }
+    /** Along a construction plane of the browser, also when it is hidden */
+    fun cutAlong(plane: BrowserItem) {
+        val part = current ?: return
+        launch {
+            val found = onKernel(part, null) { Native.stepPlane(it, plane.step) }
+            if (!sectioning || part !== current) return@launch
+            if (found == null) part.say("${plane.name} cannot be used") else cutThrough(plane.name, found, found[3])
         }
     }
 

@@ -258,14 +258,21 @@ FN(jdoubleArray, pull)(JNIEnv* env, jobject, jlong h) {
     return a;
 }
 // The outward direction of a flat face and its place along it, or nothing
-FN(jfloatArray, facePlane)(JNIEnv* env, jobject, jlong h, jint id, jint revision) {
-    gp_Dir up;
-    double at = 0;
-    if (!doc(h).facePlane(std::uint32_t(id), revision, up, at)) return nullptr;
+static jfloatArray planeRow(JNIEnv* env, const gp_Dir& up, double at) {
     const float v[] = {float(up.X()), float(up.Y()), float(up.Z()), float(at)};
     jfloatArray a = env->NewFloatArray(4);
     if (a) env->SetFloatArrayRegion(a, 0, 4, v);
     return a;
+}
+FN(jfloatArray, facePlane)(JNIEnv* env, jobject, jlong h, jint id, jint revision) {
+    gp_Dir up;
+    double at = 0;
+    return doc(h).facePlane(std::uint32_t(id), revision, up, at) ? planeRow(env, up, at) : nullptr;
+}
+FN(jfloatArray, stepPlane)(JNIEnv* env, jobject, jlong h, jint step) {
+    gp_Dir up;
+    double at = 0;
+    return doc(h).stepPlane(step, up, at) ? planeRow(env, up, at) : nullptr;
 }
 // Rows of a label and a value, titles without a value, and lines to draw as "@" with six numbers
 FN(jobjectArray, measure)(JNIEnv* env, jobject, jlong h, jintArray ids, jint revision) {
