@@ -95,7 +95,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
             Column(Modifier.weight(1f)) {
                 Spacer(Modifier.windowInsetsTopHeight(insets).fillMaxWidth().background(palette.bar))
                 TopBar(work, actions)
-                Ribbon(work, settings, actions)
+                Ribbon(work, actions.settings, actions)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val sheet = work.sheet
                     if (sheet != null) { DrawingView(work, sheet, actions.settings); return@BoxWithConstraints }
@@ -108,7 +108,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                     if (notice.isNotEmpty()) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
                         Label(notice, Modifier.padding(12.dp, 8.dp), color = if (work.scene.holding) palette.accent else palette.text, bold = work.scene.holding)
                     }
-                    CubeAndCommand(work, actions.settings) // over the others, because its window can be moved
+                    CubeAndCommand(work, actions) // over the others, because its window can be moved
                     AskSize(work)
                     MarkingMenu(work, actions, maxWidth.value, maxHeight.value)
                 }
@@ -265,7 +265,8 @@ fun Group(title: String, tools: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BoxScope.CubeAndCommand(work: Workspace, settings: Settings) {
+private fun BoxScope.CubeAndCommand(work: Workspace, actions: Actions) {
+    val settings = actions.settings
     val scene = work.scene
     val place = remember { WindowPlace(settings) }
     val studio = work.studio
