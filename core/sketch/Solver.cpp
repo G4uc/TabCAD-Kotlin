@@ -1,6 +1,8 @@
 #include "Solver.h"
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <queue>
 
 namespace tabcad {
 namespace {
@@ -113,49 +115,63 @@ Freedom freedom(int variables, const std::vector<double>& ease, const std::vecto
     Freedom f;
     std::vector<int> pivotRow(n, -1);
     std::vector<char> used(m);
-    Row sum;
-    for (;;) { // eliminate with a large element that changes few others
-        size_t pi = 0;
-        int pj = -1;
-        double value = 0, least = 1e300;
-        for (size_t i = 0; i < m; ++i) if (!used[i]) {
-            double most = 0;
-            for (const auto& e : rows[i]) most = std::max(most, std::abs(e.second));
-            if (most <= 1e-7) continue;
-            for (const auto& [v, d] : rows[i]) {
-                const double work = double(rows[i].size() - 1) * double(uses[size_t(v)] - 1), a = std::abs(d);
-                if (a < 0.3 * most || work > least || (work == least && a <= std::abs(value))) continue;
-                least = work;
-                value = d;
-                pi = i;
-                pj = v;
-            }
+    std::vector<std::vector<int>> holders(n); // the rows that have this variable, or had it once
+    for (size_t i = 0; i < m; ++i) for (const auto& e : rows[i]) holders[size_t(e.first)].push_back(int(i));
+    // Eliminate with a large element that changes few others: the best one of this row
+    struct Pick { double work = 1e300, value = 0; int column = -1; };
+    const auto pick = [&](size_t i) {
+        Pick p;
+        double most = 0;
+        for (const auto& e : rows[i]) most = std::max(most, std::abs(e.second));
+        if (most <= 1e-7) return p;
+        for (const auto& [v, d] : rows[i]) {
+            const double work = double(rows[i].size() - 1) * double(uses[size_t(v)] - 1), a = std::abs(d);
+            if (a < 0.3 * most || work > p.work || (work == p.work && a <= std::abs(p.value))) continue;
+            p = {work, d, v};
         }
-        if (pj < 0) break;
+        return p;
+    };
+    // The rows with the least work first. What stands here can be out of date; it is looked at again when its turn comes.
+    using Turn = std::pair<double, int>;
+    std::priority_queue<Turn, std::vector<Turn>, std::greater<Turn>> turns;
+    const auto queue = [&](size_t i) { if (const Pick p = pick(i); p.column >= 0) turns.push({p.work, int(i)}); };
+    for (size_t i = 0; i < m; ++i) queue(i);
+    Row sum;
+    while (!turns.empty()) {
+        const auto [work, row] = turns.top();
+        turns.pop();
+        const size_t pi = size_t(row);
+        if (used[pi]) continue;
+        const Pick best = pick(pi);
+        if (best.column < 0) continue;
+        if (best.work > work && !turns.empty() && best.work > turns.top().first) { turns.push({best.work, row}); continue; }
+        const int pj = best.column;
         used[pi] = 1;
-        pivotRow[size_t(pj)] = int(pi);
+        pivotRow[size_t(pj)] = row;
         ++f.rank;
-        for (auto& e : rows[pi]) e.second /= value;
+        for (auto& e : rows[pi]) e.second /= best.value;
         const Row& pivot = rows[pi];
-        for (size_t i = 0; i < m && uses[size_t(pj)] > 1; ++i) if (i != pi) {
-            Row& row = rows[i];
-            const auto at = std::lower_bound(row.begin(), row.end(), pj, [](const auto& e, int v) { return e.first < v; });
-            if (at == row.end() || at->first != pj) continue;
+        for (int h : holders[size_t(pj)]) if (h != row) {
+            Row& other = rows[size_t(h)];
+            const auto at = std::lower_bound(other.begin(), other.end(), pj, [](const auto& e, int v) { return e.first < v; });
+            if (at == other.end() || at->first != pj) continue;
             const double q = at->second;
             sum.clear();
-            auto a = row.begin();
+            auto a = other.begin();
             auto b = pivot.begin();
-            while (a != row.end() || b != pivot.end()) {
-                if (b == pivot.end() || (a != row.end() && a->first < b->first)) { sum.push_back(*a++); continue; }
-                const bool both = a != row.end() && a->first == b->first;
+            while (a != other.end() || b != pivot.end()) {
+                if (b == pivot.end() || (a != other.end() && a->first < b->first)) { sum.push_back(*a++); continue; }
+                const bool both = a != other.end() && a->first == b->first;
                 const double d = (both ? a->second : 0) - q * b->second;
                 const bool zero = b->first == pj || std::abs(d) < 1e-14;
                 if (!zero) sum.push_back({b->first, d});
+                if (!zero && !both) holders[size_t(b->first)].push_back(h);
                 uses[size_t(b->first)] += int(!zero) - int(both);
                 if (both) ++a;
                 ++b;
             }
-            row.swap(sum);
+            other.swap(sum);
+            if (!used[size_t(h)]) queue(size_t(h));
         }
     }
     f.free.assign(n, 0);

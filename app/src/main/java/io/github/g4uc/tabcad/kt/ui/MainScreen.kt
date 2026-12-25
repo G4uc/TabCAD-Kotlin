@@ -153,17 +153,19 @@ private fun TopBar(work: Workspace, actions: Actions) {
         Spacer(Modifier.width(8.dp))
         val tabs = rememberLazyListState()
         LaunchedEffect(part, work.parts.size) { work.parts.indexOf(part).takeIf { it >= 0 }?.let { tabs.animateScrollToItem(it) } }
-        LazyRow(Modifier.weight(1f).fillMaxHeight().padding(top = 6.dp), tabs, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            itemsIndexed(work.parts, key = { _, p -> p.id }) { _, p -> Tab(p, p === part, { work.select(p) }, { actions.close(p) }) }
-        }
-        Box {
-            IconButton("plus", "New or open", { newMenu = true })
-            MenuPopup(newMenu, { newMenu = false }) {
-                fun item(action: () -> Unit) = { newMenu = false; action() }
-                MenuItem("New File", onClick = item(work::newFile))
-                MenuItem("Open…", onClick = item(actions::open))
-                if (work.recent.isNotEmpty()) MenuLine()
-                for (r in work.recent) MenuItem(r.name, onClick = item { work.open(r.uri) })
+        Row(Modifier.weight(1f).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+            LazyRow(Modifier.weight(1f, fill = false).fillMaxHeight().padding(top = 6.dp), tabs, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                itemsIndexed(work.parts, key = { _, p -> p.id }) { _, p -> Tab(p, p === part, { work.select(p) }, { actions.close(p) }) }
+            }
+            Box { // right after the last tab, as in a web browser; with many tabs it stays at the end of the row
+                IconButton("plus", "New or open", { newMenu = true })
+                MenuPopup(newMenu, { newMenu = false }) {
+                    fun item(action: () -> Unit) = { newMenu = false; action() }
+                    MenuItem("New File", onClick = item(work::newFile))
+                    MenuItem("Open…", onClick = item(actions::open))
+                    if (work.recent.isNotEmpty()) MenuLine()
+                    for (r in work.recent) MenuItem(r.name, onClick = item { work.open(r.uri) })
+                }
             }
         }
         IconButton(if (c.dark) "sun" else "moon", if (c.dark) "Light theme" else "Dark theme", actions::toggleTheme)

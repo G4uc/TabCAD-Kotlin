@@ -471,7 +471,8 @@ FN(jfloatArray, sketchMarks)(JNIEnv* env, jobject, jlong h, jobjectArray texts) 
     std::vector<float> v;
     std::string all;
     for (const auto& m : view(h).sketchMarks()) {
-        v.insert(v.end(), {float(m.kind), float(m.ink), float(m.points.size())});
+        v.insert(v.end(), {float(m.kind), float(m.ink), float(m.points.size() + (m.kind == Mark::Band))});
+        if (m.kind == Mark::Band) v.insert(v.end(), {float(m.width), 0.f}); // comes first, as if it were a point
         for (Dot p : m.points) { v.push_back(float(p.x)); v.push_back(float(p.y)); }
         if (m.kind == Mark::Text || m.kind == Mark::Spot) all += m.text + "\n";
     }

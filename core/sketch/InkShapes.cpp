@@ -167,22 +167,28 @@ bool cross(const Sketch& s, const InkShape& a, const InkShape& b) {
     if (!a.box.meets(b.box)) return false;
     const auto reaches = [&](const InkShape& u, const InkShape& v) { // with the start of an outline, inside or on its edge
         return std::any_of(u.loops.begin(), u.loops.end(), [&](const Loop& l) {
-            return v.holds(s, l[0].a) || std::any_of(v.curves.begin(), v.curves.end(), [&](int id) { return distanceTo(s, *s.curve(id), l[0].a) < kSame; });
+            return v.holds(l[0].a) || std::any_of(v.curves.begin(), v.curves.end(), [&](int id) { return distanceTo(s, *s.curve(id), l[0].a) < kSame; });
         });
     };
     if (reaches(a, b) || reaches(b, a)) return true;
     Sketch t = s;
     t.curves.clear();
-    for (const auto* k : {&a, &b}) for (int id : k->curves) t.curves.push_back(*s.curve(id));
-    for (int id : a.curves) for (const auto& x : crossings(t, id)) if (has(b.curves, x.with)) return true;
+    std::vector<Box> boxes;
+    const auto near = [&](const InkShape& u, const InkShape& v) { // only what comes close to the other one
+        std::vector<int> ids;
+        for (int id : u.curves) if (const auto& c = *s.curve(id); boxOf(s, c).meets(v.box)) { t.curves.push_back(c); boxes.push_back(boxOf(s, c)); ids.push_back(id); }
+        return ids;
+    };
+    const auto mine = near(a, b), others = near(b, a);
+    for (int id : mine) for (const auto& x : crossings(t, id, &boxes)) if (has(others, x.with)) return true;
     return false;
 }
 } // namespace
 
-bool InkShape::holds(const Sketch& s, Dot p) const {
+bool InkShape::holds(Dot p) const {
     if (!box.holds(p)) return false;
     bool in = false;
-    for (const auto& l : loops) if (winding(s, l, p)) in = !in;
+    for (const auto& l : edges) if (winding(l, p)) in = !in;
     return in;
 }
 
@@ -219,6 +225,7 @@ std::vector<InkShape> inkShapes(const Sketch& s) {
                 const auto& e = ends[from];
                 i = used[e[0]] ? e[1] : e[0];
             }
+            k.edges.push_back(edgesOf(s, l));
             k.loops.push_back(std::move(l));
         }
         k.box = around(s, k.curves);
@@ -252,7 +259,7 @@ bool joinInk(Sketch& s, int ink, double width) {
         t.curves.erase(std::remove_if(t.curves.begin(), t.curves.end(), [&](const SketchCurve& c) { return !has(old, c.id); }), t.curves.end());
         t.rules.clear();
         std::vector<Region> joined;
-        if (!outlineOf(t, [&](Dot p) { return std::any_of(with.begin(), with.end(), [&](const InkShape* k) { return k->holds(t, p); }); }, own->box, joined) || joined.empty()) continue;
+        if (!outlineOf(t, [&](Dot p) { return std::any_of(with.begin(), with.end(), [&](const InkShape* k) { return k->holds(p); }); }, own->box, joined) || joined.empty()) continue;
         for (auto& r : joined) // slits between strokes that nobody meant
             r.holes.erase(std::remove_if(r.holes.begin(), r.holes.end(), [&](const Loop& h) { return areaOf(t, h) < 0.03 * width * width; }), r.holes.end());
         replace(next, t, old, joined, ink, nullptr);
@@ -281,13 +288,13 @@ bool eraseUnder(Sketch& s, const std::vector<FreePath>& outline, double width, s
         const auto shapes = inkShapes(s);
         const Sketch before = s;
         for (const auto& k : shapes) {
-            if (has(done, k.ink)) continue;
+            if (has(done, k.ink) || !k.box.meets(rubber.box)) continue;
             t.curves = alone;
             for (int id : k.curves) t.curves.push_back(*before.curve(id));
             for (auto& c : t.curves) if (has(rubber.curves, c.id)) c.ink = 0;
             if (!cross(t, k, rubber)) { done.push_back(k.ink); continue; }
             std::vector<Region> left;
-            if (!outlineOf(t, [&](Dot p) { return k.holds(t, p) && !rubber.holds(t, p); }, rubber.box, left)) { again = true; continue; }
+            if (!outlineOf(t, [&](Dot p) { return k.holds(p) && !rubber.holds(p); }, rubber.box, left)) { again = true; continue; }
             left.erase(std::remove_if(left.begin(), left.end(), [&](const Region& r) { return r.area < 0.02 * width * width; }), left.end()); // crumbs
             replace(s, t, k.curves, left, k.ink, made);
             done.push_back(k.ink);
@@ -295,12 +302,11 @@ bool eraseUnder(Sketch& s, const std::vector<FreePath>& outline, double width, s
             changed = true;
         }
         if (attempt) { if (!again) return changed; continue; }
-        // Lines, and shapes that are open
+        // Thin lines, and shapes that are open
         std::vector<int> closed;
         for (const auto& k : shapes) closed.insert(closed.end(), k.curves.begin(), k.curves.end());
-        std::vector<int> gone;
         for (const auto& c : before.curves) {
-            if (c.fixed || has(closed, c.id) || !boxOf(before, c).meets(rubber.box)) continue;
+            if ((!c.ink && !c.hand) || c.fixed || has(closed, c.id) || !boxOf(before, c).meets(rubber.box)) continue;
             t.curves = alone;
             t.curves.push_back(c);
             const double end = whole(before, c), tiny = kSame / perUnit(before, c);
@@ -314,7 +320,7 @@ bool eraseUnder(Sketch& s, const std::vector<FreePath>& outline, double width, s
             bool cut = false;
             for (size_t i = 0; i + 1 < cuts.size(); ++i) {
                 if (cuts[i + 1] - cuts[i] < tiny) continue;
-                if (rubber.holds(t, along(t, c, (cuts[i] + cuts[i + 1]) / 2))) { cut = true; continue; }
+                if (rubber.holds(along(t, c, (cuts[i] + cuts[i + 1]) / 2))) { cut = true; continue; }
                 if (!keep.empty() && std::abs(keep.back().second - cuts[i]) < 2 * tiny) keep.back().second = cuts[i + 1]; else keep.push_back({cuts[i], cuts[i + 1]});
             }
             if (!cut) continue;
@@ -322,9 +328,6 @@ bool eraseUnder(Sketch& s, const std::vector<FreePath>& outline, double width, s
             s.cut(c.id, keep);
             changed = true;
         }
-        for (const auto& p : s.points) if (p.own && !p.fixed && p.id != Sketch::kOrigin && rubber.holds(t, p.at)
-            && std::none_of(s.curves.begin(), s.curves.end(), [&](const SketchCurve& c) { return c.a == p.id || c.b == p.id || c.c == p.id; })) gone.push_back(p.id);
-        if (!gone.empty()) { s.erase(gone); changed = true; }
         if (!again) return changed;
     }
     return changed;

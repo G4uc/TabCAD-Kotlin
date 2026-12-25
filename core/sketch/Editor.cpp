@@ -26,8 +26,7 @@ SketchEditor::SketchEditor(Sketch s, Parameters parameters) : m_sketch(std::move
 
 void SketchEditor::changed() {
     ++m_version;
-    m_freedoms = m_sketch.freedoms();
-    m_free = m_sketch.movable();
+    m_free = m_sketch.movable(&m_freedoms);
     std::sort(m_free.begin(), m_free.end());
     if (!m_sketch.texts.empty()) m_full = m_sketch.full();
     m_regions = findRegions(full());
@@ -82,7 +81,7 @@ void SketchEditor::selectStrokes() {
             for (size_t i = 0; i < m_strokes.size(); ++i) if (has(m_strokes[i].curves, p.curve)) { if (first < 0) first = int(i); if (int(i) != first) last = int(i); return true; }
             return false;
         });
-        if (inside || (drawn && last >= 0) || std::any_of(shapes.begin(), shapes.end(), [&](const InkShape& k) { return k.holds(m_sketch, r.inside); })) m_areas.push_back(r.key);
+        if (inside || (drawn && last >= 0) || std::any_of(shapes.begin(), shapes.end(), [&](const InkShape& k) { return k.holds(r.inside); })) m_areas.push_back(r.key);
     }
 }
 std::vector<Region> SketchEditor::pickedAreas() const {
@@ -635,7 +634,7 @@ void SketchEditor::createStroke(double mm) {
         }
     }
     if (made.empty() && !m_eraser) { m_sketch = before; return; }
-    if (m_construction) for (auto& c : m_sketch.curves) if (has(made, c.id)) c.construction = true;
+    for (auto& c : m_sketch.curves) if (has(made, c.id)) { c.hand = !width; c.construction = m_construction; }
     if (!made.empty() && !width && !m_construction) { stroke.curves = made; m_strokes.push_back(std::move(stroke)); }
     m_before = before;
     std::swap(m_sketch, m_before);
@@ -839,7 +838,7 @@ std::string SketchEditor::hint() const {
     case SketchTool::Point: return "Tap to add points";
     case SketchTool::Trim: return "Tap the pieces to remove";
     case SketchTool::Corner: return "Tap a corner between two lines";
-    case SketchTool::Freehand: if (m_eraser > 0) return "Rub out with the pen"; return m_areas.empty() ? "Draw with the pen; a pen width makes thick lines that can be extruded" : "Draw more, or tap Extrude to pull what you have drawn";
+    case SketchTool::Freehand: if (m_eraser > 0) return "Draw over what you want to erase; only freehand drawing goes away"; return m_areas.empty() ? "Draw with the pen; a pen width makes thick lines that can be extruded" : "Draw more, or tap Extrude to pull what you have drawn";
     case SketchTool::Mirror: return "Select curves, then tap the line to mirror over";
     case SketchTool::Dimension: return m_selected.empty() ? "Tap a line, a circle or two points" : m_selected.size() == 1 ? "Tap where the size should stand, or a second item" : "Tap where the size should stand";
     case SketchTool::Constrain: return m_rule == Rule::Symmetric ? "Tap two points, then the line between them" : m_rule == Rule::Fix ? "Tap a point" : m_rule == Rule::Horizontal || m_rule == Rule::Vertical ? "Tap a line, or two points" : "Tap two items";
@@ -928,6 +927,13 @@ void SketchEditor::dimension(std::vector<Mark>& out, Rule kind, const std::vecto
     out.push_back({Mark::Text, ink, {label}, text});
 }
 
+Mark SketchEditor::band(Ink ink, double width, double mm) const {
+    Mark m{Mark::Band, ink, {m_ink[0]}, {}, width};
+    const double step = std::max(mm, width / 16);
+    for (const Dot& p : m_ink) if (size(p - m.points.back()) > step) m.points.push_back(p);
+    m.points.push_back(m_ink.back());
+    return m;
+}
 void SketchEditor::draft(std::vector<Mark>& out, double mm) const {
     if (m_tool == SketchTool::Freehand) {
         const double width = m_eraser > 0 ? m_eraser : m_width;
@@ -937,14 +943,9 @@ void SketchEditor::draft(std::vector<Mark>& out, double mm) const {
             for (int i = 0; i <= 32; ++i) ring.points.push_back(around(m_at, width / 2, kPi * i / 16));
             out.push_back(std::move(ring));
         }
-        if (m_ink.size() < 2) return;
-        if (width > 0) for (double side : {-0.5, 0.5}) {
-            Mark edge{Mark::Line, color, {}, {}};
-            Dot from = m_ink[0];
-            for (const Dot& p : m_ink) if (size(p - from) > std::max(3 * mm, width / 6)) { edge.points.push_back((from + p) * 0.5 + normal(unit(p - from)) * (side * width)); from = p; }
-            if (edge.points.size() > 1) out.push_back(std::move(edge));
-        }
-        if (!m_eraser) out.push_back({Mark::Line, color, m_ink, {}});
+        if (m_eraser > 0 || m_ink.empty()) return; // marks() shows what is rubbed out
+        if (width > 0) out.push_back(band(Ink::PickedArea, width, mm));
+        else if (m_ink.size() > 1) out.push_back({Mark::Line, color, m_ink, {}});
         return;
     }
     const auto letters = [&](const SketchText& t, Ink ink) { // hung on the point of its own small sketch
@@ -1013,7 +1014,9 @@ void SketchEditor::wordMarks(const Sketch& f, const SketchText& t, Ink ink, std:
 }
 
 std::vector<Mark> SketchEditor::marks(double mm) const {
-    std::vector<Mark> out;
+    std::vector<Mark> out, rubbed;
+    const bool rubs = m_tool == SketchTool::Freehand && m_eraser > 0 && !m_ink.empty();
+    const auto byHand = [](const SketchCurve& c) { return c.ink || c.hand; };
     for (const auto& r : m_regions) {
         Mark m{Mark::Area, std::find(m_areas.begin(), m_areas.end(), r.key) != m_areas.end() ? Ink::PickedArea : r.key == m_hoverArea ? Ink::HoverArea : Ink::Area, {}, {}};
         const auto add = [&](const Loop& l) {
@@ -1023,15 +1026,21 @@ std::vector<Mark> SketchEditor::marks(double mm) const {
         };
         add(r.outer); // even-odd filling: the way to a hole and back cancels out
         for (const auto& h : r.holes) { add(h); m.points.push_back(r.outer[0].a); }
-        out.push_back(std::move(m));
+        (rubs && std::all_of(r.outer.begin(), r.outer.end(), [&](const Piece& p) { return byHand(*full().curve(p.curve)); }) ? rubbed : out).push_back(std::move(m));
     }
     const Dot o{};
     out.push_back({Mark::Line, Ink::Axis, {o, {40 * mm, 0}}, {}});
     out.push_back({Mark::Line, Ink::Axis, {o, {0, 40 * mm}}, {}});
     const auto free = [&](int id) { return std::binary_search(m_free.begin(), m_free.end(), id); };
+    const auto below = std::ptrdiff_t(out.size());
     for (const auto& c : m_sketch.curves) {
         const Ink ink = has(m_selected, c.id) ? Ink::Selected : c.id == m_hoverId && m_tool != SketchTool::Trim ? Ink::Hover : c.centre ? Ink::Centre : c.construction ? Ink::Construction : c.fixed ? Ink::Reference : free(c.id) ? Ink::Free : Ink::Fixed;
-        out.push_back({Mark::Line, ink, outline(c, 0, c.kind == CurveKind::Line ? 1 : sweep(m_sketch, c)), {}});
+        (rubs && byHand(c) ? rubbed : out).push_back({Mark::Line, ink, outline(c, 0, c.kind == CurveKind::Line ? 1 : sweep(m_sketch, c)), {}});
+    }
+    if (rubs) { // it goes away while the pen moves, as it will when the pen is lifted
+        rubbed.insert(rubbed.begin(), Mark{Mark::Layer, Ink::Remove, {}, {}});
+        rubbed.push_back(band(Ink::Remove, m_eraser, mm));
+        out.insert(out.begin() + below, std::make_move_iterator(rubbed.begin()), std::make_move_iterator(rubbed.end()));
     }
     for (const auto& t : m_sketch.texts) wordMarks(full(), t, std::find(m_areas.begin(), m_areas.end(), "t" + std::to_string(t.id)) != m_areas.end() ? Ink::Selected : free(t.at) ? Ink::Free : Ink::Fixed, out);
     if (const auto* c = m_tool == SketchTool::Trim ? m_sketch.curve(m_hoverId) : nullptr) { // what a tap would remove

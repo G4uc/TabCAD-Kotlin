@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as Extent
+import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -155,7 +157,7 @@ fun SketchPalette(work: Workspace, modifier: Modifier) {
                     }
                 }
             }
-            Toggle("Join strokes", pen.joins) { pen.joins = !pen.joins; scene.sketchDo(Native.SKETCH_JOIN, if (pen.joins) 1.0 else 0.0) }
+            Toggle("Auto-connect", pen.joins) { pen.joins = !pen.joins; scene.sketchDo(Native.SKETCH_JOIN, if (pen.joins) 1.0 else 0.0) }
             Label(if (pen.erases) "Eraser width" else "Pen width", Modifier.padding(start = 12.dp, top = 6.dp))
             Option(PEN, width, { focus.clearFocus() }, if (pen.erases) 0.5 else 0.0, ::choose)
             Row(Modifier.padding(horizontal = 8.dp)) {
@@ -349,6 +351,7 @@ fun SketchOverlay(scene: Scene3D) {
         val axis = PathEffect.dashPathEffect(floatArrayOf(16.dp.toPx(), 4.dp.toPx(), 3.dp.toPx(), 4.dp.toPx()))
         var word = 0
         var i = 0
+        var layer = false
         while (i + 2 < m.size) {
             val kind = m[i].toInt()
             val ink = m[i + 1].toInt()
@@ -363,6 +366,14 @@ fun SketchOverlay(scene: Scene3D) {
                     for (k in 0 until n) { val p = at(k); if (k == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
                     if (kind == AREA) drawPath(path, color)
                     else drawPath(path, color, style = Stroke((WIDTHS[ink] * wide).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = if (ink == CONSTRUCTION) dashes else if (ink == CENTRE) axis else null))
+                }
+                LAYER -> { drawContext.canvas.saveLayer(size.toRect(), LAYER_PAINT); layer = true }
+                BAND -> {
+                    path.reset()
+                    for (k in 1 until n) { val p = at(k); if (k == 1) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
+                    drawPath(path, color, style = Stroke(at(0).x, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = if (layer) BlendMode.Clear else BlendMode.SrcOver)
+                    if (layer) drawContext.canvas.restore()
+                    layer = false
                 }
                 SPOT -> {
                     val name = words.getOrElse(word++) { "" }
@@ -394,6 +405,9 @@ private const val LINE = 0
 private const val AREA = 1
 private const val SPOT = 2
 private const val TEXT = 3
+private const val BAND = 4
+private const val LAYER = 5
+private val LAYER_PAINT = androidx.compose.ui.graphics.Paint()
 private const val CONSTRUCTION = 3
 private const val SNAP = 10
 private const val CENTRE = 16

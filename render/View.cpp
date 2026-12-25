@@ -202,7 +202,11 @@ std::vector<Mark> View::sketchMarks() const {
     if (!m_editor) return {};
     auto marks = m_editor->marks(dpSize());
     const Vec2 o = m_camera.project(m_origin, m_size), x = m_camera.project(m_origin + m_x, m_size) - o, y = m_camera.project(m_origin + m_y, m_size) - o;
-    for (auto& m : marks) for (auto& p : m.points) p = {o.x + x.x * p.x + y.x * p.y, o.y + x.y * p.x + y.y * p.y};
+    const double scale = std::sqrt(std::abs(double(x.x) * y.y - double(x.y) * y.x));
+    for (auto& m : marks) {
+        m.width *= scale;
+        for (auto& p : m.points) p = {o.x + x.x * p.x + y.x * p.y, o.y + x.y * p.x + y.y * p.y};
+    }
     return marks;
 }
 unsigned View::sketchTap(Vec2 at, bool add, double reach) {

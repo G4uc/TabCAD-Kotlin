@@ -4,6 +4,7 @@
 #include <cmath>
 #include <locale>
 #include <sstream>
+#include <unordered_set>
 
 namespace tabcad {
 namespace {
@@ -46,6 +47,7 @@ double direction(Dot d) { return std::atan2(d.y, d.x) * 180 / kPi; }
 Dot polar(Dot c, double r, double degrees) { return {c.x + r * std::cos(degrees * kPi / 180), c.y + r * std::sin(degrees * kPi / 180)}; }
 template <class T> int findIndex(const std::vector<T>& v, int id) {
     if (id <= 0) return -1;
+    if (size_t(id) <= v.size() && v[size_t(id) - 1].id == id) return id - 1; // nothing was deleted yet
     // Nearly always in order, as new ones go to the end
     const auto near = std::lower_bound(v.begin(), v.end(), id, [](const T& t, int i) { return t.id < i; });
     if (near != v.end() && near->id == id) return int(near - v.begin());
@@ -57,7 +59,7 @@ bool has(const std::vector<int>& v, int id) { return std::find(v.begin(), v.end(
 
 double dot(Dot a, Dot b) { return a.x * b.x + a.y * b.y; }
 double cross(Dot a, Dot b) { return a.x * b.y - a.y * b.x; }
-double size(Dot a) { return std::hypot(a.x, a.y); }
+double size(Dot a) { return std::sqrt(a.x * a.x + a.y * a.y); } // millimetres are far from where this could overflow
 
 Sketch::Sketch() { points.push_back({kOrigin, {0, 0}, true, true}); }
 int Sketch::pointIndex(int id) const { return findIndex(points, id); }
@@ -119,23 +121,24 @@ std::vector<int> Sketch::addSlot(int from, int to, double r) {
 }
 
 void Sketch::erase(const std::vector<int>& ids) {
-    std::vector<int> gone = ids;
-    gone.erase(std::remove(gone.begin(), gone.end(), kOrigin), gone.end());
-    const auto missing = [&](int id) { return has(gone, id); };
+    std::unordered_set<int> gone(ids.begin(), ids.end());
+    gone.erase(kOrigin);
+    const auto missing = [&](int id) { return gone.count(id) > 0; };
     texts.erase(std::remove_if(texts.begin(), texts.end(), [&](const SketchText& t) { // with the point it hangs on
         const bool go = missing(t.id) || missing(t.at);
-        if (go && t.at != kOrigin && !missing(t.at) && std::none_of(curves.begin(), curves.end(), [&](const SketchCurve& c) { return uses(c, t.at); })) gone.push_back(t.at);
+        if (go && t.at != kOrigin && !missing(t.at) && std::none_of(curves.begin(), curves.end(), [&](const SketchCurve& c) { return uses(c, t.at); })) gone.insert(t.at);
         return go;
     }), texts.end());
     curves.erase(std::remove_if(curves.begin(), curves.end(), [&](const SketchCurve& c) {
         const bool go = missing(c.id) || missing(c.a) || missing(c.b) || missing(c.c);
-        if (go && !missing(c.id)) gone.push_back(c.id);
+        if (go) gone.insert(c.id);
         return go;
     }), curves.end());
+    std::unordered_set<int> used;
+    for (const auto& c : curves) for (int id : {c.a, c.b, c.c}) used.insert(id);
     points.erase(std::remove_if(points.begin(), points.end(), [&](const SketchPoint& p) {
-        const bool used = std::any_of(curves.begin(), curves.end(), [&](const SketchCurve& c) { return uses(c, p.id); });
-        const bool go = p.id != kOrigin && !used && (missing(p.id) || !p.own);
-        if (go && !missing(p.id)) gone.push_back(p.id);
+        const bool go = p.id != kOrigin && !used.count(p.id) && (missing(p.id) || !p.own);
+        if (go) gone.insert(p.id);
         return go;
     }), points.end());
     rules.erase(std::remove_if(rules.begin(), rules.end(), [&](const SketchRule& r) {
@@ -455,11 +458,12 @@ int Sketch::freedoms() const {
     equations(variables(), branches(), q);
     return int(std::count_if(e.begin(), e.end(), [](double v) { return v > 0; })) - freedom(int(e.size()), e, q).rank;
 }
-std::vector<int> Sketch::movable() const {
+std::vector<int> Sketch::movable(int* freedoms) const {
     std::vector<Equation> q;
     equations(variables(), branches(), q);
     const auto e = eases();
     const Freedom f = freedom(int(e.size()), e, q);
+    if (freedoms) *freedoms = int(std::count_if(e.begin(), e.end(), [](double v) { return v > 0; })) - f.rank;
     std::vector<int> ids;
     const auto moves = [&](int id) { const int i = pointIndex(id); return i >= 0 && (f.free[size_t(2 * i)] || f.free[size_t(2 * i + 1)]); };
     for (const auto& p : points) if (moves(p.id)) ids.push_back(p.id);
@@ -548,6 +552,7 @@ std::vector<Crossing> crossings(const Sketch& s, int curveId, const std::vector<
     for (size_t i = 0; i < s.curves.size(); ++i) {
         const auto& o = s.curves[i];
         if (o.id == c->id || !box.meets(boxes ? (*boxes)[i] : boxOf(s, o))) continue;
+        const Box other = boxes ? (*boxes)[i] : boxOf(s, o);
         std::vector<Dot> hits;
         const auto lineCircle = [&](Dot a, Dot b, Dot m, double r) {
             const Dot d = b - a, f = a - m;
@@ -579,6 +584,8 @@ std::vector<Crossing> crossings(const Sketch& s, int curveId, const std::vector<
         }
         // Two curves that go on smoothly into each other meet only there. Rounding would find that place
         // a little beside it, or a second one.
+        hits.erase(std::remove_if(hits.begin(), hits.end(), [&](Dot h) { return !box.holds(h) || !other.holds(h); }), hits.end());
+        if (hits.empty()) continue;
         std::vector<Dot> joints;
         if (c->kind != CurveKind::Circle && o.kind != CurveKind::Circle && !(cl && ol)) for (int p : {c->a, c->b}) for (int q : {o.a, o.b}) {
             const Dot at = s.at(p);
@@ -639,6 +646,7 @@ bool Sketch::trim(int curveId, Dot near) {
             curves.back().centre = c.centre;
             rules.push_back({m_next++, Rule::Collinear, {rest, curveId}, {}, 0, false, {}});
         } else addArc(c.c, right, c.b, c.construction);
+        curves.back().hand = c.hand;
     } else if (before) k.b = left;
     else k.a = right;
     // Rules about a length that is gone, and points nobody uses
@@ -672,8 +680,9 @@ void Sketch::cut(int curveId, const std::vector<std::pair<double, double>>& keep
     for (size_t i = 1; i < ends.size(); ++i) {
         const int rest = line ? addLine(ends[i].first, ends[i].second, c.construction) : addArc(c.c, ends[i].first, ends[i].second, c.construction);
         curves.back().ink = c.ink;
+        curves.back().hand = c.hand;
         curves.back().centre = c.centre;
-        if (line) rules.push_back({m_next++, Rule::Collinear, {rest, curveId}, {}, 0, false, {}});
+        if (line && !c.ink && !c.hand) rules.push_back({m_next++, Rule::Collinear, {rest, curveId}, {}, 0, false, {}});
     }
     forgetLengths(c);
     erase({});
@@ -766,7 +775,11 @@ std::string Sketch::text() const {
         for (int i : r.items) o << ' ' << i;
         o << ' ' << r.text.size() << ' ' << r.text << '\n';
     }
-    if (texts.empty()) return o.str();
+    // At the end, where older versions of the app do not look
+    std::vector<int> hand;
+    for (const auto& c : curves) if (c.hand && c.id < kTextIds) hand.push_back(c.id);
+    const auto drawnByHand = [&] { if (hand.empty()) return; o << "hand " << hand.size(); for (int id : hand) o << ' ' << id; o << '\n'; };
+    if (texts.empty()) { drawnByHand(); return o.str(); }
     o << texts.size() << '\n';
     for (const auto& t : texts) {
         o << t.id << ' ' << t.at << ' ' << t.style << ' ' << t.centred << ' ' << t.h << ' ' << t.turn;
@@ -786,6 +799,7 @@ std::string Sketch::text() const {
         }
         o.precision(17);
     }
+    drawnByHand();
     return o.str();
 }
 bool Sketch::read(const std::string& text, Sketch& out) {
@@ -874,6 +888,11 @@ bool Sketch::read(const std::string& text, Sketch& out) {
     }
     std::sort(ids.begin(), ids.end());
     if (std::adjacent_find(ids.begin(), ids.end()) != ids.end()) return false;
+    size_t hand = 0;
+    if (in >> word && word == "hand") {
+        if (!(in >> hand) || hand > s.curves.size()) return false;
+        for (int id = 0; hand; --hand) { if (!(in >> id) || s.curveIndex(id) < 0) return false; s.curves[size_t(s.curveIndex(id))].hand = true; }
+    }
     out = std::move(s);
     return true;
 }

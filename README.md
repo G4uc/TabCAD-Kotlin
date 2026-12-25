@@ -53,8 +53,8 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 - A window with the ways to draw each shape, such as a circle by its centre, 2 or 3 points, and exact sizes to type in advance
 - Text in several fonts, to extrude or to engrave; it can be changed later
 - Construction shapes and centrelines; Revolve takes the centreline of a sketch as its axis
-- Freehand with a thin or a thick pen: strokes become smooth lines and arcs, strokes that touch join into one
-  shape that can be extruded, and an eraser rubs out any part
+- Freehand with a thin or a thick pen: what you draw becomes smooth lines and arcs, thick lines that touch become one
+  shape that can be extruded, and an eraser takes any part of it away again
 - Constraints, and dimensions with numbers or expressions; closed areas are found automatically
 
 **Solid**

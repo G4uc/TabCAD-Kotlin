@@ -17,6 +17,7 @@ cmake -S "$WORK/OCCT-${TAG#V}" -B "$WORK/build" -G Ninja \
   -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
   -DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections" -DBUILD_LIBRARY_TYPE=Static \
+  -DBUILD_RELEASE_DISABLE_EXCEPTIONS=OFF \
   -DBUILD_MODULE_FoundationClasses=ON -DBUILD_MODULE_ModelingData=ON -DBUILD_MODULE_ModelingAlgorithms=ON \
   -DBUILD_MODULE_Visualization=OFF -DBUILD_MODULE_ApplicationFramework=OFF \
   -DBUILD_MODULE_DataExchange=OFF -DBUILD_MODULE_DETools=OFF -DBUILD_MODULE_Draw=OFF \

@@ -11,10 +11,13 @@ enum class SketchTool { Select, Line, Rectangle, Circle, Arc, Polygon, Slot, Poi
 // How something in the sketch is drawn; the app has a colour for each.
 enum class Ink { Free, Fixed, Reference, Construction, Selected, Hover, Draft, Dimension, Driven, Area, Snap, Remove, Axis, Glyph, PickedArea, HoverArea, Centre };
 struct Mark {
-    enum Kind { Line, Area, Spot, Text } kind = Line; // an open line, a filled outline, a dot, a text around a point
+    // An open line, a filled outline, a dot, a text around a point, a line as wide as `width`. What comes between a Layer
+    // and the next Band is what the eraser can take away; that Band wipes it out where it runs.
+    enum Kind { Line, Area, Spot, Text, Band, Layer } kind = Line;
     Ink ink = Ink::Free;
     std::vector<Dot> points;
     std::string text;
+    double width = 0;
 };
 
 // Drawing in a sketch: tools, snapping and selection. It works in millimetres on the plane;
@@ -30,7 +33,7 @@ public:
     void setRadius(double r) { if (r > 0) m_radius = r; }
     void setWidth(double w) { if (w >= 0) m_width = w; } // of the freehand pen; 0 draws a line only
     void setEraser(double w) { m_eraser = w > 0 ? w : 0; } // the freehand pen rubs out as wide as this; 0: it draws
-    void setJoin(bool joins) { m_join = joins; } // thick strokes that touch become one shape
+    void setJoin(bool joins) { m_join = joins; } // thick lines that touch become one shape
     void setGrid(bool snaps) { m_grid = snaps; }
     // How the tool draws. Circle: 0 from the centre, 1 through two points, 2 through three. Rectangle: 0 from corner to
     // corner, 1 from the middle, 2 along any direction. Arc: 0 through three points, 1 from the centre. Polygon: 0 up to
@@ -111,6 +114,7 @@ private:
     void changed();
     std::vector<Dot> outline(const SketchCurve& c, double from, double to) const;
     void draft(std::vector<Mark>& out, double mm) const;
+    Mark band(Ink ink, double width, double mm) const; // the freehand line that is being drawn
     static void wordMarks(const Sketch& full, const SketchText& t, Ink ink, std::vector<Mark>& out);
     void dimension(std::vector<Mark>& out, Rule kind, const std::vector<int>& items, Dot label, const std::string& text, Ink ink, double mm) const;
     Dot glyphAt(size_t rule, double mm) const;

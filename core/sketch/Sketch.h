@@ -36,6 +36,7 @@ struct SketchCurve {
     int ink = 0;        // the same number: one shape of the thick pen, see InkShapes.h
     int text = 0;       // it is part of this text, see Sketch::full()
     bool back = false;  // the letter is on its right side, not on the left one
+    bool hand = false;  // a thin line of the freehand pen; the eraser takes only these and the ones with `ink`
 };
 // Outlines that are not drawn curve by curve: strokes of the pen and letters.
 struct FreePiece {
@@ -117,7 +118,7 @@ public:
     bool solve() { return solve({}, 1); }
     double measure(Rule kind, const std::vector<int>& items) const;
     int freedoms() const; // 0 = nothing can move
-    std::vector<int> movable() const; // curves and points that are not decided yet
+    std::vector<int> movable(int* freedoms = nullptr) const; // curves and points that are not decided yet
 
     std::string text() const;
     static bool read(const std::string& text, Sketch& out);
