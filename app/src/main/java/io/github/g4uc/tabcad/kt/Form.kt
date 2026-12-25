@@ -16,7 +16,7 @@ class Choice(key: String, label: String, val options: List<Pair<String, String>>
     fun named(values: Map<String, String>): List<Pair<String, String>> {
         if (key != "pitch") return options
         val (usual, fine) = PITCH_OF[values["size"]] ?: return options
-        return listOf("0" to "Standard, ${Format.number(usual)} mm", "fine" to "Fine, ${Format.number(fine)} mm")
+        return listOf("0" to "Standard, ${Format.number(usual)} mm", "fine" to "Fine, ${Format.number(fine)} mm") + options.drop(2)
     }
 }
 
@@ -30,7 +30,7 @@ private fun flat(key: String, label: String, prompt: String = "A plane or flat f
 private val STRAIGHT = Native.ALL and Native.AREAS.inv() // edges and lines; a round face stands for its axis
 private val COPIES = Choice("operation", "Operation", listOf("new" to "New Body", "join" to "Join"))
 private val THREADS = listOf("0" to "Automatic") + listOf("2", "2.5", "3", "4", "5", "6", "8", "10", "12", "14", "16", "18", "20", "24", "30", "36").map { it to "M$it" }
-private val PITCHES = listOf("0" to "Standard", "fine" to "Fine")
+private val PITCHES = listOf("0" to "Standard", "fine" to "Fine", "turns" to "Number of Turns", "own" to "Own Pitch")
 /** Millimetres from one turn to the next: standard and fine. The same as in core/model/Thread.cpp */
 private val PITCH_OF = mapOf("2" to (0.4 to 0.25), "2.5" to (0.45 to 0.35), "3" to (0.5 to 0.35), "4" to (0.7 to 0.5), "5" to (0.8 to 0.5), "6" to (1.0 to 0.75), "8" to (1.25 to 1.0), "10" to (1.5 to 1.25), "12" to (1.75 to 1.25),
     "14" to (2.0 to 1.5), "16" to (2.0 to 1.5), "18" to (2.5 to 1.5), "20" to (2.5 to 1.5), "24" to (3.0 to 2.0), "30" to (3.5 to 2.0), "36" to (4.0 to 3.0))
@@ -90,6 +90,10 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
     Thread("thread", "Thread", "thread", listOf(Role("face", "Face", "Select a round face", Native.FACES)), listOf(
         Choice("size", "Size", THREADS),
         Choice("pitch", "Pitch", PITCHES),
+        Size("turns", "Turns", "10", 1.0, "") { it["pitch"] == "turns" },
+        Size("rise", "Own Pitch", "2", 0.25) { it["pitch"] == "own" },
+        Choice("groove", "Groove", listOf("0" to "Standard", "own" to "Own Width")),
+        Size("groovewidth", "Width", "1", 0.1) { it["groove"] == "own" },
         Choice("hand", "Direction", listOf("right" to "Right Hand", "left" to "Left Hand")),
         Choice("extent", "Extent", listOf("all" to "Full Length", "part" to "Length")),
         Size("length", "Length", "10", 1.0) { it["extent"] == "part" },

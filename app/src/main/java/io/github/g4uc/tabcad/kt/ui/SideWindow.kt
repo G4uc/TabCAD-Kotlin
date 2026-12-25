@@ -1,17 +1,20 @@
 package io.github.g4uc.tabcad.kt.ui
 
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -23,7 +26,7 @@ import io.github.g4uc.tabcad.kt.trace
 class WindowPlace(private val settings: Settings) {
     var shift by mutableStateOf(Offset(settings.windowX, settings.windowY)); private set
     var real = Offset.Zero // where the edges of the view let it be
-    val moved get() = shift != Offset.Zero
+    val moved by derivedStateOf { shift != Offset.Zero } // so that nothing is composed again while the window follows the finger
     fun move(by: Offset) { shift += by }
     fun settle(at: Offset = real) {
         shift = if (at.getDistance() < 12) Offset.Zero else at
@@ -36,7 +39,23 @@ val LocalWindowPlace = compositionLocalOf<WindowPlace?> { null }
 
 /** The heading of such a window moves it; a double tap brings it back. */
 fun Modifier.movesWindow(place: WindowPlace?): Modifier = if (place == null) this else this
-    .pointerInput(place) { detectDragGestures(onDragEnd = { place.settle() }, onDragCancel = { place.settle() }) { e, by -> e.consume(); place.move(Offset(by.x.toDp().value, by.y.toDp().value)) } }
+    .pointerInput(place) {
+        awaitEachGesture {
+            val finger = awaitFirstDown(requireUnconsumed = false).id
+            var far = Offset.Zero
+            var moving = false
+            while (true) {
+                val now = awaitPointerEvent().changes.firstOrNull { it.id == finger }?.takeIf { it.pressed } ?: break
+                far += now.positionChange()
+                if (!moving && far.getDistance() < 4.dp.toPx()) continue
+                moving = true
+                now.consume()
+                place.move(Offset(far.x.toDp().value, far.y.toDp().value)) // the first time also the way until here, so that it stays under the finger
+                far = Offset.Zero
+            }
+            if (moving) place.settle()
+        }
+    }
     .pointerInput(place) { detectTapGestures(onDoubleTap = { place.settle(Offset.Zero) }) }
 
 /** Puts a window to the right, [top] below the upper edge, or where it was moved to. It never leaves the view. On a phone it begins at the bottom, so that the middle stays free. */
@@ -53,7 +72,7 @@ fun SideWindow(place: WindowPlace, top: Dp, window: @Composable () -> Unit) {
                 val x = (home + place.shift.x.dp.roundToPx()).coerceIn(0, (space.maxWidth - it.width).coerceAtLeast(0))
                 val y = (start + place.shift.y.dp.roundToPx()).coerceIn(0, (space.maxHeight - 48.dp.roundToPx()).coerceAtLeast(0))
                 place.real = Offset((x - home).toDp().value, (y - start).toDp().value)
-                it.place(x, y)
+                it.placeWithLayer(x, y) // drawn once and only shifted
             }
         }
     }

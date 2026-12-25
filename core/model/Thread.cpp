@@ -67,17 +67,17 @@ static double usualPitch(double nominal, bool fine) {
 }
 double coarsePitch(double nominal) { return usualPitch(nominal, false); }
 double finePitch(double nominal) { return usualPitch(nominal, true); }
-ThreadSize threadFor(double diameter, bool hole, double pitch, bool fine) {
-    if (!hole) return {diameter, pitch > 0 ? pitch : usualPitch(diameter, fine)};
+ThreadSize threadFor(double diameter, bool hole, double pitch, bool fine, double depth) {
+    if (!hole) return {diameter, pitch > 0 ? pitch : usualPitch(diameter, fine), depth};
     ThreadSize best;
     double off = 0.3;
     for (const auto& s : kSizes) {
         const double p = pitch > 0 ? pitch : fine ? s.fine : s.p;
-        for (double d : {s.d, s.d - p, s.d - 1.082531755 * p}) if (std::abs(d - diameter) < off - 1e-9) { off = std::abs(d - diameter); best = {s.d, p}; }
+        for (double d : {s.d, depth > 0 ? s.d : s.d - p, s.d - 2 * ThreadSize{s.d, p, depth}.depth()}) if (std::abs(d - diameter) < off - 1e-9) { off = std::abs(d - diameter); best = {s.d, p, depth}; }
     }
     if (best.nominal > 0) return best;
     const double p = pitch > 0 ? pitch : usualPitch(diameter * 1.15, fine);
-    return {diameter + 1.082531755 * p, p};
+    return {diameter + 2 * ThreadSize{0, p, depth}.depth(), p, depth};
 }
 
 // Four strips wind around the axis: the crest, a flank, the root and the other flank. They are straight from one
@@ -86,7 +86,7 @@ ThreadSize threadFor(double diameter, bool hole, double pitch, bool fine) {
 ThreadSides threadSides(double major, double minor, double crest, double pitch, double length, bool left) {
     if (!(minor > 0) || !(major > minor) || !(crest > 0) || !(pitch > 0) || !(length > 0) || length / pitch > 300) return {};
     const double flank = (major - minor) / std::sqrt(3.), root = pitch - crest - 2 * flank;
-    if (root < 0.02 * pitch) return {};
+    if (root < 0.03 * (major - minor)) return {};
     const double r[5] = {major, major, minor, minor, major}, z[5] = {0, crest, crest + flank, crest + flank + root, pitch};
     const int first = -kPoints - 6, last = int(std::ceil(length / pitch * kPoints)) + 6;
     const auto low = [&](int i) { return -kTurn * z[i] / pitch; };

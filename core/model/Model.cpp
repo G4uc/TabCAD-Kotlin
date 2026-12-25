@@ -27,7 +27,7 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMaxSize = 100000; // mm
 constexpr int kMostCopies = 200; // bodies in one pattern, so that a tablet can still hold them
-const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper", "x", "y", "z", "turnx", "turny", "turnz", "gap", "count", "count2"};
+const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper", "x", "y", "z", "turnx", "turny", "turnz", "gap", "count", "count2", "rise", "turns", "groovewidth"};
 bool replaceWord(std::string& t, const std::string& from, const std::string& to) { // true when it was there
     const auto part = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
     bool any = false;
@@ -403,7 +403,7 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         if (!problem.empty()) return v.number;
         if (!v.ok()) problem = v.error;
         else if (v.number < low || v.number > high) {
-            static const std::map<std::string, std::string> names = {{"x", "X distance"}, {"y", "Y distance"}, {"z", "Z distance"}, {"turnx", "X angle"}, {"turny", "Y angle"}, {"turnz", "Z angle"}, {"gap", "clearance"}, {"count", "quantity"}, {"count2", "second quantity"}, {"taper", "taper angle"}};
+            static const std::map<std::string, std::string> names = {{"x", "X distance"}, {"y", "Y distance"}, {"z", "Z distance"}, {"turnx", "X angle"}, {"turny", "Y angle"}, {"turnz", "Z angle"}, {"gap", "clearance"}, {"count", "quantity"}, {"count2", "second quantity"}, {"taper", "taper angle"}, {"rise", "pitch"}, {"turns", "number of turns"}, {"groovewidth", "width of the groove"}};
             const auto name = names.find(key);
             problem = format("The %s can be from %g to %g.", name == names.end() ? key : name->second.c_str(), low, high);
         }
@@ -673,6 +673,9 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             t.nominal = std::atof(f.value("size", "0").c_str());
             t.fine = f.value("pitch") == "fine";
             t.pitch = std::atof(f.value("pitch", "0").c_str()); // otherwise a number; "0" is the coarse one
+            if (f.value("pitch") == "own") t.pitch = number("rise", 0.1, 100);
+            if (f.value("pitch") == "turns") t.turns = number("turns", 1, 200);
+            if (f.value("groove") == "own") t.groove = number("groovewidth", 0.05, 100);
             t.left = f.value("hand") == "left";
             t.otherEnd = f.value("start") == "1";
             t.gap = number("gap", 0, 2);

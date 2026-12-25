@@ -976,15 +976,26 @@ Outcome thread(const Body& in, const TopoDS_Face& face, ThreadSpec spec, const s
         const gp_Vec out(centre, beside);
         const BRepClass3d_SolidClassifier inside(one.shape, beside.Translated(out.Normalized() * std::min(1e-3, radius / 100)), 1e-7);
         const bool hole = inside.State() == TopAbs_IN;
-        ThreadSize size = threadFor(2 * radius, hole, spec.pitch, spec.fine);
-        if (spec.nominal > 0) size = {spec.nominal, spec.pitch > 0 ? spec.pitch : spec.fine ? finePitch(spec.nominal) : coarsePitch(spec.nominal)};
-        char text[80];
-        std::snprintf(text, sizeof text, "M%g x %g%s", std::round(size.nominal * 100) / 100, size.pitch, spec.left ? " LH" : "");
+        double start = 0, length = high;
+        if (spec.length > 0) {
+            length = std::min(spec.length, high - spec.offset);
+            start = spec.otherEnd ? high - spec.offset - length : spec.offset;
+        }
+        if (start < -1e-9 || length <= 0) return failed("The thread is shorter than one turn.");
+        if (spec.turns > 0) spec.pitch = length / spec.turns;
+        constexpr double kDeep = 0.541265877 / 0.875; // the depth for a groove of width 1, in the proportions of the standard
+        ThreadSize size = threadFor(2 * radius, hole, spec.pitch, spec.fine, spec.groove * kDeep);
+        if (spec.nominal > 0) size = {spec.nominal, spec.pitch > 0 ? spec.pitch : spec.fine ? finePitch(spec.nominal) : coarsePitch(spec.nominal), spec.groove * kDeep};
+        const auto shown = [](double v, double to) { return std::round(v * to) / to; };
+        char text[80], groove[40] = "";
+        if (spec.groove > 0) std::snprintf(groove, sizeof groove, ", groove %g", shown(spec.groove, 1000));
+        std::snprintf(text, sizeof text, "%s%g x %g%s%s", spec.groove > 0 ? "" : "M", shown(size.nominal, 100), shown(size.pitch, 1000), groove, spec.left ? " LH" : "");
         name = text;
-        if (size.nominal > 0 && size.pitch > size.nominal / 2.5) return failed("The pitch is too large for this diameter.");
-        const double gap = hole ? spec.gap : -spec.gap, air = 0.05 * size.pitch, hair = 0.01 * size.pitch;
-        double big = size.major() + gap, small = size.minor() + gap, flat = size.pitch / 8;
-        if (small <= 0.05 * big) return failed("The pitch is too large for this diameter.");
+        if (spec.groove > 0.96 * size.pitch) return failed("The groove is wider than the pitch. Make it narrower, or take fewer turns.");
+        if (size.pitch > size.nominal * (spec.groove > 0 ? 3 : 0.4)) return failed(spec.turns > 0 ? "Too few turns for this diameter. Take more, or set the width of the groove." : "The pitch is too large for this diameter.");
+        const double unit = std::min(size.pitch, size.depth() / 0.541265877), gap = hole ? spec.gap : -spec.gap, air = 0.05 * unit, hair = 0.01 * unit;
+        double big = size.major() + gap, small = size.minor() + gap, flat = spec.groove > 0 ? size.pitch - spec.groove : size.pitch / 8;
+        if (small <= 0.05 * big) return failed(spec.groove > 0 ? "The groove is too deep for this diameter. Make it narrower." : "The pitch is too large for this diameter.");
         // A thread stays just inside of the shaft, and a drilled hole keeps its diameter, as when it is really cut.
         // A shaft or hole of another size gets the size of the thread: it becomes thinner or thicker first.
         if (!hole && big > radius - hair && big < radius + hair) { flat += 2 * (big - radius + hair) / std::sqrt(3.); big = radius - hair; }
@@ -992,13 +1003,8 @@ Outcome thread(const Body& in, const TopoDS_Face& face, ThreadSpec spec, const s
         // A hole of the nominal size or a larger one is filled up to the inner diameter first, a shaft that is too thin as well.
         const bool thicker = !hole && small - air > radius - hair, fill = thicker || (hole && small < radius && big < radius + 2 * hair);
         if (hole && fill && big > radius - hair) { flat += 2 * (big - radius + hair) / std::sqrt(3.); big = radius - hair; }
-        double start = 0, length = high;
-        if (spec.length > 0) {
-            length = std::min(spec.length, high - spec.offset);
-            start = spec.otherEnd ? high - spec.offset - length : spec.offset;
-        }
-        if (start < -1e-9 || length < size.pitch) return failed("The thread is shorter than one turn.");
-        if (length / size.pitch > 200) return failed("This thread has too many turns. Use a larger pitch or a shorter length.");
+        if (length < size.pitch * (1 - 1e-9)) return failed("The thread is shorter than one turn.");
+        if (length / size.pitch > 200) return failed("This thread has too many turns. Take fewer, or a shorter length.");
         // The zone around the face is taken out, and a ring with the thread is put in its place.
         const double smooth = thicker ? std::max(small - air, radius + hair) : fill ? small : hole ? std::max(big, radius) + air : small - air, free = fill ? radius : hole ? std::min(radius, small) - air : radius + air;
         if (smooth <= 0.02 * big || free <= 0) return failed("The pitch is too large for this diameter.");

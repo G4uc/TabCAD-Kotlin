@@ -3,6 +3,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
+#include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GProp_GProps.hxx>
@@ -11,6 +12,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Vertex.hxx>
+#include <TopoDS_Wire.hxx>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -84,6 +86,20 @@ Traits look(const TopoDS_Shape& s) {
     return t;
 }
 
+// The circle that is the whole outline, if there is one
+std::optional<gp_Circ> roundBy(const TopoDS_Wire& w) {
+    std::optional<gp_Circ> all;
+    double angle = 0;
+    for (TopExp_Explorer e(w, TopAbs_EDGE); e.More(); e.Next()) {
+        const BRepAdaptor_Curve c(TopoDS::Edge(e.Current()));
+        if (c.GetType() != GeomAbs_Circle) return {};
+        if (all && (all->Location().Distance(c.Circle().Location()) > 1e-6 || std::abs(all->Radius() - c.Circle().Radius()) > 1e-6)) return {};
+        all = c.Circle();
+        angle += c.LastParameter() - c.FirstParameter();
+    }
+    return std::abs(angle * kDegrees - 360) < 1e-6 ? all : std::nullopt;
+}
+
 void describe(const TopoDS_Shape& s, const std::string& number, Measured& out) {
     const auto title = [&](const char* kind) { out.rows.push_back({number + kind, ""}); };
     if (s.ShapeType() == TopAbs_VERTEX) {
@@ -107,6 +123,19 @@ void describe(const TopoDS_Shape& s, const std::string& number, Measured& out) {
     const BRepAdaptor_Surface f(face);
     const auto kind = f.GetType();
     if (endless(s)) return title("Plane");
+    if (kind == GeomAbs_Plane) {
+        const TopoDS_Wire outline = BRepTools::OuterWire(face);
+        if (const auto round = outline.IsNull() ? std::nullopt : roundBy(outline)) {
+            std::vector<TopoDS_Wire> holes;
+            for (TopExp_Explorer w(face, TopAbs_WIRE); w.More(); w.Next()) if (!w.Current().IsSame(outline)) holes.push_back(TopoDS::Wire(w.Current()));
+            const auto hole = holes.size() == 1 ? roundBy(holes[0]) : std::nullopt;
+            const bool ring = hole && hole->Location().Distance(round->Location()) < 1e-6;
+            title(ring ? "Ring" : "Circle");
+            out.rows.insert(out.rows.end(), {{"Area", text(areaOf(face), " mm²")}, {"Radius", mm(round->Radius())}, {"Diameter", mm(2 * round->Radius())}});
+            if (ring) out.rows.insert(out.rows.end(), {{"Inner radius", mm(hole->Radius())}, {"Inner diameter", mm(2 * hole->Radius())}});
+            return;
+        }
+    }
     title(kind == GeomAbs_Plane ? "Flat face" : kind == GeomAbs_Cylinder ? "Round face" : kind == GeomAbs_Cone ? "Conical face" : kind == GeomAbs_Sphere ? "Spherical face" : "Face");
     out.rows.insert(out.rows.end(), {{"Area", text(areaOf(face), " mm²")}, {"Perimeter", mm(outlineOf(face))}});
     const double r = kind == GeomAbs_Cylinder ? f.Cylinder().Radius() : kind == GeomAbs_Sphere ? f.Sphere().Radius() : kind == GeomAbs_Torus ? f.Torus().MinorRadius() : 0;
