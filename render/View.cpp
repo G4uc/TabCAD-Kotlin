@@ -1,6 +1,8 @@
 #include "View.h"
 #include <algorithm>
 #include <cmath>
+#include <set>
+#include <unordered_map>
 
 namespace tabcad {
 namespace {
@@ -17,6 +19,28 @@ constexpr std::int64_t kTogetherMs = 300; // a hand comes down at about the same
 constexpr std::int64_t kKeepMs = 6000;    // see m_heldUntil
 constexpr std::int64_t kAwayMs = 3000;    // the same after the pen has gone
 constexpr std::int64_t kQuickMs = 350;
+
+// What of the mesh lies completely between two corners on the screen, also behind something else
+std::vector<std::uint32_t> inBox(const Mesh& mesh, const Camera& cam, Vec2 size, Vec2 a, Vec2 b, const SceneStyle& style, unsigned kinds) {
+    const Vec2 lo{std::min(a.x, b.x), std::min(a.y, b.y)}, hi{std::max(a.x, b.x), std::max(a.y, b.y)};
+    const Vec2 o = cam.project({0, 0, 0}, size), x = cam.project({1, 0, 0}, size) - o, y = cam.project({0, 1, 0}, size) - o, z = cam.project({0, 0, 1}, size) - o;
+    std::unordered_map<std::uint32_t, bool> all; // false: a part of it is outside
+    const auto look = [&](const float* p, std::uint32_t id, bool cut) {
+        if (cut && style.section.on && dot(style.section.normal, {p[0], p[1], p[2]}) > style.section.at + 1e-3f) return;
+        const Vec2 s = o + x * p[0] + y * p[1] + z * p[2];
+        const bool in = s.x >= lo.x && s.x <= hi.x && s.y >= lo.y && s.y <= hi.y;
+        const auto known = all.emplace(id, in);
+        if (!known.second) known.first->second = known.first->second && in;
+    };
+    if (style.body && kinds & PickFaces) for (const auto& v : mesh.triangles) look(v.p, v.id, true);
+    if (style.body && kinds & PickEdges) for (const auto& s : mesh.segments) { look(s.a, s.id, true); look(s.b, s.id, true); }
+    if (kinds & PickAreas) for (size_t i = 0; i < (kinds & PickUsed ? mesh.areas.size() : size_t(mesh.freeAreas)); ++i) look(mesh.areas[i].p, mesh.areas[i].id, false);
+    if (kinds & PickCurves) for (const auto& s : mesh.curves) { look(s.a, s.id, false); look(s.b, s.id, false); }
+    std::vector<std::uint32_t> ids;
+    for (const auto& [id, in] : all) if (id && in) ids.push_back(id);
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
 }
 
 // ---- content and camera -------------------------------------------------------
@@ -204,7 +228,13 @@ View::Seen View::see(Vec3 at, Vec3 way) const {
 double View::dpSize() const { return 2.0 * m_camera.halfHeight / std::max(1.f, m_size.y); }
 std::vector<Mark> View::sketchMarks() const {
     Lock l(m_mutex);
-    if (!m_editor) return {};
+    std::vector<Mark> box;
+    if (m_boxing) {
+        const Vec2 a = m_pressAt, b = m_boxAt;
+        const std::vector<Dot> p{{a.x, a.y}, {b.x, a.y}, {b.x, b.y}, {a.x, b.y}, {a.x, a.y}};
+        box = {{Mark::Area, Ink::Area, p, {}}, {Mark::Line, Ink::Selected, p, {}}};
+    }
+    if (!m_editor) return box;
     auto marks = m_editor->marks(dpSize());
     const Vec2 o = m_camera.project(m_origin, m_size), x = m_camera.project(m_origin + m_x, m_size) - o, y = m_camera.project(m_origin + m_y, m_size) - o;
     const double scale = std::sqrt(std::abs(double(x.x) * y.y - double(x.y) * y.x));
@@ -212,14 +242,17 @@ std::vector<Mark> View::sketchMarks() const {
         m.width *= scale;
         for (auto& p : m.points) p = {o.x + x.x * p.x + y.x * p.y, o.y + x.y * p.x + y.y * p.y};
     }
+    marks.insert(marks.end(), box.begin(), box.end());
     return marks;
 }
 unsigned View::sketchTap(Vec2 at, bool add, double reach) {
     Dot p;
     if (!drawsAt(at, p)) return 0;
     m_editor->setReach(reach);
+    m_editor->setAreasOnly(m_penMode && reach == kFingerReach);
     m_editor->press(p, dpSize(), add);
     m_editor->release(p, dpSize());
+    m_editor->setAreasOnly(false);
     m_editor->leave();
     return Drawing;
 }
@@ -264,6 +297,12 @@ void View::penSeen(std::int64_t ms) {
 unsigned View::penButton(bool down, Vec2 at) {
     const bool pressed = down && !m_penButtonDown;
     m_penButtonDown = down;
+    if (pressed && m_editor && !m_picking && m_editor->tool() == SketchTool::Spline && m_editor->placed() > 1) { // it ends the spline
+        if (m_stroke) m_editor->cancelStroke();
+        m_stroke = false;
+        m_editor->sizesDone();
+        return Drawing;
+    }
     if (!pressed) return 0;
     m_pressAt = at;
     return Menu;
@@ -316,8 +355,9 @@ unsigned View::touch(Action action, Tool tool, const std::vector<Vec2>& points, 
     const bool isPen = tool == Tool::Pen || tool == Tool::Eraser;
     if (isPen) penSeen(ms);
     Lock l(m_mutex);
+    if (m_editor) m_editor->setTime(ms);
     unsigned change = 0;
-    if (action == Action::Cancel && isPen) { m_penContact = m_penDragging = m_penMenu = m_penButtonDown = false; if (m_editor) change = sketchPen(action, points, false, kPenReach); }
+    if (action == Action::Cancel && isPen) { m_penContact = m_penDragging = m_penMenu = m_penButtonDown = false; if (m_boxing) change = Drawing; m_boxing = false; if (m_editor) change |= sketchPen(action, points, false, kPenReach); }
     else if (action == Action::Cancel) { cancel(ms); if (m_editor && m_stroke) change = sketchPen(action, points, false, kFingerReach); }
     else if (isPen) change = pen(action, points, extra, ms);
     else if (tool == Tool::Finger) change = finger(action, points, extra, ms);
@@ -335,7 +375,14 @@ unsigned View::pen(Action action, const std::vector<Vec2>& points, Extra extra, 
         } else if (m_penContact && !m_penMenu && !m_penButtonDown && m_penFar <= (ms - m_penSince < kQuickMs ? kQuickTap : kPenTap)) { // the pen moves nothing here, so it may slip
             change = request(m_pressAt, kPenRadius, PickKind::Select, m_penAdds || extra.add, m_penAssumes && !extra.add);
             if (m_heldUntil > ms) m_heldUntil = ms + kKeepMs;
+        } else if (m_boxing && !m_penMenu) {
+            m_taps.push_back({true, m_pressAt, 0, PickKind::Box, m_penAdds || extra.add || m_adding, false, m_boxAt});
+            m_pick.pending = false;
+            change = Pick;
+            if (m_heldUntil > ms) m_heldUntil = ms + kKeepMs;
         }
+        if (m_boxing) change |= Drawing;
+        m_boxing = false;
         m_penContact = m_penButtonDown = false;
         return change;
     }
@@ -352,9 +399,15 @@ unsigned View::pen(Action action, const std::vector<Vec2>& points, Extra extra, 
         m_holdUsed = m_holdUsed || m_penAdds;
     }
     m_penFar = std::max(m_penFar, length(at - m_pressAt));
-    if (extra.button != m_penButtonDown) { change |= penButton(extra.button, at); m_penDragging = m_penMenu = true; }
+    if (extra.button != m_penButtonDown) { change |= penButton(extra.button, at); m_penDragging = m_penMenu = true; if (m_boxing) change |= Drawing; m_boxing = false; }
     if (m_penButtonDown) return change;
     if (draws) return change | sketchPen(action, points, m_penAdds || extra.add, kPenReach);
+    if (m_boxes && !m_penMenu && m_penFar > kPenTap) {
+        m_boxing = true;
+        m_boxAt = at;
+        m_pick.pending = false;
+        return change | setHover(0) | Drawing;
+    }
     return change | request(at, kPenRadius, PickKind::Hover);
 }
 
@@ -515,9 +568,15 @@ unsigned View::pick() {
     Camera camera;
     SceneStyle style;
     unsigned kinds;
+    bool flat;
+    Vec2 size;
+    std::shared_ptr<Scene> scene;
     {
         Lock l(m_mutex);
         kinds = m_pickable;
+        flat = m_penMode;
+        size = m_size;
+        scene = m_scene;
         wanted.swap(m_taps);
         if (wanted.empty() && m_pick.pending) wanted.push_back(m_pick);
         m_pick.pending = false;
@@ -527,8 +586,13 @@ unsigned View::pick() {
     }
     unsigned change = 0;
     for (const Request& r : wanted) {
+        if (r.kind == PickKind::Box) {
+            const auto c = scene ? scene->content() : Scene::Content{};
+            if (c.mesh && c.revision == m_uploaded) change |= answerBox(r, inBox(*c.mesh, camera, size, r.at, r.to, style, kinds));
+            continue;
+        }
         const auto look = [&](unsigned what) { return m_renderer.pick(camera, m_px, r.at * m_density, int(std::lround(r.radius * m_density)), m_density, style, what); };
-        const std::uint32_t id = look(kinds);
+        const std::uint32_t id = look(kinds | (flat && r.radius == kFingerRadius ? PickFlat : 0u));
         Request asked = r;
         if (r.assumed && r.kind == PickKind::Select && !id && !look(PickAll | PickPlanes)) { // beside everything: this is the end of selecting several
             asked.add = false;
@@ -539,6 +603,15 @@ unsigned View::pick() {
         change |= answer(asked, id);
     }
     return change;
+}
+unsigned View::answerBox(const Request& r, const std::vector<std::uint32_t>& ids) {
+    Lock l(m_mutex);
+    if (m_marksRevision != m_uploaded || (r.add && ids.empty())) return 0;
+    auto& picked = m_marks.selected;
+    if (!r.add) { picked.clear(); m_marks.failed.clear(); }
+    const std::set<std::uint32_t> known(picked.begin(), picked.end());
+    for (std::uint32_t id : ids) if (!known.count(id)) picked.push_back(id);
+    return Selection | Redraw;
 }
 unsigned View::answer(const Request& r, std::uint32_t id) {
     Lock l(m_mutex);
@@ -563,10 +636,11 @@ Studio::Next View::draw() {
     SceneStyle style;
     Marks marks;
     GridPlane plane;
-    bool usedAreas;
+    bool usedAreas, origin;
     {
         Lock l(m_mutex);
         usedAreas = m_pickable & PickUsed;
+        origin = m_pickable & PickOrigin && !m_editor;
         camera = m_camera;
         style = m_style;
         if (m_editor) { plane = {m_origin, m_x, m_y, true}; style.body = style.body && (m_picking || m_sketchBodies); }
@@ -574,7 +648,7 @@ Studio::Next View::draw() {
     }
     if (style.studio.on) { m_studioOpen = true; return m_renderer.drawStudio(camera, m_px, m_density, marks, style); }
     if (m_studioOpen) { m_renderer.closeStudio(); m_studioOpen = false; }
-    m_renderer.draw(camera, m_px, m_density, marks, style, plane, usedAreas);
+    m_renderer.draw(camera, m_px, m_density, marks, style, plane, usedAreas, origin);
     return Studio::Next::Nothing;
 }
 Studio::Made View::picture(int width, int height, unsigned char* out) {

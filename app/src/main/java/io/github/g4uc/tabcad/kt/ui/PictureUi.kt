@@ -37,6 +37,7 @@ import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -133,30 +134,9 @@ fun BoxScope.PictureView(work: Workspace, picture: Picture, settings: Settings, 
                     Picture.Tool.Look -> Unit
                 }
             }
-            begin()
-            while (true) {
-                val e = awaitPointerEvent()
-                val pressed = e.changes.filter { it.pressed }
-                e.changes.forEach { it.consume() }
-                if (pressed.isEmpty() || picture.bitmap == null) break
-                // A resting hand does nothing once the pen is there.
-                val pen = pressed.firstOrNull { it.type == PointerType.Stylus || it.type == PointerType.Eraser }
-                if (pen != null && lead.type == PointerType.Touch) { lead = pen; start = pen.position; several = false; begin() }
-                if (pen == null && (lead.type == PointerType.Stylus || lead.type == PointerType.Eraser)) break // it was lifted, and the hand may stay
-                if (pen == null && pressed.size > 1) {
-                    several = true
-                    stroke = null
-                    crop = null
-                    val by = e.calculateZoom().let { (zoom * it).coerceIn(0.5f, 60f) / zoom }
-                    val centre = e.calculateCentroid()
-                    if (centre != Offset.Unspecified) pan = (pan - (centre - area.center)) * by + (centre - area.center) + e.calculatePan()
-                    zoom *= by
-                    continue
-                }
-                if (several) continue // a finger that is left over
-                val one = pen ?: pressed[0]
-                if (!moved && (one.position - start).getDistance() > (if (pen != null) 3.dp else 8.dp).toPx()) moved = true
-                if (!works()) { if (moved) pan += one.position - one.previousPosition; continue }
+            fun go(one: PointerInputChange) {
+                if (!moved && (one.position - start).getDistance() > (if (one.type != PointerType.Touch) 3.dp else 8.dp).toPx()) moved = true
+                if (!works()) { if (moved) pan += one.position - one.previousPosition; return }
                 val p = at(one.position)
                 when (picture.tool) {
                     Picture.Tool.Erase, Picture.Tool.Draw -> stroke?.let { s ->
@@ -175,6 +155,30 @@ fun BoxScope.PictureView(work: Workspace, picture: Picture, settings: Settings, 
                     }
                     Picture.Tool.Look -> Unit
                 }
+            }
+            begin()
+            while (true) {
+                val e = awaitPointerEvent()
+                val pressed = e.changes.filter { it.pressed }
+                e.changes.forEach { it.consume() }
+                if (picture.bitmap == null) break
+                if (pressed.isEmpty()) { if (!several) e.changes.firstOrNull { it.id == lead.id }?.let(::go); break } // the way to where it was lifted
+                // A resting hand does nothing once the pen is there.
+                val pen = pressed.firstOrNull { it.type == PointerType.Stylus || it.type == PointerType.Eraser }
+                if (pen != null && lead.type == PointerType.Touch) { lead = pen; start = pen.position; several = false; begin() }
+                if (pen == null && (lead.type == PointerType.Stylus || lead.type == PointerType.Eraser)) break // it was lifted, and the hand may stay
+                if (pen == null && pressed.size > 1) {
+                    several = true
+                    stroke = null
+                    crop = null
+                    val by = e.calculateZoom().let { (zoom * it).coerceIn(0.5f, 60f) / zoom }
+                    val centre = e.calculateCentroid()
+                    if (centre != Offset.Unspecified) pan = (pan - (centre - area.center)) * by + (centre - area.center) + e.calculatePan()
+                    zoom *= by
+                    continue
+                }
+                if (several) continue // a finger that is left over
+                go(pen ?: pressed[0])
             }
             val s = stroke
             val r = crop

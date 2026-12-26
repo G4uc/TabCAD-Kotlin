@@ -642,7 +642,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             measuring = true
             measured = null
             scene.watched = true
-            scene.pickable(Native.ANYTHING or Native.POINTS, adding = true)
+            scene.pickable(Native.ANYTHING or Native.POINTS, adding = true, boxes = false)
             if (closing == null && picked.isNotEmpty()) measure(picked)
         }
     }
@@ -813,7 +813,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun use(role: Role?) {
         val f = form ?: return
         f.active = role
-        scene.pickable(role?.kinds ?: 0, role?.adds == true)
+        scene.pickable((role?.kinds ?: 0) or if (f.kind == Kind.Sketch) Native.ORIGIN else 0, role?.adds == true)
         scene.select(Form.ids(f.picks[role?.key]), f.kind.roles.filter { it !== role }.flatMap { Form.ids(f.picks[it.key]) })
     }
     fun pickFixed(role: Role, name: String) {
@@ -837,6 +837,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         studio?.let { chooseBodies(it, ids); return }
         val f = form ?: return
         val role = f.active ?: return
+        ids.firstNotNullOfOrNull(Native::originOf)?.let { trace("origin plane $it"); pickFixed(role, it); return }
         val before = f.picks[role.key].orEmpty()
         if (ids.isEmpty() && Form.ids(before).isEmpty()) return // a plane or axis was chosen by name
         val now = ids.map(Int::toString)
@@ -890,7 +891,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             if (shown === part) { if (after != null) scene.contentChanged() else scene.previewChanged(emptyList()) }
         }
     }
-    private fun resetPicking() = scene.pickable(if (studio != null) Native.FACES else Native.ANYTHING)
+    private fun resetPicking() = scene.pickable(if (studio != null) Native.FACES else Native.ANYTHING, boxes = studio == null)
     private fun stopPreview() { wanted = false; onlySelection = false; previewJob?.cancel(); limitJob?.cancel(); waitJob?.cancel() }
 
     /**

@@ -319,7 +319,7 @@ void SceneRenderer::init() {
     m_faces = build(kFaceVert, kFaceFrag);
     m_lines = build(kLineVert, kLineFrag);
     m_grid = build(kGridVert, kGridFrag);
-    for (Buffer* b : {&m_faceBuffer, &m_lineBuffer, &m_gridBuffer, &m_previewFaces, &m_previewLines, &m_areaBuffer, &m_curveBuffer, &m_pointBuffer, &m_planeBuffer, &m_frameBuffer, &m_previewPlanes, &m_previewFrames}) {
+    for (Buffer* b : {&m_faceBuffer, &m_lineBuffer, &m_gridBuffer, &m_previewFaces, &m_previewLines, &m_areaBuffer, &m_curveBuffer, &m_pointBuffer, &m_planeBuffer, &m_frameBuffer, &m_previewPlanes, &m_previewFrames, &m_originPlanes, &m_originFrames}) {
         glGenVertexArrays(1, &b->vao);
         glGenBuffers(1, &b->vbo);
     }
@@ -542,10 +542,43 @@ void SceneRenderer::drawBody(const Camera& cam, const Frame& f, Vec3 face, Vec3 
     drawLines(f, edge, lineWidth, 0.0008f, lines, {0, lines.count});
 }
 
+// The planes through the origin are squares, always as large on the screen, or larger where the part would hide them.
+// They lie on the side of the viewer, where none hides another, and stay there while the view turns.
+void SceneRenderer::placeOrigin(const Camera& cam, Vec2 px, float density) {
+    if (!m_originSide) { const Vec3 d = cam.direction(); m_originWay = {d.x < -0.001f ? -1.f : 1.f, d.y < -0.001f ? -1.f : 1.f, d.z < -0.001f ? -1.f : 1.f}; }
+    const auto reach = [](float way, float low, float high) { return way > 0 ? high : -low; };
+    const float dp = 2 * cam.halfHeight * density / std::max(1.f, px.y);
+    float far[3] = {reach(m_originWay.x, m_min.x, m_max.x), reach(m_originWay.y, m_min.y, m_max.y), reach(m_originWay.z, m_min.z, m_max.z)};
+    std::sort(far, far + 3);
+    const float part = m_faceBuffer.count ? 2.5f * far[1] : 0.f; // so far they are seen beside it, also when it lies around the origin
+    const float s = std::min(std::max(150 * dp, part), cam.depth() * 0.5f);
+    if (s == m_originSide) return;
+    m_originSide = s;
+    std::vector<TriVertex> faces;
+    std::vector<Segment> lines;
+    const Vec3 x{m_originWay.x, 0, 0}, y{0, m_originWay.y, 0}, z{0, 0, m_originWay.z};
+    const Vec3 way[3][2] = {{x, y}, {x, z}, {y, z}};
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        const Vec3 u = way[i][0], v = way[i][1], n = cross(u, v), c[4] = {{0, 0, 0}, u * s, (u + v) * s, v * s};
+        const std::uint32_t id = kOriginBits | (i + 1);
+        for (int k : {0, 1, 2, 0, 2, 3}) faces.push_back({{c[k].x, c[k].y, c[k].z}, {n.x, n.y, n.z}, id});
+        for (int k = 0; k < 4; ++k) { const Vec3 a = c[k], b = c[(k + 1) % 4]; lines.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, id}); }
+    }
+    uploadFaces(m_originPlanes, faces);
+    uploadLines(m_originFrames, lines);
+}
+
 void SceneRenderer::drawMarks(const Frame& f, float density, const Marks& marks, SceneStyle style) {
     const Look& l = look(style);
     const auto range = [](const Ranges& r, std::uint32_t id) { const auto i = r.find(id); return i == r.end() ? Range() : i->second; };
     const auto mark = [&](std::uint32_t id, Vec3 face, Vec3 edge, float width, float bias) {
+        if (isOriginId(id)) {
+            const int i = int(id & 3) - 1;
+            if (i < 0 || !m_originSide) return;
+            drawFlat(f, edge, m_originPlanes, {6 * i, 6}, 0.45f);
+            drawLines(whole(f), edge, width * density, bias, m_originFrames, {4 * i, 4});
+            return;
+        }
         if (id & (kCurveBit | kPlaneBit)) drawLines(whole(f), edge, width * density, bias, m_frameBuffer, range(m_frameRanges, id));
         if (id & kEdgeBit) drawLines(f, edge, width * density, bias, m_lineBuffer, range(m_edgeRanges, id));
         else if (id & kCurveBit) drawLines(whole(f), edge, width * density, bias, m_curveBuffer, range(m_curveRanges, id));
@@ -598,7 +631,7 @@ void SceneRenderer::drawEndlessGrid(const Camera& cam, const Frame& f, float den
     glDisable(GL_BLEND);
 }
 
-void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane, bool usedAreas) {
+void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane, bool usedAreas, bool origin) {
     const Look& l = look(style);
     const Frame f{cam.viewProjection(px), px, cam.direction(), cam.up(), false, style.section, cam.depth(), density, px.x / std::max(1.f, px.y)};
     glClearColor(l.back.x, l.back.y, l.back.z, 1.f);
@@ -617,7 +650,20 @@ void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks&
         drawFlat(f, l.selected, m_previewPlanes, {0, m_previewPlanes.count}, 0.3f);
         drawLines(whole(f), l.selected, l.width * 1.4f * density, 0.0012f, m_previewFrames, {0, m_previewFrames.count});
     }
+    if (!origin) m_originSide = 0;
+    else {
+        placeOrigin(cam, px, density);
+        const Vec3 color = style.dark ? Vec3{0.95f, 0.68f, 0.25f} : Vec3{0.80f, 0.48f, 0.05f};
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        glDepthMask(GL_FALSE);
+        drawFaces(whole(f), color, m_originPlanes, {0, m_originPlanes.count}, 0.22f, -0.0004f); // a face in the same plane stays as it is
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        drawLines(whole(f), color, l.width * 1.4f * density, 0.0006f, m_originFrames, {0, m_originFrames.count});
+    }
     if (style.body) drawMarks(f, density, marks, style);
+    else if (origin && isOriginId(marks.hover)) { Marks only; only.hover = marks.hover; drawMarks(f, density, only, style); }
     if (plane.sketch || (style.grid && style.endless)) drawEndlessGrid(cam, f, density, l.grid, plane);
     else if (style.grid) drawLines(whole(f), l.grid, 0.7f * density, -0.0004f, m_gridBuffer, {0, m_gridBuffer.count});
 }
@@ -664,7 +710,10 @@ Studio::Made SceneRenderer::picture(const Camera& cam, const StudioLook& look, c
 }
 
 std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radius, float density, SceneStyle style, unsigned kinds) {
-    if (!style.body || at.x < 0 || at.y < 0 || at.x >= px.x || at.y >= px.y) return 0;
+    if (!style.body) kinds &= PickOrigin; // nothing else is shown
+    const bool flat = kinds & PickFlat, facesFirst = kinds & PickEdges;
+    if (flat) kinds &= ~unsigned(PickFlat | PickEdges | PickCurves | PickPoints);
+    if (!kinds || at.x < 0 || at.y < 0 || at.x >= px.x || at.y >= px.y) return 0;
     const int n = 2 * radius + 1;
     GLint previous = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
@@ -700,21 +749,27 @@ std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radiu
     // First what lies right under the point. Areas are only looked for here, so that they never hide an edge.
     std::uint32_t face = 0;
     begin(f);
-    drawWalls(cam, f, {}, m_faceBuffer, m_bodies); // always: they hide what is behind them
-    if (kinds & (PickAreas | PickFaces | PickPlanes)) {
+    if (style.body) drawWalls(cam, f, {}, m_faceBuffer, m_bodies); // always: they hide what is behind them
+    if (kinds & (PickAreas | PickFaces | PickPlanes | PickOrigin)) {
         if (kinds & PickAreas) drawAreas(f, {}, {0, kinds & PickUsed ? m_areaBuffer.count : m_freeAreas}, 1);
         const auto middle = [&] { unsigned char p[4]; glReadPixels(radius, radius, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p); return idAt(p); };
         face = middle();
         if (!(face & kAreaBit) && !(kinds & PickFaces)) face = 0;
-        if (kinds & PickPlanes && !(face && kinds & PickEdges)) {
+        if (kinds & PickPlanes && !(face && facesFirst)) {
             drawFlat(f, {}, m_planeBuffer, {0, m_planeBuffer.count}, 1);
             if (const auto id = middle(); isPlaneId(id)) face = id;
         }
-        if (kinds & (PickAreas | PickPlanes)) { begin(f); drawWalls(cam, f, {}, m_faceBuffer, m_bodies); }
+        if (kinds & PickOrigin && !face) {
+            placeOrigin(cam, px, density);
+            drawFlat(f, {}, m_originPlanes, {0, m_originPlanes.count}, 1);
+            if (const auto id = middle(); isOriginId(id)) face = id;
+        }
+        if (kinds & (PickAreas | PickPlanes | PickOrigin)) { begin(f); if (style.body) drawWalls(cam, f, {}, m_faceBuffer, m_bodies); }
     }
     if (kinds & PickEdges) drawLines(f, {}, 2.f * density, 0.0008f, m_lineBuffer, {0, m_lineBuffer.count});
     if (kinds & PickCurves) drawLines(whole(f), {}, 2.f * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
-    if (kinds & (PickCurves | PickPlanes)) drawLines(whole(f), {}, 2.f * density, 0.001f, m_frameBuffer, {0, m_frameBuffer.count});
+    if (kinds & (PickCurves | PickPlanes) && !flat) drawLines(whole(f), {}, 2.f * density, 0.001f, m_frameBuffer, {0, m_frameBuffer.count});
+    if (kinds & PickOrigin) drawLines(whole(f), {}, 2.f * density, -0.0004f, m_originFrames, {0, m_originFrames.count});
     std::vector<unsigned char> buf(size_t(n) * n * 4);
     glReadPixels(0, 0, n, n, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
     glEnable(GL_DITHER);
@@ -742,16 +797,19 @@ std::uint32_t SceneRenderer::pick(const Camera& cam, Vec2 px, Vec2 at, int radiu
     struct Near { std::uint32_t id; int d, dx, dy; };
     std::vector<Near> lines; // the nearest point of each
     Near border{0, radius * radius + 1, 0, 0}; // of a plane: only when there is nothing else
+    Near rim{0, int(25 * density * density) + 1, 0, 0}; // the border of a plane through the origin, right under the point: it is meant and not the face behind
     for (int y = 0; y < n; ++y)
         for (int x = 0; x < n; ++x) {
             const std::uint32_t id = idAt(&buf[(size_t(y) * n + x) * 4]);
             const int dx = x - radius, dy = y - radius, d = dx * dx + dy * dy;
+            if (isOriginId(id)) { if (d < rim.d) rim = {id, d, dx, dy}; continue; }
             if (isPlaneId(id) && kinds & PickPlanes && d < border.d) border = {id, d, dx, dy};
             if (!(id & (kEdgeBit | kCurveBit)) || d > radius * radius || (id & kCurveBit && !(kinds & PickCurves))) continue;
             const auto known = std::find_if(lines.begin(), lines.end(), [&](const Near& l) { return l.id == id; });
             if (known == lines.end()) lines.push_back({id, d, dx, dy});
             else if (d < known->d) *known = {id, d, dx, dy};
         }
+    if (rim.id && !isOriginId(face)) return rim.id;
     if (lines.empty()) return face ? face : border.id;
     const Near best = *std::min_element(lines.begin(), lines.end(), [](const Near& a, const Near& b) { return a.d < b.d; });
     const float sure = kSureDistance * density;
