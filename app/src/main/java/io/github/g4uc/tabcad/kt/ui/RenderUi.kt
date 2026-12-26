@@ -180,6 +180,7 @@ internal fun ColorMixer(rgb: Int, enabled: Boolean, onColor: (Int) -> Unit) {
         }
         awaitEachGesture {
             val down = awaitFirstDown()
+            if (hypot(down.position.x - size.width / 2f, down.position.y - size.height / 2f) > minOf(size.width, size.height) * 0.58f) return@awaitEachGesture // beside the wheel the window can be scrolled
             down.consume()
             focus.clearFocus()
             at(down.position)
