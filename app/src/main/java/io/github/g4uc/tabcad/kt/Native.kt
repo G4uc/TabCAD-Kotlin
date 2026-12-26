@@ -136,7 +136,7 @@ object Native {
     external fun viewShow(view: Long, scene: Long): Int
     external fun viewContentChanged(view: Long): Int
     external fun viewPreviewChanged(view: Long, failed: IntArray): Int
-    external fun viewStyle(view: Long, dark: Boolean, body: Boolean, grid: Boolean, endless: Boolean, contrast: Boolean): Int
+    external fun viewStyle(view: Long, dark: Boolean, body: Boolean, grid: Boolean, endless: Boolean, contrast: Boolean, colors: IntArray): Int
     external fun viewStudio(view: Long, on: Boolean, backdrop: Int, light: Float, bright: Float, floor: Boolean): Int
     external fun viewSection(view: Long, on: Boolean, x: Float, y: Float, z: Float, at: Float): Int
     external fun viewExtent(view: Long, x: Float, y: Float, z: Float, out: FloatArray)

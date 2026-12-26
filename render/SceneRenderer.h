@@ -10,12 +10,18 @@
 namespace tabcad {
 
 // Only for looking: what lies above the plane is not drawn and not picked, and the cut is filled.
+struct OwnColors { // 0xRRGGBB, or -1 for the usual colour
+    int back = -1, edge = -1, selected = -1, failed = -1;
+    int outline = -1; // around selected lines, when their colour alone would not be seen everywhere
+    int frame = -1;   // construction planes and axes
+};
 struct SceneStyle {
     bool dark = false, body = true, grid = true;
     bool endless = false;  // the grid has no border and its spacing follows the zoom
     bool contrast = false; // strong colours and thicker lines
     Section section = {};
     StudioLook studio = {};
+    OwnColors own = {};
 };
 struct GridPlane { Vec3 origin, x{1, 0, 0}, y{0, 1, 0}; bool sketch = false; }; // the ground, or an open sketch
 // What a tap may find

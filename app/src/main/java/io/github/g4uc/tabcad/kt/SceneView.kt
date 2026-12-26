@@ -16,8 +16,8 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
 
-/** Pixels for one dp. Phones and small tablets get everything a little smaller, so that the part keeps enough room. */
-fun Resources.scaledDensity() = displayMetrics.density * (configuration.smallestScreenWidthDp / 640f).coerceIn(0.75f, 1f)
+/** Pixels for one dp of the interface */
+fun Resources.scaledDensity() = displayMetrics.density * if (interfaceScale > 0) interfaceScale.coerceIn(Look.SMALLEST, Look.largestScale(configuration)) else Look.usualScale(configuration)
 
 /** The 3D view. Draws only when something changed. */
 @SuppressLint("ViewConstructor")

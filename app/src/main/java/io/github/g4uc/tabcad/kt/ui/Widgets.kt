@@ -91,7 +91,7 @@ fun Pressable(
 
 /** Name of a control while the pen or mouse rests above it. */
 @Composable
-private fun Hint(text: String, near: Boolean) {
+internal fun Hint(text: String, near: Boolean) {
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(near) { visible = false; if (near) { delay(600); visible = true } }
     if (!visible) return

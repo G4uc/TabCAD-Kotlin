@@ -1,7 +1,9 @@
 package io.github.g4uc.tabcad.kt.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,62 +26,223 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import io.github.g4uc.tabcad.kt.Accent
 import io.github.g4uc.tabcad.kt.Command
+import io.github.g4uc.tabcad.kt.InputChoice
+import io.github.g4uc.tabcad.kt.Look
 import io.github.g4uc.tabcad.kt.Settings
+import io.github.g4uc.tabcad.kt.Strong
 import io.github.g4uc.tabcad.kt.ToolGroup
 import io.github.g4uc.tabcad.kt.Tools
 import io.github.g4uc.tabcad.kt.Workspace
 import io.github.g4uc.tabcad.kt.byName
 
+private enum class Page(val title: String) { General("General"), Theme("Theme"), Input("Input"), Toolbar("Toolbar") }
+
+/** What was changed on the pages Theme, Input and Toolbar counts only after its button is pressed. */
 @Composable
 fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
     val c = LocalPalette.current
     val shape = RoundedCornerShape(6.dp)
-    ScaledDialog(onClose) {
-        Column(Modifier.widthIn(max = 520.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
+    val before = remember { settings.look }
+    var page by rememberSaveable { mutableStateOf(Page.General) }
+    var look by remember(settings.look) { mutableStateOf(settings.look) }
+    var input by remember(settings.input) { mutableStateOf(settings.input) }
+    var tools by remember(settings.tools) { mutableStateOf(settings.tools) }
+    var leaving by remember { mutableStateOf(false) }
+    val dark = if (look.theme.isEmpty()) isSystemInDarkTheme() else look.theme == "dark"
+    val problem = if (look.contrast) look.strong(dark).problem(dark) else null
+    val changed = listOfNotNull(Page.Theme.takeIf { look != settings.look }, Page.Input.takeIf { input != settings.input }, Page.Toolbar.takeIf { tools != settings.tools })
+    fun close() { if (changed.isEmpty()) onClose() else leaving = true }
+    ScaledDialog(::close, DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.padding(12.dp).widthIn(max = 600.dp).heightIn(max = 720.dp).background(c.panel, shape).border(1.dp, c.line, shape)) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label("Settings", Modifier.weight(1f), 17, bold = true)
-                IconButton("close", "Close settings", onClose)
+                IconButton("close", "Close settings", ::close)
             }
-            MenuLine()
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 18.dp)) {
-                Title("DISPLAY")
-                Switcher("Theme", listOf("" to "System", "light" to "Light", "dark" to "Dark"), settings.theme) { settings.theme = it }
-                Switch("High contrast", "Strong colours and thicker lines", settings.contrast) { settings.contrast = it }
-                Switch("Infinite grid", "The grid has no border and follows the zoom", settings.endlessGrid) { settings.endlessGrid = it }
-                Title("FILES")
-                Switcher("Autosave after", Settings.AUTOSAVE_MINUTES.map { it to if (it == 0) "Off" else "$it min" }, settings.autosave) { settings.autosave = it; work.autosaveChanged() }
-                Label("Saves changes to the part's file. Parts that have no file yet are kept by the automatic backup.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 3)
-                Title("INPUT")
-                Switch("Pen mode", "On: the pen draws and its button opens the menu, fingers move the view and select only faces. Off: one finger draws in sketches, two move the view, and the menu has its own button at the bottom.", settings.penMode) { settings.penMode = it }
-                Label("Pen in use: ${settings.pen?.about ?: "none yet"}", Modifier.padding(bottom = 4.dp), 12, c.dim, lines = 2)
-                Switcher("Pen hand", listOf(false to "Right", true to "Left"), settings.leftHanded) { settings.leftHanded = it }
-                Label(if (settings.leftHanded) "To select several with the pen, hold a finger on the screen to the right of it." else "To select several with the pen, hold a finger on the screen to the left of it.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 2)
-                Title("TOOLBAR")
-                ToolbarEditor(settings)
-                Title("MENU")
-                var sketch by remember { mutableStateOf(false) }
-                Switcher("Menu for", listOf(false to "Solid", true to "Sketch"), sketch) { sketch = it }
-                Label("Tap a place to choose its command.", size = 12, color = c.dim)
-                val menu = if (sketch) settings.sketchMenu else settings.menu
-                val first = if (sketch) Settings.DEFAULT_SKETCH_MENU else Settings.DEFAULT_MENU
-                fun change(to: List<Command>) { if (sketch) settings.sketchMenu = to else settings.menu = to }
-                key(sketch) { MenuEditor(menu, Command.entries.filter { it.fits(sketch) && it != Command.Centerline }.byName(), ::change) }
-                DialogButton("Reset menu", { change(first) }, Modifier.align(Alignment.End), enabled = menu != first)
-                val context = LocalContext.current
-                val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
-                Spacer(Modifier.fillMaxWidth().padding(top = 18.dp).height(1.dp).background(c.line))
-                Label("TabCAD, version $version", Modifier.padding(top = 10.dp).align(Alignment.CenterHorizontally), 12, c.dim)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                for (p in Page.entries) Pressable({ page = p; leaving = false }, Modifier.weight(1f).height(40.dp), hint = "${p.title} settings") {
+                    Label(if (p in changed) "${p.title} *" else p.title, size = 14, color = if (p == page) c.accent else c.text, bold = p == page)
+                    if (p == page) Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(c.accent))
+                }
+            }
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+            key(page) {
+                val scroll = rememberScrollState()
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 18.dp)) {
+                    when (page) {
+                        Page.General -> General(settings, work)
+                        Page.Theme -> ThemePage(look, dark) { look = it }
+                        Page.Input -> InputPage(settings, input) { input = it }
+                        Page.Toolbar -> ToolbarPage(tools, scroll) { tools = it }
+                    }
+                }
+            }
+            if (leaving) Bar("Some changes were not saved") {
+                DialogButton("Discard", onClose)
+                DialogButton("Save", { if (look != settings.look) settings.look = look; settings.input = input; settings.tools = tools; onClose() }, primary = true, enabled = problem == null)
+            } else when (page) {
+                Page.General -> Unit
+                // The first press gives up what is not applied yet, the next one also what this window has applied: a size that is too large can be taken back
+                Page.Theme -> Bar(problem ?: "", problem != null) {
+                    DialogButton("Revert", { if (look != settings.look) look = settings.look else settings.look = before }, enabled = look != settings.look || settings.look != before)
+                    DialogButton("Apply", { settings.look = look }, primary = true, enabled = look != settings.look && problem == null)
+                }
+                Page.Input -> Bar("") {
+                    DialogButton("Revert", { input = settings.input }, enabled = Page.Input in changed)
+                    DialogButton("Apply", { settings.input = input }, primary = true, enabled = Page.Input in changed)
+                }
+                Page.Toolbar -> Bar("") {
+                    DialogButton("Revert", { tools = settings.tools }, enabled = Page.Toolbar in changed)
+                    DialogButton("Save Changes", { settings.tools = tools }, primary = true, enabled = Page.Toolbar in changed)
+                }
             }
         }
     }
+}
+
+@Composable
+private fun Bar(text: String, wrong: Boolean = false, buttons: @Composable () -> Unit) {
+    val c = LocalPalette.current
+    Spacer(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Label(text, Modifier.weight(1f), 13, if (wrong) c.warning else c.text, lines = 3)
+        buttons()
+    }
+}
+
+@Composable
+private fun General(settings: Settings, work: Workspace) {
+    val c = LocalPalette.current
+    Title("FILES")
+    Switcher("Autosave after", Settings.AUTOSAVE_MINUTES.map { it to if (it == 0) "Off" else "$it min" }, settings.autosave) { settings.autosave = it; work.autosaveChanged() }
+    Label("Saves changes to the part's file. Parts that have no file yet are kept by the automatic backup.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 3)
+    val context = LocalContext.current
+    val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
+    Title("ABOUT")
+    Label("TabCAD, version $version", Modifier.padding(top = 4.dp), 13)
+}
+
+@Composable
+private fun ThemePage(look: Look, dark: Boolean, onChange: (Look) -> Unit) {
+    val c = LocalPalette.current
+    Title("STYLE")
+    Switcher("Theme", listOf("" to "System", "light" to "Light", "dark" to "Dark"), look.theme) { onChange(look.copy(theme = it)) }
+    if (!look.contrast) {
+        Swatches("Secondary colour", look.accent) { onChange(look.copy(accent = it)) }
+        Label("For what is selected or switched on. What cannot be done always gets another colour.", size = 12, color = c.dim, lines = 2)
+    }
+    Switch("High contrast", "Strong colours and thicker lines", look.contrast) { onChange(look.copy(contrast = it)) }
+    if (look.contrast) OwnColors(look.strong(dark), dark) { onChange(look.with(it, dark)) }
+    Sample(paletteFor(dark, look))
+    Switch("Infinite grid", "The grid has no border and follows the zoom", look.endlessGrid) { onChange(look.copy(endlessGrid = it)) }
+
+    Title("SIZE")
+    val screen = LocalConfiguration.current
+    val usual = Math.round(Look.usualScale(screen) * 20) * 5
+    val most = Math.round(Look.largestScale(screen) * 100) / 5 * 5
+    val least = Math.round(Look.SMALLEST * 100)
+    val now = if (look.scale > 0) Math.round(look.scale * 100) else usual
+    fun size(percent: Int) = onChange(look.copy(scale = percent.coerceIn(least, most) / 100f))
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        Label("Interface scale", Modifier.weight(1f), 14)
+        IconButton("minus", "Smaller interface", { size(now - 5) }, enabled = now > least)
+        Label(if (look.scale > 0) "$now %" else "Automatic", Modifier.width(78.dp), 14, bold = true, align = TextAlign.Center)
+        IconButton("plus", "Larger interface", { size(now + 5) }, enabled = now < most)
+        DialogButton("Automatic", { onChange(look.copy(scale = 0f)) }, enabled = look.scale > 0)
+    }
+    Label("Icons, texts, windows and bars. The part itself keeps its size. If it gets too large, press Revert.", size = 12, color = c.dim, lines = 2)
+
+    Title("ICON")
+    Swatches("Icon on the home screen", look.icon) { onChange(look.copy(icon = it)) }
+    Label("Some home screens then need the icon to be put there again.", size = 12, color = c.dim, lines = 2)
+}
+
+@Composable
+private fun Swatches(name: String, now: Accent, onChange: (Accent) -> Unit) {
+    val c = LocalPalette.current
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp)) { Label(name, Modifier.weight(1f), 14); Label(now.name, size = 13, color = c.dim) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.SpaceBetween) {
+        for (a in Accent.entries) Pressable({ onChange(a) }, Modifier.size(44.dp), lit = a == now, hint = "$name ${a.name}") {
+            Spacer(Modifier.size(28.dp).background(solid(a.view), CircleShape).border(if (a == now) 3.dp else 1.dp, if (a == now) c.text else c.line, CircleShape))
+        }
+    }
+}
+
+/** The four colours that High contrast is made of */
+@Composable
+private fun OwnColors(own: Strong, dark: Boolean, onChange: (Strong) -> Unit) {
+    val c = LocalPalette.current
+    var mixing by remember(dark) { mutableStateOf(-1) }
+    Label("Own colours for the ${if (dark) "dark" else "light"} style", Modifier.padding(top = 6.dp), 14)
+    val kinds = listOf(Triple("Background", own.backOf(dark), own.back), Triple("Lines and text", own.inkOf(dark), own.ink), Triple("Selected", own.accentOf(dark), own.accent), Triple("Error", own.errorOf(dark), own.error))
+    fun with(i: Int, rgb: Int?) = when (i) { 0 -> own.copy(back = rgb); 1 -> own.copy(ink = rgb); 2 -> own.copy(accent = rgb); else -> own.copy(error = rgb) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(6.dp)) {
+        kinds.forEachIndexed { i, (name, shown, _) ->
+            Pressable({ mixing = if (mixing == i) -1 else i }, Modifier.weight(1f).height(58.dp), lit = mixing == i, border = c.line, hint = "$name colour") {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.size(24.dp).background(solid(shown), CircleShape).border(1.dp, c.text, CircleShape))
+                    Label(name, Modifier.padding(top = 4.dp), 12)
+                }
+            }
+        }
+    }
+    if (mixing >= 0) key(mixing) {
+        ColorMixer(kinds[mixing].second, true) { onChange(with(mixing, it)) }
+        DialogButton("Usual colour", { onChange(with(mixing, null)) }, enabled = kinds[mixing].third != null)
+    }
+}
+
+/** What an ordinary, a selected and a wrong line will look like */
+@Composable
+private fun Sample(p: Palette) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).background(p.panel, Rounded).border(1.dp, p.line, Rounded).padding(12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        for ((name, color, halo) in listOf(Triple("Line", p.text, null), Triple("Selected", p.selected, p.halo), Triple("Error", p.warning, null))) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.fillMaxWidth().height(12.dp).background(halo ?: Color.Transparent, CircleShape), Alignment.Center) { Spacer(Modifier.fillMaxWidth().padding(horizontal = 3.dp).height(if (name == "Line") 2.dp else 4.dp).background(color)) }
+            Label(name, Modifier.padding(top = 4.dp), 12, p.text)
+        }
+        Box(Modifier.size(84.dp, 32.dp).background(p.accent, Rounded), Alignment.Center) { Label("Button", color = p.onAccent) }
+    }
+}
+
+@Composable
+private fun InputPage(settings: Settings, input: InputChoice, onChange: (InputChoice) -> Unit) {
+    val c = LocalPalette.current
+    Title("PEN")
+    Switch("Pen mode", "On: the pen draws and its button opens the menu, fingers move the view and select only faces. Off: one finger draws in sketches, two move the view, and the menu has its own button at the bottom.", input.penMode) { onChange(input.copy(penMode = it)) }
+    Label("Pen in use: ${settings.pen?.about ?: "none yet"}", Modifier.padding(bottom = 4.dp), 12, c.dim, lines = 2)
+    Switcher("Pen hand", listOf(false to "Right", true to "Left"), input.leftHanded) { onChange(input.copy(leftHanded = it)) }
+    Label("To select several with the pen, hold a finger on the screen to the ${if (input.leftHanded) "right" else "left"} of it.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 2)
+    Title("MENU")
+    var sketch by remember { mutableStateOf(false) }
+    Switcher("Menu for", listOf(false to "Solid", true to "Sketch"), sketch) { sketch = it }
+    Label("Tap a place to choose its command.", size = 12, color = c.dim)
+    val menu = if (sketch) input.sketchMenu else input.menu
+    val first = if (sketch) Settings.DEFAULT_SKETCH_MENU else Settings.DEFAULT_MENU
+    fun change(to: List<Command>) = onChange(if (sketch) input.copy(sketchMenu = to) else input.copy(menu = to))
+    key(sketch) { MenuEditor(menu, Command.entries.filter { it.fits(sketch) && it != Command.Centerline }.byName(), ::change) }
+    Box(Modifier.fillMaxWidth()) { DialogButton("Reset menu", { change(first) }, Modifier.align(Alignment.CenterEnd), enabled = menu != first) }
+}
+
+@Composable
+private fun ToolbarPage(tools: Map<ToolGroup, Tools>, scroll: ScrollState, onChange: (Map<ToolGroup, Tools>) -> Unit) {
+    var sketch by remember { mutableStateOf(false) }
+    Switcher("Toolbar for", listOf(false to "Solid", true to "Sketch"), sketch) { sketch = it }
+    key(sketch) { ToolbarEditor(tools, sketch, scroll, onChange) }
+    val usual = ToolGroup.entries.filter { it.sketch == sketch }.associateWith { it.first }
+    Box(Modifier.fillMaxWidth().padding(top = 8.dp)) { DialogButton("Reset toolbar", { onChange(tools + usual) }, Modifier.align(Alignment.CenterEnd), enabled = (tools + usual) != tools) }
 }
 
 @Composable
@@ -113,42 +276,6 @@ internal fun <T> Switcher(name: String, options: List<Pair<T, String>>, now: T, 
                     Label(text, Modifier.padding(horizontal = 9.dp), color = if (lit) c.onAccent else c.text, bold = lit)
                 }
             }
-        }
-    }
-}
-
-/** What stands in the toolbar, section by section, and what is in the menu at the end of each. */
-@Composable
-private fun ToolbarEditor(settings: Settings) {
-    val c = LocalPalette.current
-    var sketch by remember { mutableStateOf(false) }
-    var opened by remember { mutableStateOf<ToolGroup?>(null) }
-    Switcher("Toolbar for", listOf(false to "Solid", true to "Sketch"), sketch) { sketch = it; opened = null }
-    Label("Choose which tools each section shows. The others are in a menu at its end.", size = 12, color = c.dim, lines = 2)
-    for (section in ToolGroup.entries) if (section.sketch == sketch) key(section) {
-        val tools = settings.tools[section] ?: section.first
-        fun change(to: Tools) { settings.tools = settings.tools + (section to to) }
-        val open = opened == section
-        Pressable({ opened = if (open) null else section }, Modifier.fillMaxWidth().padding(top = 6.dp).height(42.dp), idle = c.raised, border = c.line, hint = "Tools of ${section.title}") {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Label(section.title, Modifier.weight(1f), 13, bold = true)
-                Label(if (tools.more.isEmpty()) "all shown" else "${tools.shown.size} shown, ${tools.more.size} in the menu", size = 12, color = c.dim)
-                Glyph(if (open) "up" else "down", c.dim, c.dim, 18.dp, Modifier.padding(start = 8.dp))
-            }
-        }
-        if (open) {
-            for ((i, t) in (tools.shown + tools.more).withIndex()) key(t) {
-                val on = i < tools.shown.size
-                if (i == tools.shown.size) Label("In the menu", Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp), 12, c.accent)
-                Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Glyph(t.glyph, if (on) c.text else c.dim, if (on) c.accent else c.dim, 24.dp)
-                    Label(t.title, Modifier.weight(1f).padding(start = 12.dp), 14, if (on) c.text else c.dim)
-                    if (on) IconButton("up", "Move ${t.title} up", { change(tools.moved(t, false)) }, enabled = i > 0)
-                    if (on) IconButton("down", "Move ${t.title} down", { change(tools.moved(t, true)) }, enabled = i < tools.shown.size - 1)
-                    Pressable({ change(tools.switched(t)) }, Modifier.width(86.dp).height(34.dp), idle = c.raised, border = c.line, hint = if (on) "Put ${t.title} into the menu" else "Show ${t.title}") { Label(if (on) "To menu" else "Show", size = 12) }
-                }
-            }
-            DialogButton("Reset ${section.title}", { change(section.first) }, Modifier.padding(top = 4.dp), enabled = tools != section.first)
         }
     }
 }

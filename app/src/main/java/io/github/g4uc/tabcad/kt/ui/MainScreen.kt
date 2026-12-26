@@ -249,6 +249,7 @@ fun Sections(sketch: Boolean, work: Workspace, settings: Settings, actions: Acti
     var first = true
     for (section in ToolGroup.entries) if (section.sketch == sketch) key(section) {
         val tools = settings.tools[section] ?: section.first
+        if (tools.shown.isEmpty() && tools.more.isEmpty()) return@key // all of it stands in other sections
         if (!first) Divider()
         first = false
         Group(section.title) {

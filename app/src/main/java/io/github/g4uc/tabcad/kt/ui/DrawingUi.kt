@@ -202,13 +202,13 @@ fun BoxScope.DrawingView(work: Workspace, sheet: Sheet, settings: Settings) {
             canvas.restore()
             moving?.let { (h, by) ->
                 val box = paper.held.first { it.dimension == h.dimension && it.id == h.id }.area // of the number or the view
-                drawRect(Color(0xFF0B84E8), at + Offset(box.left + by.x, box.top + by.y) * k, Size(box.width(), box.height()) * k, style = Stroke(2.dp.toPx()))
+                drawRect(c.mark, at + Offset(box.left + by.x, box.top + by.y) * k, Size(box.width(), box.height()) * k, style = Stroke(2.dp.toPx()))
             }
             val over = edge
-            if (over != null) drawPath(androidx.compose.ui.graphics.Path().apply { for (i in over.indices step 2) { val q = at + Offset(over[i], paper.height - over[i + 1]) * k; if (i == 0) moveTo(q.x, q.y) else lineTo(q.x, q.y) } }, Color(0xFF38ABDF), style = Stroke(4.dp.toPx()))
+            if (over != null) drawPath(androidx.compose.ui.graphics.Path().apply { for (i in over.indices step 2) { val q = at + Offset(over[i], paper.height - over[i + 1]) * k; if (i == 0) moveTo(q.x, q.y) else lineTo(q.x, q.y) } }, c.mark, style = Stroke(4.dp.toPx()))
             else hover?.let { (q, reach) -> paper.at(q.x, paper.height - q.y, reach)?.takeIf { it.dimension || !sheet.dimensioning } }?.let { h ->
                 val box = paper.held.first { it.dimension == h.dimension && it.id == h.id }.area
-                drawRect(Color(0x9038ABDF), at + Offset(box.left, box.top) * k, Size(box.width(), box.height()) * k, style = Stroke(1.5.dp.toPx()))
+                drawRect(c.mark.copy(alpha = 0.56f), at + Offset(box.left, box.top) * k, Size(box.width(), box.height()) * k, style = Stroke(1.5.dp.toPx()))
             }
         }
     }

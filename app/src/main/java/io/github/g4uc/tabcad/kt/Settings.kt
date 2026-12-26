@@ -11,6 +11,13 @@ import androidx.compose.runtime.setValue
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
+/** The size of the interface that the user chose, 0 = as the screen needs it. Everything that has a size reads it. */
+var interfaceScale by mutableStateOf(0f)
+    private set
+
+/** How the pen is used, which the settings change as a whole */
+data class InputChoice(val penMode: Boolean, val leftHanded: Boolean, val menu: List<Command>, val sketchMenu: List<Command>)
+
 /** What the user chose; every change is stored at once. */
 class Settings(context: Context) {
     private val store = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -21,10 +28,15 @@ class Settings(context: Context) {
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) { state = value; store.edit().apply { write(value) }.apply() }
     }
 
-    /** "light", "dark" or empty: like the system. */
-    var theme by saved(store.getString("theme", "") ?: "") { putString("theme", it) }
-    var contrast by saved(store.getBoolean("contrast", false)) { putBoolean("contrast", it) }
-    var endlessGrid by saved(store.getBoolean("endlessGrid", true)) { putBoolean("endlessGrid", it) }
+    private var storedLook by saved(Look(store.getString("theme", "") ?: "", readAccent("accent"), readAccent("icon"),
+        store.getBoolean("contrast", false), Strong.read(store.getString("strongLight", null)), Strong.read(store.getString("strongDark", null)), store.getBoolean("endlessGrid", true), store.getFloat("scale", 0f))) {
+        putString("theme", it.theme); putString("accent", it.accent.name); putString("icon", it.icon.name); putBoolean("contrast", it.contrast); putString("strongLight", it.strongLight.text()); putString("strongDark", it.strongDark.text())
+        putBoolean("endlessGrid", it.endlessGrid); putFloat("scale", it.scale)
+    }
+    var look: Look
+        get() = storedLook
+        set(value) { storedLook = value; interfaceScale = value.scale }
+    init { interfaceScale = look.scale }
     /** Minutes from the first unsaved change until the part is saved to its file, 0 = never. */
     var autosave by saved(store.getInt("autosave", 0)) { putInt("autosave", it) }
     /** Off: there is no pen, so its button must not be needed for anything. */
@@ -57,6 +69,15 @@ class Settings(context: Context) {
     /** The same for an open sketch */
     var sketchMenu by saved(readMenu(store.getString("sketchMenu", null), DEFAULT_SKETCH_MENU)) { list -> putString("sketchMenu", list.joinToString(",") { it.name }) }
 
+    var input: InputChoice
+        get() = InputChoice(penMode, leftHanded, menu, sketchMenu)
+        set(value) {
+            if (value.penMode != penMode) penMode = value.penMode // else the first pen may still switch it on
+            leftHanded = value.leftHanded
+            menu = value.menu
+            sketchMenu = value.sketchMenu
+        }
+
     /** Lines of a title block that the next drawing begins with: who draws for whom, and which fields it shows */
     var titleBlock by saved(store.getString("titleBlock", null).orEmpty()) { putString("titleBlock", it) }
 
@@ -64,8 +85,9 @@ class Settings(context: Context) {
     var colors by saved(store.getString("colors", null).orEmpty().split(',').mapNotNull { it.toIntOrNull(16) }.take(OWN_COLORS)) { list -> putString("colors", list.joinToString(",") { "%06x".format(it) }) }
 
     /** What stands in the toolbar, for every section of it */
-    var tools by saved(ToolGroup.entries.associateWith { Tools.read(store.getString("tools${it.name}", null), it) }) { all -> for ((section, t) in all) if (t == section.first) remove("tools${section.name}") else putString("tools${section.name}", t.text()) }
+    var tools by saved(Tools.read { store.getString("tools${it.name}", null) }) { all -> for ((section, t) in all) if (t == section.first) remove("tools${section.name}") else putString("tools${section.name}", t.text()) }
 
+    private fun readAccent(key: String) = store.getString(key, null).let { name -> Accent.entries.firstOrNull { it.name == name } ?: Accent.Blue }
     private fun readMenu(text: String?, first: List<Command>): List<Command> {
         val names = text?.split(',') ?: return first
         return List(DEFAULT_MENU.size) { i -> Command.entries.firstOrNull { it.name == names.getOrNull(i) } ?: Command.None }

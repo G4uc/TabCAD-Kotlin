@@ -204,8 +204,11 @@ void main() {
 }
 )";
 
-struct Look { Vec3 back, face, edge, grid, selectedFace, hoverFace, selected, hover, failed; float width; };
-const Look& look(SceneStyle s) {
+struct Look { Vec3 back, face, edge, grid, selectedFace, hoverFace, selected, hover, failed; float width; Vec3 frame{}, fill{}, outline{}; bool outlined = false; };
+Vec3 mix(Vec3 a, Vec3 b, float t) { return a * (1 - t) + b * t; }
+Vec3 rgb(int c) { return {float(c >> 16 & 255) / 255, float(c >> 8 & 255) / 255, float(c & 255) / 255}; }
+float bright(Vec3 c) { return dot(c, {0.30f, 0.59f, 0.11f}); }
+Look look(const SceneStyle& s) {
     static const Look light{{0.905f, 0.922f, 0.940f}, {0.66f, 0.69f, 0.73f}, {0.13f, 0.15f, 0.18f}, {0.800f, 0.827f, 0.855f}, {0.35f, 0.62f, 0.92f},
                             {0.62f, 0.76f, 0.90f}, {0.05f, 0.42f, 0.90f}, {0.25f, 0.62f, 0.98f}, {0.88f, 0.10f, 0.10f}, 1.4f};
     static const Look dark = [] { Look l = light; l.back = {0.165f, 0.188f, 0.220f}; l.grid = {0.235f, 0.262f, 0.300f}; return l; }();
@@ -213,7 +216,22 @@ const Look& look(SceneStyle s) {
                                   {1.0f, 0.78f, 0.35f}, {0, 0.15f, 1.0f}, {0.90f, 0.40f, 0}, {0.85f, 0, 0}, 2.2f};
     static const Look strongDark{{0, 0, 0}, {0.40f, 0.40f, 0.40f}, {1, 1, 1}, {0.42f, 0.42f, 0.42f}, {0.10f, 0.50f, 1.0f},
                                  {0.80f, 0.62f, 0.10f}, {0.20f, 0.80f, 1.0f}, {1.0f, 0.82f, 0}, {1.0f, 0.25f, 0.25f}, 2.2f};
-    return s.contrast ? (s.dark ? strongDark : strongLight) : s.dark ? dark : light;
+    Look l = s.contrast ? (s.dark ? strongDark : strongLight) : s.dark ? dark : light;
+    const OwnColors& own = s.own;
+    if (own.edge >= 0) l.edge = rgb(own.edge);
+    if (own.back >= 0) { l.back = rgb(own.back); l.grid = mix(l.back, s.dark ? Vec3{1, 1, 1} : Vec3{0, 0, 0}, 0.42f); }
+    if (own.selected >= 0) {
+        l.selected = rgb(own.selected);
+        l.selectedFace = mix(l.face, l.selected, 0.7f);
+        l.hoverFace = mix(l.face, l.selected, 0.35f);
+        l.hover = mix(l.selected, bright(l.selected) > 0.7f ? Vec3{0, 0, 0} : Vec3{1, 1, 1}, 0.3f);
+    }
+    if (own.failed >= 0) l.failed = rgb(own.failed);
+    l.frame = own.frame >= 0 ? rgb(own.frame) : s.dark ? Vec3{0.95f, 0.68f, 0.25f} : Vec3{0.80f, 0.48f, 0.05f};
+    l.outlined = own.outline >= 0;
+    if (l.outlined) l.outline = rgb(own.outline);
+    l.fill = l.outlined && bright(l.back) > 0.5f ? l.outline : l.selected; // a light area would not be seen on a light ground
+    return l;
 }
 
 GLuint compile(GLenum type, const char* with, const char* body) {
@@ -570,28 +588,33 @@ void SceneRenderer::placeOrigin(const Camera& cam, Vec2 px, float density) {
 }
 
 void SceneRenderer::drawMarks(const Frame& f, float density, const Marks& marks, SceneStyle style) {
-    const Look& l = look(style);
+    const Look l = look(style);
     const auto range = [](const Ranges& r, std::uint32_t id) { const auto i = r.find(id); return i == r.end() ? Range() : i->second; };
-    const auto mark = [&](std::uint32_t id, Vec3 face, Vec3 edge, float width, float bias) {
+    const auto line = [&](const Frame& to, Vec3 color, float width, float bias, auto& buffer, Range r, bool own) {
+        if (own && l.outlined) { glDepthMask(GL_FALSE); drawLines(to, l.outline, width + 2.8f * density, bias - 0.0001f, buffer, r); glDepthMask(GL_TRUE); } // must never hide the line itself
+        drawLines(to, color, width, bias, buffer, r);
+    };
+    const auto mark = [&](std::uint32_t id, Vec3 face, Vec3 edge, float width, float bias, bool own = true) {
+        const Vec3 fill = own && l.outlined ? l.fill : edge;
         if (isOriginId(id)) {
             const int i = int(id & 3) - 1;
             if (i < 0 || !m_originSide) return;
-            drawFlat(f, edge, m_originPlanes, {6 * i, 6}, 0.45f);
-            drawLines(whole(f), edge, width * density, bias, m_originFrames, {4 * i, 4});
+            drawFlat(f, fill, m_originPlanes, {6 * i, 6}, 0.45f);
+            line(whole(f), edge, width * density, bias, m_originFrames, {4 * i, 4}, own);
             return;
         }
-        if (id & (kCurveBit | kPlaneBit)) drawLines(whole(f), edge, width * density, bias, m_frameBuffer, range(m_frameRanges, id));
-        if (id & kEdgeBit) drawLines(f, edge, width * density, bias, m_lineBuffer, range(m_edgeRanges, id));
-        else if (id & kCurveBit) drawLines(whole(f), edge, width * density, bias, m_curveBuffer, range(m_curveRanges, id));
-        else if (id & kAreaBit) drawAreas(f, edge, range(m_areaRanges, id), 0.45f);
-        else if (id & kPointBit) { if (const int i = int(id & 0xFFFFF); i >= 1 && i <= m_pointBuffer.count) drawLines(f, edge, 9 * density, bias + 0.001f, m_pointBuffer, {i - 1, 1}); }
-        else if (isPlaneId(id)) drawFlat(f, edge, m_planeBuffer, range(m_planeRanges, id), 0.35f);
+        if (id & (kCurveBit | kPlaneBit)) line(whole(f), edge, width * density, bias, m_frameBuffer, range(m_frameRanges, id), own);
+        if (id & kEdgeBit) line(f, edge, width * density, bias, m_lineBuffer, range(m_edgeRanges, id), own);
+        else if (id & kCurveBit) line(whole(f), edge, width * density, bias, m_curveBuffer, range(m_curveRanges, id), own);
+        else if (id & kAreaBit) drawAreas(f, fill, range(m_areaRanges, id), 0.45f);
+        else if (id & kPointBit) { if (const int i = int(id & 0xFFFFF); i >= 1 && i <= m_pointBuffer.count) line(f, edge, 9 * density, bias + 0.001f, m_pointBuffer, {i - 1, 1}, own); }
+        else if (isPlaneId(id)) drawFlat(f, fill, m_planeBuffer, range(m_planeRanges, id), 0.35f);
         else if (id && !m_preview) drawFaces(f, face, m_faceBuffer, range(m_faceRanges, id)); // the previewed body has other faces
     };
     const float thick = l.width * 2.4f;
     for (const auto id : marks.others) mark(id, l.hoverFace, l.hover, l.width * 1.7f, 0.0011f);
     for (const auto id : marks.selected) mark(id, l.selectedFace, l.selected, m_preview ? l.width : thick, 0.0012f);
-    for (const auto id : marks.failed) mark(id, l.failed, l.failed, thick, 0.0014f);
+    for (const auto id : marks.failed) mark(id, l.failed, l.failed, thick, 0.0014f, false);
     const bool known = std::find(marks.selected.begin(), marks.selected.end(), marks.hover) != marks.selected.end();
     if (known && !m_preview) return;
     if (m_preview) glDisable(GL_DEPTH_TEST); // the edge may be inside the new shape now
@@ -633,7 +656,7 @@ void SceneRenderer::drawEndlessGrid(const Camera& cam, const Frame& f, float den
 }
 
 void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane, bool usedAreas, bool origin) {
-    const Look& l = look(style);
+    const Look l = look(style);
     const Frame f{cam.viewProjection(px), px, cam.direction(), cam.up(), false, style.section, cam.depth(), density, px.x / std::max(1.f, px.y)};
     glClearColor(l.back.x, l.back.y, l.back.z, 1.f);
     begin(f);
@@ -642,21 +665,23 @@ void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks&
     }
     drawCanvases(f, m_canvases);
     drawCanvases(f, m_previewCanvases);
-    drawAreas(f, l.selected, {0, usedAreas ? m_areaBuffer.count : m_freeAreas}, 0.16f);
+    drawAreas(f, l.fill, {0, usedAreas ? m_areaBuffer.count : m_freeAreas}, 0.16f);
+    if (l.outlined) { glDepthMask(GL_FALSE); drawLines(whole(f), l.outline, (l.width + 2.2f) * density, 0.0009f, m_curveBuffer, {0, m_curveBuffer.count}); glDepthMask(GL_TRUE); } // must never hide the line itself
     drawLines(whole(f), l.selected, l.width * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
     if (!plane.sketch) { // construction planes and axes
-        const Vec3 color = style.dark ? Vec3{0.95f, 0.68f, 0.25f} : Vec3{0.80f, 0.48f, 0.05f};
+        const Vec3 color = l.frame;
         drawFlat(f, color, m_planeBuffer, {0, m_planeBuffer.count}, 0.14f);
         drawLines(whole(f), color, l.width * density, 0.001f, m_frameBuffer, {0, m_frameBuffer.count});
         if (m_previewThrough) glDisable(GL_DEPTH_TEST);
-        drawFlat(f, l.selected, m_previewPlanes, {0, m_previewPlanes.count}, 0.3f);
+        drawFlat(f, l.fill, m_previewPlanes, {0, m_previewPlanes.count}, 0.3f);
+        if (l.outlined) { glDepthMask(GL_FALSE); drawLines(whole(f), l.outline, (l.width * 1.4f + 2.2f) * density, 0.0011f, m_previewFrames, {0, m_previewFrames.count}); glDepthMask(GL_TRUE); } // must never hide the line itself
         drawLines(whole(f), l.selected, l.width * 1.4f * density, 0.0012f, m_previewFrames, {0, m_previewFrames.count});
         if (m_previewThrough) glEnable(GL_DEPTH_TEST);
     }
     if (!origin) m_originSide = 0;
     else {
         placeOrigin(cam, px, density);
-        const Vec3 color = style.dark ? Vec3{0.95f, 0.68f, 0.25f} : Vec3{0.80f, 0.48f, 0.05f};
+        const Vec3 color = l.frame;
         glEnable(GL_BLEND);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
         glDepthMask(GL_FALSE);
@@ -690,7 +715,7 @@ Studio::Next SceneRenderer::drawStudio(const Camera& cam, Vec2 px, float density
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     const auto next = m_studio.draw(studioView(cam, px, style.studio, style.section), GLuint(target));
     // The outlines of the selected bodies, where nothing is in front of them
-    const Look& l = look(style);
+    const Look l = look(style);
     const Frame f{cam.viewProjection(px), px, cam.direction(), cam.up(), false, {}, cam.depth(), density, px.x / std::max(1.f, px.y)};
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -704,6 +729,7 @@ Studio::Next SceneRenderer::drawStudio(const Camera& cam, Vec2 px, float density
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             first = false;
         }
+        if (l.outlined) { glDepthMask(GL_FALSE); drawLines(f, l.outline, (l.width * 1.4f + 2.2f) * density, 0.0007f, m_lineBuffer, {b.line, b.lines}); glDepthMask(GL_TRUE); } // must never hide the line itself
         drawLines(f, l.selected, l.width * 1.4f * density, 0.0008f, m_lineBuffer, {b.line, b.lines});
     }
     return next;

@@ -1,7 +1,9 @@
 package io.github.g4uc.tabcad.kt
 
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -34,7 +36,7 @@ import io.github.g4uc.tabcad.kt.ui.TOP_HEIGHT
 import io.github.g4uc.tabcad.kt.ui.paletteFor
 import java.io.File
 
-class MainActivity : ComponentActivity(), Actions {
+class AppActivity : ComponentActivity(), Actions {
     private val work get() = (application as TabCadApp).workspace
     override val settings get() = (application as TabCadApp).settings
     private lateinit var view: SceneView
@@ -73,17 +75,18 @@ class MainActivity : ComponentActivity(), Actions {
         val controls = ComposeView(this).apply {
             setContent {
                 val system = isSystemInDarkTheme()
-                val now = if (settings.theme.isEmpty()) system else settings.theme == "dark"
-                val endless = settings.endlessGrid
-                val contrast = settings.contrast
+                val look = settings.look
+                val now = if (look.theme.isEmpty()) system else look.theme == "dark"
                 SideEffect { dark = now }
                 LaunchedEffect(settings.penMode) { work.scene.setPenMode(settings.penMode) }
                 LaunchedEffect(settings.leftHanded) { work.scene.setLeftHanded(settings.leftHanded) }
-                LaunchedEffect(now, endless, contrast) {
-                    work.scene.setStyle(now, endless, contrast)
+                LaunchedEffect(look.icon) { showIcon(look.icon) }
+                LaunchedEffect(look.scale) { view.requestApplyInsets() } // the bars have another height
+                LaunchedEffect(now, look) {
+                    work.scene.setStyle(now, look)
                     WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = !now; isAppearanceLightNavigationBars = !now }
                 }
-                MainScreen(work, this@MainActivity, paletteFor(now, contrast))
+                MainScreen(work, this@AppActivity, paletteFor(now, look))
             }
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) // else nobody tells how high the keyboard is
@@ -106,6 +109,18 @@ class MainActivity : ComponentActivity(), Actions {
         work.scene.surface = view
         if (savedInstanceState == null) receive(intent)
     }
+    /** Turns on the entry of the home screen with this icon, and the others off. */
+    private fun showIcon(icon: Accent) {
+        fun name(a: Accent) = ComponentName(packageName, "io.github.g4uc.tabcad.kt." + if (a == Accent.Blue) "MainActivity" else "Icon${a.name}")
+        fun set(a: Accent, on: Boolean) {
+            val state = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            val now = packageManager.getComponentEnabledSetting(name(a)).let { if (it != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) it else if (a == Accent.Blue) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED }
+            if (now != state) { packageManager.setComponentEnabledSetting(name(a), state, PackageManager.DONT_KILL_APP); trace("icon ${a.name} $on") }
+        }
+        set(icon, true) // first, so that there is always one
+        for (a in Accent.entries) if (a != icon) set(a, false)
+    }
+
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); receive(intent) }
     /** A file that was opened in, or shared from, another app */
     private fun receive(intent: Intent) {
@@ -193,7 +208,7 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     override fun toggleTheme() {
-        settings.theme = if (dark) "light" else "dark"
+        settings.look = settings.look.copy(theme = if (dark) "light" else "dark")
     }
 
     // ---- keyboard ----------------------------------------------------------------

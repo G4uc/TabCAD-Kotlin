@@ -100,6 +100,7 @@ class Scene3D {
     private var dark = false
     private var endless = true
     private var contrast = false
+    private var colors = IntArray(6) { -1 }
 
     private val state = FloatArray(8)
     private val handler = Handler(Looper.getMainLooper())
@@ -182,10 +183,10 @@ class Scene3D {
     /** Opens the marking menu in the middle, for those who have no pen button. */
     fun openMenu() { surface?.let { val d = it.resources.scaledDensity(); menuAt = Offset(it.width / d / 2, it.height / d / 2) } }
 
-    fun setStyle(dark: Boolean, endless: Boolean, contrast: Boolean) { this.dark = dark; this.endless = endless; this.contrast = contrast; restyle() }
+    fun setStyle(dark: Boolean, look: Look) { this.dark = dark; endless = look.endlessGrid; contrast = look.contrast; colors = look.viewColors(dark); restyle() }
     fun toggleGrid() { gridVisible = !gridVisible; restyle() }
     fun toggleBody() { clearSelection(); bodyVisible = !bodyVisible; restyle() }
-    private fun restyle() = perform(Native.viewStyle(handle, dark, bodyVisible, gridVisible, endless, contrast))
+    private fun restyle() = perform(Native.viewStyle(handle, dark, bodyVisible, gridVisible, endless, contrast, colors))
 
     /** The Render mode, or null for the usual view */
     fun setStudio(s: Studio?) {

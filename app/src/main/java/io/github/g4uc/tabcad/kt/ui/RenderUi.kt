@@ -58,7 +58,6 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
-private fun solid(rgb: Int) = Color(0xFF000000.toInt() or rgb)
 
 /** The toolbar of the Render mode */
 @Composable
@@ -163,7 +162,7 @@ fun RenderWindow(work: Workspace, studio: Studio, settings: Settings, modifier: 
 
 /** A wheel for the hue and how strong it is, a slider for how light it is, and the hex code. [onColor] comes when the finger is lifted. */
 @Composable
-private fun ColorMixer(rgb: Int, enabled: Boolean, onColor: (Int) -> Unit) {
+internal fun ColorMixer(rgb: Int, enabled: Boolean, onColor: (Int) -> Unit) {
     val c = LocalPalette.current
     val focus = LocalFocusManager.current
     var hsv by remember { mutableStateOf(toHsv(rgb)) }

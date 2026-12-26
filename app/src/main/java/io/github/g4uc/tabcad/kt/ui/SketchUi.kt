@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.BlendMode
@@ -75,8 +76,9 @@ fun SmallTools(tools: List<Command>, work: Workspace, actions: Actions) {
         for (row in tools.chunked(((tools.size + 1) / 2).coerceAtLeast(1))) Row {
             for (t in row) {
                 val fits = t.rule in possible
+                val on = if (t.rule < 0) t.enabled(work) else possible.isEmpty() || fits // tools of other sections can stand here, too
                 Pressable({ t.run(work, actions) }, Modifier.size(38.dp, 30.dp), lit = t.lit(work), hint = t.title, border = if (fits) c.accent else Color.Transparent) {
-                    Glyph(t.glyph, if (possible.isEmpty() || fits) c.text else c.off, if (possible.isEmpty() || fits) c.accent else c.off, 20.dp)
+                    Glyph(t.glyph, if (on) c.text else c.off, if (on) c.accent else c.off, 20.dp)
                 }
             }
         }
@@ -369,7 +371,30 @@ private fun inks(c: Palette): List<Color> = when {
     c.contrast -> listOf(0xFF0033CC, 0xFF000000, 0xFF7A00B8, 0xFFB35900, 0xFFD00070, 0xFFFF5FB0, 0xFFD00070, 0xFF000000, 0xFF555555, 0x400033CC, 0xFFD05000, 0xFFC00000, 0xFF000000, 0xFF000000, 0x90D00070, 0x600033CC, 0xFFB35900)
     c.dark -> listOf(0xFF5EA8FF, 0xFFE8ECEF, 0xFFC98BF0, 0xFFF0A63C, 0xFF00C8FF, 0xFF8FE3FF, 0xFF38ABDF, 0xFFD5DBE1, 0xFF93A0AD, 0x3038ABDF, 0xFFFFB347, 0xFFFF5B5B, 0xFF8A97A5, 0xFFB4C0CC, 0x9000A8FF, 0x5038ABDF, 0xFFF0A63C)
     else -> listOf(0xFF1565D8, 0xFF1B1F24, 0xFF8E3FBF, 0xFFC77700, 0xFF00A2E8, 0xFF7CCBF2, 0xFF0B84BF, 0xFF30363D, 0xFF7A828C, 0x300B84BF, 0xFFE08A00, 0xFFE01B1B, 0xFF5B6570, 0xFF5B6570, 0x9000A2E8, 0x500B84BF, 0xFFC77700)
-}.map(::Color)
+}.map(::Color).let { usual ->
+    usual.toMutableList().also {
+        if (c.contrast) for (i in LINES) it[i] = c.text // which are black or white, or a colour of the user
+        if (c.contrast && c.warning != StrongLightError && c.warning != StrongDarkError) it[REMOVE] = c.warning
+        if (!c.own) return@also
+        it[SELECTED] = c.selected
+        it[HOVER] = lerp(c.accent, if (c.dark) Color.Black else Color.White, 0.3f)
+        it[DRAFT] = c.accent
+        it[AREA_INK] = c.accent.copy(alpha = 0.19f)
+        it[PICKED_AREA] = c.accent.copy(alpha = 0.56f)
+        it[HOVER_AREA] = c.accent.copy(alpha = 0.31f)
+        it[REMOVE] = c.warning
+    }
+}
+private val LINES = listOf(1, 7, 12, 13)
+private val StrongLightError = Color(0xFFC00000)
+private val StrongDarkError = Color(0xFFFF6B6B)
+private const val SELECTED = 4
+private const val HOVER = 5
+private const val DRAFT = 6
+private const val AREA_INK = 9
+private const val REMOVE = 11
+private const val PICKED_AREA = 14
+private const val HOVER_AREA = 15
 
 /** Everything of the open sketch; the shapes and their places come from C++. It takes no touches. */
 @Composable
@@ -404,6 +429,7 @@ fun SketchOverlay(scene: Scene3D) {
                     path.reset()
                     path.fillType = PathFillType.EvenOdd
                     for (k in 0 until n) { val p = at(k); if (k == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
+                    if (kind == LINE && ink == SELECTED) c.halo?.let { drawPath(path, it, style = Stroke((if (it.alpha < 1) 10f else 6.4f).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)) }
                     if (kind == AREA) drawPath(path, color)
                     else drawPath(path, color, style = Stroke((WIDTHS[ink] * wide).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = if (ink == CONSTRUCTION) dashes else if (ink == CENTRE) axis else null))
                 }

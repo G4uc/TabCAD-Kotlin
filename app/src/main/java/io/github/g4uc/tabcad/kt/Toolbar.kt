@@ -31,26 +31,31 @@ enum class ToolGroup(val title: String, val sketch: Boolean, val commands: List<
 data class Tools(val shown: List<Command>, val more: List<Command>) {
     fun text() = shown.joinToString(",") { it.name } + "|" + more.joinToString(",") { it.name }
 
-    /** One place further up or down in the toolbar */
-    fun moved(command: Command, down: Boolean): Tools {
-        val at = shown.indexOf(command)
-        val to = if (down) at + 1 else at - 1
-        if (at < 0 || to !in shown.indices) return this
-        return copy(shown = shown.toMutableList().also { it[at] = it[to]; it[to] = command })
-    }
-    /** From the toolbar into the menu, or back to the end of the toolbar */
-    fun switched(command: Command) = if (command in shown) Tools(shown - command, (more + command).byName()) else Tools(shown + command, more - command)
-
     companion object {
-        /** Commands that are not in [text], because they came with a newer version, stand where they do at first. */
-        fun read(text: String?, section: ToolGroup): Tools {
-            if (text == null || '|' !in text) return section.first
-            val seen = HashSet<String>()
-            fun list(names: String) = names.split(',').mapNotNull { n -> section.commands.firstOrNull { it.name == n && seen.add(n) } }
-            val shown = list(text.substringBefore('|'))
-            val more = list(text.substringAfter('|'))
-            val new = section.commands.filter { it.name !in seen }
-            return Tools(shown + new.filter { it in section.shown }, (more + new.filter { it !in section.shown }).byName())
+        /** All sections. A tool may stand in another section of its tab; one that is stored nowhere, because it came with a newer version, stands where it does at first. */
+        fun read(stored: (ToolGroup) -> String?): Map<ToolGroup, Tools> {
+            val all = LinkedHashMap<ToolGroup, Tools>()
+            for (tab in ToolGroup.entries.groupBy { it.sketch }.values) {
+                val known = tab.flatMap { it.commands }
+                val seen = HashSet<Command>()
+                fun list(names: String) = names.split(',').mapNotNull { n -> known.firstOrNull { it.name == n && seen.add(it) } }
+                for (section in tab) stored(section)?.takeIf { '|' in it }?.let { all[section] = Tools(list(it.substringBefore('|')), list(it.substringAfter('|'))) }
+                for (section in tab) {
+                    val new = section.commands.filter { it !in seen }
+                    val old = all[section]
+                    all[section] = Tools(old?.shown.orEmpty() + new.filter { it in section.shown }, (old?.more.orEmpty() + new.filter { it !in section.shown }).byName())
+                }
+            }
+            return all
+        }
+
+        /** [command] taken from where it is and put into [section], at place [at] of the toolbar or into the menu */
+        fun moved(all: Map<ToolGroup, Tools>, command: Command, section: ToolGroup, shown: Boolean, at: Int): Map<ToolGroup, Tools> = all.mapValues { (s, t) ->
+            if (s.sketch != section.sketch) return@mapValues t
+            val left = Tools(t.shown - command, t.more - command)
+            if (s != section) left
+            else if (shown) left.copy(shown = left.shown.toMutableList().also { it.add(at.coerceIn(0, it.size), command) })
+            else left.copy(more = (left.more + command).byName())
         }
     }
 }

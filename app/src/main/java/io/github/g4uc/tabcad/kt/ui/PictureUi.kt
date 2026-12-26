@@ -55,7 +55,6 @@ import io.github.g4uc.tabcad.kt.Workspace
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val ACCENT = Color(0xFF0B84E8)
 
 /** The toolbar of the Picture tab */
 @Composable
@@ -226,8 +225,8 @@ fun BoxScope.PictureView(work: Workspace, picture: Picture, settings: Settings, 
                 drawRect(shade, Offset(at.x, a.y), Size(a.x - at.x, b.y - a.y))
                 drawRect(shade, Offset(b.x, a.y), Size(end.x - b.x, b.y - a.y))
                 if (picture.tool == Picture.Tool.Crop) {
-                    drawRect(ACCENT, a, Size(b.x - a.x, b.y - a.y), style = Stroke(2.dp.toPx()))
-                    for (x in listOf(a.x, b.x)) for (y in listOf(a.y, b.y)) drawCircle(ACCENT, 6.dp.toPx(), Offset(x, y))
+                    drawRect(c.mark, a, Size(b.x - a.x, b.y - a.y), style = Stroke(2.dp.toPx()))
+                    for (x in listOf(a.x, b.x)) for (y in listOf(a.y, b.y)) drawCircle(c.mark, 6.dp.toPx(), Offset(x, y))
                 }
             }
             if (picture.tool == Picture.Tool.Measure) {

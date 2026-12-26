@@ -466,8 +466,11 @@ FN(jint, viewShow)(JNIEnv*, jobject, jlong h, jlong scene) { // takes over what 
 }
 FN(jint, viewContentChanged)(JNIEnv*, jobject, jlong h) { return jint(view(h).contentChanged()); }
 FN(jint, viewPreviewChanged)(JNIEnv* env, jobject, jlong h, jintArray failed) { return jint(view(h).previewChanged(idList(env, failed))); }
-FN(jint, viewStyle)(JNIEnv*, jobject, jlong h, jboolean dark, jboolean body, jboolean grid, jboolean endless, jboolean contrast) {
-    return jint(view(h).setStyle({bool(dark), bool(body), bool(grid), bool(endless), bool(contrast)}));
+FN(jint, viewStyle)(JNIEnv* env, jobject, jlong h, jboolean dark, jboolean body, jboolean grid, jboolean endless, jboolean contrast, jintArray colors) {
+    SceneStyle s{bool(dark), bool(body), bool(grid), bool(endless), bool(contrast)};
+    jint c[6]; // as in OwnColors
+    if (colors && env->GetArrayLength(colors) == 6) { env->GetIntArrayRegion(colors, 0, 6, c); s.own = {c[0], c[1], c[2], c[3], c[4], c[5]}; }
+    return jint(view(h).setStyle(s));
 }
 FN(jint, viewStudio)(JNIEnv*, jobject, jlong h, jboolean on, jint backdrop, jfloat light, jfloat bright, jboolean floor) {
     return jint(view(h).setStudio({bool(on), Backdrop(std::clamp(int(backdrop), 0, int(Backdrop::Count) - 1)), light, bright, bool(floor)}));
