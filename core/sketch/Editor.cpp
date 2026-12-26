@@ -11,12 +11,14 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kJoinReach = 14;  // dp; ends of freehand lines that are closer become one point
 constexpr double kSlop = 7;        // dp; a shorter stroke is a tap
+constexpr std::int64_t kTwiceMs = 500; // two taps on a size within this time open it
 constexpr size_t kMaxUndo = 100;
 constexpr size_t kMaxCurves = 4000; // more would make the tablet slow
 bool has(const std::vector<int>& v, int id) { return std::find(v.begin(), v.end(), id) != v.end(); }
 Dot unit(Dot d) { const double l = size(d); return l > 1e-12 ? d * (1 / l) : Dot{1, 0}; }
 Dot normal(Dot d) { return {-d.y, d.x}; }
 Dot around(Dot c, double r, double a) { return {c.x + r * std::cos(a), c.y + r * std::sin(a)}; }
+std::string number(double v) { char b[40]; std::snprintf(b, sizeof b, "%.6g", v); return b; }
 const char* glyph(Rule r) { // the name of its icon
     static const char* const names[] = {"coincident", "coincident", "horizontal", "vertical", "parallel", "perpendicular", "equal", "tangent", "midpoint", "symmetric", "collinear", "concentric", "fix"};
     return isDimension(r) ? "" : names[int(r)];
@@ -503,7 +505,20 @@ void SketchEditor::move(Dot p, double mm) {
     if (m_tool == SketchTool::Trim) { m_hoverId = hit(p, mm); return; }
     if (!m_moved || !m_dragId) return;
     m_sketch = m_before; // always from the start, so that the way there does not matter
-    for (auto& r : m_sketch.rules) if (r.id == m_dragId) { r.label = m_grab + (p - m_pressAt); return; }
+    for (auto& r : m_sketch.rules) if (r.id == m_dragId) {
+        r.label = m_grab + (p - m_pressAt);
+        if (r.kind != Rule::Distance && r.kind != Rule::DistanceX && r.kind != Rule::DistanceY) return;
+        const auto* c = m_sketch.curve(r.items[0]);
+        if (c ? r.items.size() > 1 || c->kind != CurveKind::Line : m_sketch.curve(r.items[1]) != nullptr) return; // between a line and something else
+        const Dot a = m_sketch.at(c ? c->a : r.items[0]), b = m_sketch.at(c ? c->b : r.items[1]);
+        if (std::abs(a.x - b.x) < 1e-6 || std::abs(a.y - b.y) < 1e-6) return;
+        const Rule kind = wayOf(a, b, r.label);
+        if (kind == r.kind || (!r.driven && !evaluate(r.text).ok())) return; // what a parameter decides keeps its way
+        r.kind = kind;
+        r.value = m_sketch.measure(kind, r.items);
+        if (!r.driven) r.text = number(r.value);
+        return;
+    }
     if (m_dragText) p = m_sketch.at(m_dragId) + (p - m_pressAt);
     const Dot to = m_sketch.point(m_dragId) && m_grid ? Dot{std::round(p.x / gridStep(mm)) * gridStep(mm), std::round(p.y / gridStep(mm)) * gridStep(mm)} : p;
     m_sketch.drag(m_dragId, m_pressAt, to);
@@ -515,7 +530,8 @@ void SketchEditor::release(Dot p, double mm) {
     move(p, mm);
     m_pressed = false;
     if (m_dragId) {
-        m_dragId = 0;
+        turnSize();
+        m_dragId = m_tapRule = 0;
         m_dragText = false;
         std::swap(m_sketch, m_before);
         remember();
@@ -546,6 +562,24 @@ void SketchEditor::release(Dot p, double mm) {
             if (std::all_of(o.begin(), o.end(), in) && !has(m_selected, c.id)) m_selected.push_back(c.id);
         }
     } else if (m_tool == SketchTool::Trim) tap(p, mm, false);
+}
+
+void SketchEditor::turnSize() {
+    const auto *now = m_sketch.rule(m_dragId), *was = m_before.rule(m_dragId);
+    if (!now || !was || now->kind == was->kind) return;
+    Sketch next = m_before; // added anew, because it may be free or already decided this way
+    const auto at = [&](Sketch& s) { return std::find_if(s.rules.begin(), s.rules.end(), [&](const SketchRule& r) { return r.id == m_dragId; }); };
+    const auto place = at(next) - next.rules.begin();
+    next.rules.erase(at(next));
+    m_message = next.addRule(now->kind, now->items, "", now->label, &m_parameters);
+    if (!m_message.empty()) { const Dot label = now->label; m_sketch = m_before; at(m_sketch)->label = label; return; }
+    SketchRule r = next.rules.back();
+    next.rules.pop_back();
+    r.id = m_dragId;
+    if (!r.driven) r.text = number(r.value);
+    else if (!was->driven) m_message = "Other constraints already decide this size, so it only shows it.";
+    next.rules.insert(next.rules.begin() + place, std::move(r));
+    m_sketch = std::move(next);
 }
 
 void SketchEditor::hover(Dot p, double mm) {
@@ -757,11 +791,20 @@ void SketchEditor::createStroke(double mm) {
 
 // ---- tapping -------------------------------------------------------------------------
 
+void SketchEditor::sizeTap(int rule) {
+    const bool twice = m_tapRule == rule && m_ms - m_tapMs <= kTwiceMs;
+    m_selected = {rule};
+    m_areas.clear();
+    m_tapRule = twice ? 0 : rule;
+    m_tapMs = m_ms;
+    if (twice) m_editDimension = rule;
+}
 void SketchEditor::tap(Dot p, double mm, bool add) {
     const int id = hit(p, mm);
+    if (id != m_tapRule) m_tapRule = 0;
     switch (m_tool) {
     case SketchTool::Select:
-        if (const auto* r = m_sketch.rule(id); r && isDimension(r->kind) && !add) { m_editDimension = id; m_selected = {id}; m_areas.clear(); break; }
+        if (const auto* r = m_sketch.rule(id); r && isDimension(r->kind) && !add) { sizeTap(id); break; }
         if (const auto t = std::find_if(m_sketch.texts.begin(), m_sketch.texts.end(), [&](const SketchText& w) { return w.at == id || m_sketch.framedBy(id) == &w; }); !add && t != m_sketch.texts.end() && pickedText() != &*t) {
             m_selected.clear(); // its point and its rectangle stand for the text; a second tap takes them alone
             m_areas = {"t" + std::to_string(t->id)};
@@ -832,15 +875,19 @@ bool SketchEditor::ruleFor(Dot label, Rule& kind) const {
     // Two points or a line: the place of the number tells which distance is meant.
     const Dot p = m_sketch.at(a ? a->a : m_selected[0]), q = m_sketch.at(a ? a->b : m_selected[1]);
     if (std::abs(p.x - q.x) < 1e-6 || std::abs(p.y - q.y) < 1e-6) return true;
-    const bool inX = label.x > std::min(p.x, q.x) && label.x < std::max(p.x, q.x), inY = label.y > std::min(p.y, q.y) && label.y < std::max(p.y, q.y);
-    if (inX && !inY) kind = Rule::DistanceX;
-    if (inY && !inX) kind = Rule::DistanceY;
+    kind = wayOf(p, q, label);
     return true;
+}
+Rule SketchEditor::wayOf(Dot p, Dot q, Dot label) const { // the one whose number would stand most squarely beside the middle
+    const Dot from = label - (p + q) * 0.5, along = unit(q - p);
+    const double square = std::abs(dot(from, normal(along))), up = std::abs(from.y), side = std::abs(from.x);
+    return square >= up && square >= side ? Rule::Distance : up > side ? Rule::DistanceX : Rule::DistanceY;
 }
 
 void SketchEditor::dimensionTap(Dot p, double mm) {
     const int id = hit(p, mm);
-    if (const auto* r = m_sketch.rule(id); r && isDimension(r->kind)) { m_editDimension = id; m_selected.clear(); return; }
+    if (const auto* r = m_sketch.rule(id); r && isDimension(r->kind)) { sizeTap(id); return; }
+    if (!m_selected.empty() && m_sketch.rule(m_selected[0])) m_selected.clear();
     if (id && !has(m_selected, id) && m_selected.size() < 2) {
         m_selected.push_back(id);
         Rule kind;
@@ -854,9 +901,7 @@ void SketchEditor::dimensionTap(Dot p, double mm) {
     m_message = m_sketch.addRule(kind, m_selected, "", p, &m_parameters);
     if (!m_message.empty()) { m_undo.pop_back(); m_selected.clear(); return; }
     auto& r = m_sketch.rules.back();
-    char b[40];
-    std::snprintf(b, sizeof b, "%.6g", r.value);
-    if (!r.driven) { r.text = b; m_editDimension = r.id; }
+    if (!r.driven) { r.text = number(r.value); m_editDimension = r.id; }
     else m_message = "Other constraints already decide this size, so it only shows it.";
     m_selected.clear();
     changed();

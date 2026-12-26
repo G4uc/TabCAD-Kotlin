@@ -138,7 +138,9 @@ object Native {
     external fun viewSelect(view: Long, ids: IntArray, others: IntArray): Int
     external fun viewHand(view: Long, left: Boolean)
     external fun viewPenMode(view: Long, on: Boolean)
-    external fun viewPickable(view: Long, kinds: Int, adding: Boolean)
+    external fun viewPickable(view: Long, kinds: Int, adding: Boolean, boxes: Boolean)
+    /** Whether the pen draws a box around what it selects */
+    external fun viewBoxing(view: Long): Boolean
     external fun viewTouch(view: Long, action: Int, tool: Int, xy: FloatArray, count: Int, button: Boolean, add: Boolean, contact: Float, ms: Long): Int
     external fun viewHover(view: Long, tool: Int, x: Float, y: Float, inRange: Boolean, button: Boolean, ms: Long): Int
     external fun viewPenSeen(view: Long, ms: Long)

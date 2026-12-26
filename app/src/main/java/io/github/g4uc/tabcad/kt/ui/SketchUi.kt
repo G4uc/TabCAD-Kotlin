@@ -347,7 +347,7 @@ private fun inks(c: Palette): List<Color> = when {
 /** Everything of the open sketch; the shapes and their places come from C++. It takes no touches. */
 @Composable
 fun SketchOverlay(scene: Scene3D) {
-    if (scene.sketch == null) return
+    if (scene.sketch == null && !scene.boxing) return
     val c = LocalPalette.current
     val colors = remember(c) { inks(c) }
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER } }

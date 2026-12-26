@@ -54,11 +54,13 @@ public:
     void setPickable(unsigned kinds) { Lock l(m_mutex); m_pickable = kinds; } // of Pickable
     // The resting finger belongs to the hand without the pen: left of the pen, or right of it for left-handers.
     void setLeftHanded(bool on) { Lock l(m_mutex); m_leftHanded = on; }
+    void setBoxes(bool on) { Lock l(m_mutex); m_boxes = on; } // a stroke of the pen selects all that lies completely in its box
+    bool boxing() const { Lock l(m_mutex); return m_boxing; }
     void setPenMode(bool on) { Lock l(m_mutex); m_penMode = on; } // the pen selects lines, a finger only faces and areas
     void setPicking(bool on) { Lock l(m_mutex); m_picking = on; }
     void showBodies(bool on) { Lock l(m_mutex); m_sketchBodies = on; } // while a sketch is open; otherwise they are out of the way
     SketchEditor* editor() const { return m_editor.get(); } // null when no sketch is open
-    std::vector<Mark> sketchMarks() const; // points in dp
+    std::vector<Mark> sketchMarks() const; // points in dp; also the box of a selection
     double dpSize() const;                 // of one dp in the plane, in millimetres
     struct Extra { bool button = false, add = false; float contact = 0; }; // Ctrl or Shift is down; size of the largest touch
     // `points` are the ones still touching; none after the last one is lifted.
@@ -90,8 +92,9 @@ public:
 
 private:
     using Lock = std::lock_guard<std::mutex>;
-    enum class PickKind { Hover, Select };
-    struct Request { bool pending = false; Vec2 at; float radius = 0; PickKind kind = PickKind::Hover; bool add = false, assumed = false; };
+    enum class PickKind { Hover, Select, Box };
+    struct Request { bool pending = false; Vec2 at; float radius = 0; PickKind kind = PickKind::Hover; bool add = false, assumed = false; Vec2 to = {}; };
+    unsigned answerBox(const Request& r, const std::vector<std::uint32_t>& ids);
     unsigned answer(const Request& r, std::uint32_t id);
     unsigned request(Vec2 at, float radius, PickKind kind, bool add = false, bool assumed = false);
     unsigned setHover(std::uint32_t id);
@@ -135,6 +138,8 @@ private:
     // pen and mouse
     Vec2 m_pressAt;
     std::int64_t m_penAt = kLongAgo, m_penCame = kLongAgo; // last seen, and since when it is near
+    bool m_boxes = false, m_boxing = false; // from m_pressAt
+    Vec2 m_boxAt;
     bool m_penDragging = false, m_penContact = false, m_penButtonDown = false, m_penAdds = false, m_penAssumes = false, m_penMenu = false;
     float m_penFar = 0;                    // how far it went since it came down
     std::int64_t m_penSince = kLongAgo;

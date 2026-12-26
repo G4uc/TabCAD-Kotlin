@@ -113,6 +113,9 @@ class Scene3D {
         }
     } ?: describe(selected)
 
+    /** The pen draws a box around what it selects */
+    var boxing by mutableStateOf(false)
+        private set
     fun perform(change: Int) {
         if (change and Native.LATER != 0) { handler.removeCallbacks(later); handler.postDelayed(later, Native.viewLaterDelay(handle).toLong()) }
         if (change and Native.HOLDING != 0) { Native.viewHolding(handle).let { holding = it != 0; assumed = it == 2 }; trace("holding $holding"); onHolding() }
@@ -122,7 +125,12 @@ class Scene3D {
             trace("selection ${describe(selected)}")
             onSelect(selected)
         }
-        if (change and Native.DRAWING != 0) updateSketch()
+        if (change and Native.DRAWING != 0) {
+            updateSketch()
+            val now = Native.viewBoxing(handle)
+            if (now || boxing) ++drawing
+            boxing = now
+        }
         if (change and (Native.REDRAW or Native.MENU) == 0) return
         Native.viewState(handle, state)
         yaw = state[0]
@@ -143,8 +151,8 @@ class Scene3D {
     fun orbit(dx: Float, dy: Float) { turn?.cancel(); perform(Native.viewOrbit(handle, dx, dy)) }
     fun clearSelection() = perform(Native.viewClearSelection(handle))
     fun select(ids: List<Int>, others: List<Int> = emptyList()) = perform(Native.viewSelect(handle, ids.toIntArray(), others.toIntArray()))
-    /** A command that takes areas may take one a second time. */
-    fun pickable(kinds: Int, adding: Boolean = false) = Native.viewPickable(handle, if (kinds != Native.ANYTHING && kinds and Native.AREAS != 0) kinds or Native.USED else kinds, adding)
+    /** A command that takes areas may take one a second time. With [boxes] the pen selects all that is in the box it draws. */
+    fun pickable(kinds: Int, adding: Boolean = false, boxes: Boolean = adding) = Native.viewPickable(handle, if (kinds != Native.ANYTHING && kinds and Native.AREAS != 0) kinds or Native.USED else kinds, adding, boxes)
     /** Then only the pen selects lines, and a finger faces and areas */
     fun setPenMode(on: Boolean) = Native.viewPenMode(handle, on)
     fun setLeftHanded(left: Boolean) = Native.viewHand(handle, left)
@@ -282,7 +290,7 @@ class Scene3D {
         hint = if (on) "Tap edges of the body" else Native.sketchHint(handle)
         Native.viewPicking(handle, on)
         redraw() // the bodies come and go
-        pickable(if (on) Native.EDGES else Native.ANYTHING)
+        pickable(if (on) Native.EDGES else Native.ANYTHING, boxes = true)
         select(emptyList())
     }
     private fun updateSketch() {

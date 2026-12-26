@@ -438,7 +438,8 @@ FN(jint, viewClearSelection)(JNIEnv*, jobject, jlong h) { return jint(view(h).cl
 FN(jint, viewSelect)(JNIEnv* env, jobject, jlong h, jintArray ids, jintArray others) { return jint(view(h).select(idList(env, ids), idList(env, others))); }
 FN(void, viewPenMode)(JNIEnv*, jobject, jlong h, jboolean on) { view(h).setPenMode(on); }
 FN(void, viewHand)(JNIEnv*, jobject, jlong h, jboolean left) { view(h).setLeftHanded(left); }
-FN(void, viewPickable)(JNIEnv*, jobject, jlong h, jint kinds, jboolean adding) { view(h).setPickable(unsigned(kinds)); view(h).setAdding(adding); }
+FN(void, viewPickable)(JNIEnv*, jobject, jlong h, jint kinds, jboolean adding, jboolean boxes) { view(h).setPickable(unsigned(kinds)); view(h).setAdding(adding); view(h).setBoxes(boxes); }
+FN(jboolean, viewBoxing)(JNIEnv*, jobject, jlong h) { return view(h).boxing(); }
 FN(jint, viewTouch)(JNIEnv* env, jobject, jlong h, jint action, jint tool, jfloatArray xy, jint count, jboolean button, jboolean add, jfloat contact, jlong ms) {
     float c[20];
     count = std::min(count, 10);

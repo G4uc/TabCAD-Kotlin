@@ -551,7 +551,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             measuring = true
             measured = null
             scene.watched = true
-            scene.pickable(Native.ANYTHING or Native.POINTS, adding = true)
+            scene.pickable(Native.ANYTHING or Native.POINTS, adding = true, boxes = false)
             if (closing == null && picked.isNotEmpty()) measure(picked)
         }
     }
@@ -799,7 +799,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             if (shown === part) { if (after != null) scene.contentChanged() else scene.previewChanged(emptyList()) }
         }
     }
-    private fun resetPicking() = scene.pickable(if (studio != null) Native.FACES else Native.ANYTHING)
+    private fun resetPicking() = scene.pickable(if (studio != null) Native.FACES else Native.ANYTHING, boxes = studio == null)
     private fun stopPreview() { wanted = false; onlySelection = false; previewJob?.cancel(); limitJob?.cancel(); waitJob?.cancel() }
 
     /**

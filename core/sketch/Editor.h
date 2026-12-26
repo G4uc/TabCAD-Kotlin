@@ -2,6 +2,7 @@
 #include "InkShapes.h"
 #include "Regions.h"
 #include "Svg.h"
+#include <cstdint>
 #include <functional>
 #include <memory>
 
@@ -51,6 +52,7 @@ public:
     std::string setText(SketchText t);
     const SketchText* pickedText() const; // when only a text is selected
     void setAreasOnly(bool on) { m_areasOnly = on; } // Select finds no points, lines and signs then
+    void setTime(std::int64_t ms) { m_ms = ms; } // of the next tap: two quick ones on a size ask for it
     void setReach(double dp) { m_reach = dp; } // of a tap: larger for a finger than for a pen
 
     // One pointer that draws. `add` keeps what is selected.
@@ -119,6 +121,9 @@ private:
     void tap(Dot p, double mm, bool add);
     void dimensionTap(Dot p, double mm);
     bool ruleFor(Dot label, Rule& kind) const; // of the picked items
+    Rule wayOf(Dot p, Dot q, Dot label) const; // which distance between two points a number there means
+    void turnSize();                           // the size that was dragged measures another way now
+    void sizeTap(int rule);
     void constrainTap(int id);
     void remember();
     void changed();
@@ -168,6 +173,8 @@ private:
     std::vector<int> m_free;     // not decided yet, sorted
     std::vector<int> m_joints;   // points in the middle of a freehand line, which are not shown; sorted
     std::vector<Region> m_regions;
+    std::int64_t m_ms = 0, m_tapMs = 0;
+    int m_tapRule = 0; // the size that was tapped last
     int m_freedoms = 0, m_editDimension = 0, m_version = 0;
     std::string m_message;
 };
