@@ -56,6 +56,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
     Mirror("Mirror", "mirror", Where.Sketch, tool = 10),
     Dimension("Dimension", "dimension", Where.Sketch, tool = 11),
     Freehand("Freehand", "freehand", Where.Sketch, tool = 13),
+    /** Only a switch in the window of [Line]; it stands in no toolbar or list. */
     Centerline("Centerline", "centerline", Where.Sketch, tool = 14),
     Text("Text", "text", Where.Sketch, tool = 15),
     Ellipse("Ellipse", "ellipse", Where.Sketch, tool = 16),
@@ -127,7 +128,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
         val s = work.scene.sketch ?: return if (this == Section) work.current?.section != null else if (this == Measure) work.measuring else kind != null && work.form?.kind == kind
         return when {
             work.scene.projecting -> this == Project
-            tool >= 0 -> s.tool == tool
+            tool >= 0 -> s.tool == tool || this == Line && s.tool == Centerline.tool
             rule >= 0 -> s.tool == CONSTRAIN && s.rule == rule
             else -> this == Construction && s.construction
         }

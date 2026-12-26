@@ -33,6 +33,9 @@ class SketchState(private val n: IntArray) {
     val news get() = n[11] != 0
     val selection get() = n[12]
     val pickedAreas get() = n[13]
+    /** The line of Mirror, or 0, and whether taps choose it */
+    val axis get() = n[15]
+    val picksAxis get() = n[16] != 0
     /** The id of the text that is selected, or 0 */
     val text get() = n[14]
     fun same(other: IntArray) = n.contentEquals(other)

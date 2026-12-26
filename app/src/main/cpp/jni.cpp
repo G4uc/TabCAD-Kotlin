@@ -517,13 +517,14 @@ FN(jfloatArray, sketchMarks)(JNIEnv* env, jobject, jlong h, jobjectArray texts) 
 // placed points, news, a number that is different for every selection, selected areas, and the selected text
 FN(jintArray, sketchState)(JNIEnv* env, jobject, jlong h) {
     const SketchEditor* e = view(h).editor();
-    if (!e) return ints(env, std::vector<jint>(15));
+    if (!e) return ints(env, std::vector<jint>(17));
     std::uint32_t key = 0;
     for (int id : e->selection()) key = key * 31 + std::uint32_t(id);
+    key = key * 31 + std::uint32_t(e->axis() * 2 + e->picksAxis());
     const auto areas = e->pickedAreas();
     for (const auto& r : areas) key = key * 31 + std::uint32_t(std::hash<std::string>()(r.key));
     return ints(env, std::vector<jint>{jint(e->tool()), jint(e->rule()), jint(e->selection().size()), e->freedoms(), e->areas(), e->canUndo(), e->canRedo(),
-                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key), jint(areas.size()), e->pickedText() ? e->pickedText()->id : 0});
+                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key), jint(areas.size()), e->pickedText() ? e->pickedText()->id : 0, e->axis(), e->picksAxis()});
 }
 FN(jintArray, sketchPossible)(JNIEnv* env, jobject, jlong h) {
     std::vector<jint> v;
@@ -620,6 +621,8 @@ FN(void, sketchDo)(JNIEnv*, jobject, jlong h, jint what, jdouble value) {
     case 12: e->sizesDone(); break;
     case 13: view(h).showBodies(value != 0); break;
     case 14: e->setCopies(int(value)); break;
+    case 15: e->pickAxis(value != 0); break;
+    case 16: e->mirror(); break;
     default: break;
     }
 }

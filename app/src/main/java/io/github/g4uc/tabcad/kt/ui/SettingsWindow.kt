@@ -70,7 +70,7 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
                 val menu = if (sketch) settings.sketchMenu else settings.menu
                 val first = if (sketch) Settings.DEFAULT_SKETCH_MENU else Settings.DEFAULT_MENU
                 fun change(to: List<Command>) { if (sketch) settings.sketchMenu = to else settings.menu = to }
-                key(sketch) { MenuEditor(menu, Command.entries.filter { it.fits(sketch) }.byName(), ::change) }
+                key(sketch) { MenuEditor(menu, Command.entries.filter { it.fits(sketch) && it != Command.Centerline }.byName(), ::change) }
                 DialogButton("Reset menu", { change(first) }, Modifier.align(Alignment.End), enabled = menu != first)
                 val context = LocalContext.current
                 val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }

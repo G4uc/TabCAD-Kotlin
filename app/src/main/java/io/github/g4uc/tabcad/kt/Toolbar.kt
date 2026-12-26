@@ -17,8 +17,8 @@ enum class ToolGroup(val title: String, val sketch: Boolean, val commands: List<
     SketchSelect("SELECT", true, listOf(Command.Select, Command.Dimension), setOf(Command.Select, Command.Dimension)),
     SketchSolid("SOLID", true, listOf(Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft), setOf(Command.Extrude, Command.Revolve)),
     SketchCreate("CREATE", true,
-        listOf(Command.Freehand, Command.Line, Command.Centerline, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Ellipse, Command.Spline, Command.Text, Command.Project, Command.ImportSvg, Command.Slot, Command.Point, Command.Construction),
-        setOf(Command.Freehand, Command.Line, Command.Centerline, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Ellipse, Command.Spline, Command.Text, Command.Project)),
+        listOf(Command.Freehand, Command.Line, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Ellipse, Command.Spline, Command.Text, Command.Project, Command.ImportSvg, Command.Slot, Command.Point, Command.Construction),
+        setOf(Command.Freehand, Command.Line, Command.Rectangle, Command.Circle, Command.Arc, Command.Polygon, Command.Ellipse, Command.Spline, Command.Text, Command.Project)),
     SketchModify("MODIFY", true, listOf(Command.Trim, Command.Corner, Command.Offset, Command.Mirror, Command.Delete), setOf(Command.Trim, Command.Corner, Command.Offset, Command.Mirror, Command.Delete)),
     SketchConstraints("CONSTRAINTS", true, Command.entries.filter { it.rule >= 0 }, Command.entries.filter { it.rule >= 0 }.toSet());
 

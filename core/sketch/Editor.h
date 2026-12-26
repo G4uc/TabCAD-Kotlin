@@ -69,6 +69,11 @@ public:
     void escape(); // ends the line that is being drawn, then the tool
 
     std::string constrain(Rule rule); // the selected items, or the ones tapped next
+    // Mirror: taps choose what is copied, or the line
+    void pickAxis(bool on) { if (m_tool == SketchTool::Mirror) m_onAxis = on; }
+    bool picksAxis() const { return m_onAxis; }
+    int axis() const { return m_axis; }
+    void mirror(); // what was chosen, and ends the tool
     void erase();
     void toggleConstruction();
     bool construction() const; // of the selected curves, or without any of what is drawn next
@@ -162,7 +167,8 @@ private:
     std::vector<std::vector<Dot>> m_svgLines; // and how it looks
     int m_typing = 0, m_typed = 0; // the text that was changed last, and the version it made
     Sketch m_full;               // with the curves of the texts
-    bool m_straight = false, m_areasOnly = false, m_join = true, m_grid = true, m_construction = false;
+    int m_axis = 0; // the line for Mirror
+    bool m_onAxis = false, m_straight = false, m_areasOnly = false, m_join = true, m_grid = true, m_construction = false;
 
     struct Stroke { std::vector<int> curves; std::vector<Dot> line; }; // without a width; `line` when it is closed
     std::vector<Dot> m_ink;       // the freehand stroke that is being drawn

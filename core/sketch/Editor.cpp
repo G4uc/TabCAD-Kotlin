@@ -40,6 +40,7 @@ void SketchEditor::changed() {
     m_regions = findRegions(full());
     m_selected.erase(std::remove_if(m_selected.begin(), m_selected.end(), [&](int id) { return !m_sketch.point(id) && !m_sketch.curve(id) && !m_sketch.rule(id); }), m_selected.end());
     m_areas.erase(std::remove_if(m_areas.begin(), m_areas.end(), [&](const std::string& k) { return std::none_of(m_regions.begin(), m_regions.end(), [&](const Region& r) { return r.key == k; }); }), m_areas.end());
+    if (m_axis && !m_sketch.curve(m_axis)) m_axis = 0;
     m_hoverId = 0;
     m_hoverArea.clear();
     findJoints();
@@ -179,6 +180,9 @@ void SketchEditor::setTool(SketchTool tool, Rule rule) {
         m_selected.erase(std::remove_if(m_selected.begin(), m_selected.end(), [&](int i) { return !m_sketch.curve(i); }), m_selected.end());
         if (m_selected.size() == 1) m_selected = m_sketch.chain(m_selected[0]);
     }
+    m_axis = 0;
+    if (tool == SketchTool::Mirror) m_selected.erase(std::remove_if(m_selected.begin(), m_selected.end(), [&](int i) { return !m_sketch.curve(i); }), m_selected.end());
+    m_onAxis = tool == SketchTool::Mirror && !m_selected.empty();
     m_areas.clear();
     m_strokes.clear();
     m_inked.clear();
@@ -945,15 +949,11 @@ void SketchEditor::tap(Dot p, double mm, bool add) {
     case SketchTool::Mirror: {
         const auto* c = m_sketch.curve(id);
         if (!c) break;
-        const bool any = std::any_of(m_selected.begin(), m_selected.end(), [&](int i) { return m_sketch.curve(i) && i != id; });
-        if (!any || c->kind != CurveKind::Line || add) { // still choosing
-            if (has(m_selected, id)) m_selected.erase(std::find(m_selected.begin(), m_selected.end(), id)); else m_selected.push_back(id);
-            break;
-        }
-        remember();
-        m_message = m_sketch.mirror(m_selected, id);
-        if (!m_message.empty()) m_undo.pop_back(); else m_selected.clear();
-        changed();
+        const auto known = std::find(m_selected.begin(), m_selected.end(), id);
+        if (m_onAxis && c->kind != CurveKind::Line) { m_message = "Select a line to mirror over."; break; }
+        if (m_onAxis) { m_axis = id == m_axis ? 0 : id; if (known != m_selected.end()) m_selected.erase(known); break; } // one curve cannot be both
+        if (id == m_axis) m_axis = 0;
+        if (known != m_selected.end()) m_selected.erase(known); else m_selected.push_back(id);
         break;
     }
     case SketchTool::Dimension: dimensionTap(p, mm); break;
@@ -1113,6 +1113,14 @@ std::vector<Rule> SketchEditor::possible() const {
     return v;
 }
 
+void SketchEditor::mirror() {
+    if (m_tool != SketchTool::Mirror || !m_axis || m_selected.empty()) return;
+    remember();
+    m_message = m_sketch.mirror(m_selected, m_axis);
+    if (!m_message.empty()) m_undo.pop_back();
+    changed();
+    if (m_message.empty()) setTool(SketchTool::Select);
+}
 void SketchEditor::erase() {
     auto ids = m_selected;
     for (const auto& k : m_areas) if (k[0] == 't') ids.push_back(std::atoi(k.c_str() + 1));
@@ -1162,7 +1170,7 @@ std::string SketchEditor::hint() const {
     case SketchTool::Trim: return "Tap the pieces to remove";
     case SketchTool::Corner: return "Tap a corner between two lines";
     case SketchTool::Freehand: if (m_eraser > 0) return "Draw over what you want to erase; only freehand drawing goes away"; return m_areas.empty() ? "Draw with the pen; a pen width makes thick lines that can be extruded" : "Draw more, or tap Extrude to pull what you have drawn";
-    case SketchTool::Mirror: return "Select curves, then tap the line to mirror over";
+    case SketchTool::Mirror: return m_onAxis ? m_axis ? m_selected.empty() ? "Choose Objects in the window and tap what to mirror" : "Tap OK to mirror" : "Tap the line to mirror over" : m_selected.empty() ? "Tap what to mirror" : "Tap more, or choose Mirror Line in the window";
     case SketchTool::Dimension: return m_selected.empty() ? "Tap a line, a circle or two points" : m_selected.size() == 1 ? "Tap where the size should stand, or a second item" : "";
     case SketchTool::Constrain: return m_rule == Rule::Symmetric ? "Tap two points, then the line between them" : m_rule == Rule::Fix ? "Tap a point" : m_rule == Rule::Horizontal || m_rule == Rule::Vertical ? "Tap a line, or two points" : "Tap two items";
     }
@@ -1438,6 +1446,15 @@ std::vector<Mark> SketchEditor::marks(double mm) const {
             r.value = m_sketch.measure(kind, items);
             dimension(out, kind, items, m_at, sizeText(r), Ink::Draft, mm);
         }
+    }
+    if (const auto* l = m_tool == SketchTool::Mirror ? m_sketch.curve(m_axis) : nullptr) { // how it will look
+        const Dot a = m_sketch.at(l->a), d = unit(m_sketch.at(l->b) - a);
+        for (int id : m_selected) if (const auto* c = m_sketch.curve(id)) {
+            auto o = outline(*c, 0, c->kind == CurveKind::Line ? 1 : sweep(m_sketch, *c), 0.2 * mm);
+            for (Dot& p : o) { const Dot v = p - a; p = a + d * (2 * dot(v, d)) - v; }
+            out.push_back({Mark::Line, Ink::Draft, std::move(o), {}});
+        }
+        out.push_back({Mark::Line, Ink::Snap, {a, m_sketch.at(l->b)}, {}});
     }
     draft(out, mm);
     if (m_hovering && closes(m_at, mm)) out.push_back({Mark::Spot, Ink::Snap, {m_placed[0].at}, "point"});
