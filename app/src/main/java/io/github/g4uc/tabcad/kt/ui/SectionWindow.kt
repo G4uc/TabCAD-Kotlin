@@ -84,7 +84,7 @@ fun SectionWindow(work: Workspace, modifier: Modifier) {
             Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), 11, c.dim, lines = 3)
         Row(Modifier.align(Alignment.End).padding(12.dp), Arrangement.spacedBy(8.dp)) {
             DialogButton("Flip", { section?.let { cut(it.flipped(), true) } }, enabled = section != null)
-            DialogButton("Remove", { work.cut(null); work.closeSection() })
+            DialogButton("Clear", { work.cut(null); work.closeSection() })
             DialogButton("OK", work::closeSection, primary = true)
         }
     }

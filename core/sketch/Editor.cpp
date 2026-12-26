@@ -1135,6 +1135,11 @@ bool SketchEditor::construction() const {
     for (int i : m_selected) if (const auto* c = m_sketch.curve(i); c && !m_sketch.framedBy(i)) { if (!c->construction) return false; any = true; }
     return any || (m_construction && std::none_of(m_selected.begin(), m_selected.end(), [&](int i) { return m_sketch.curve(i); }));
 }
+int SketchEditor::centred() const {
+    int is = 0;
+    for (int i : m_selected) if (const auto* c = m_sketch.curve(i); c && c->kind == CurveKind::Line && !m_sketch.framedBy(i)) { if (!c->centre) return 1; is = 2; }
+    return is;
+}
 void SketchEditor::toggleConstruction() {
     if (std::none_of(m_selected.begin(), m_selected.end(), [&](int i) { return m_sketch.curve(i); })) { m_construction = !m_construction; return; }
     remember();

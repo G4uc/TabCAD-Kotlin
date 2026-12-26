@@ -77,6 +77,7 @@ public:
     void erase();
     void toggleConstruction();
     bool construction() const; // of the selected curves, or without any of what is drawn next
+    int centred() const; // the selected lines: 0 there are none, 1 not all are centrelines, 2 all are
     void undo();
     void redo();
     bool canUndo() const { return !m_undo.empty() || (m_tool == SketchTool::Spline && !m_placed.empty()); }

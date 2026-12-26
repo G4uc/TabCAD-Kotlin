@@ -114,7 +114,7 @@ object Native {
     external fun setActive(doc: Long, active: Boolean): String?
     /** Reads the bodies of another file for a step of the kind "insert". [beside] gets how far to the right they stand free. */
     external fun offer(doc: Long, fd: Int, name: String, beside: DoubleArray): String?
-    /** Reads an SVG file for a new step of the kind "svg"; [size] gets its width and height in mm. Returns what is wrong with it. */
+    /** Reads an SVG file for a new step of the kind "svg"; [size] gets its width and height in mm, and 1 when texts were left out. Returns what is wrong with it. */
     external fun offerSvg(doc: Long, file: ByteArray, name: String, size: DoubleArray): String?
     external fun withdraw(doc: Long)
     external fun isNative(doc: Long): Boolean

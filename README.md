@@ -50,8 +50,8 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 **Sketch**
 - Line, rectangle, circle, arc, ellipse, polygon, slot, point; trim, fillet, mirror; edges of the body can be projected
 - Splines through points that can be dragged and dimensioned, open or closed
-- Offset: a copy beside a curve or a whole outline, held at its distance by one dimension
-- SVG files become lines, arcs and splines that can be edited and extruded
+- Offset: a copy on one side of a curve or a whole outline, or on both, held at its distance by a dimension
+- SVG files stay in the browser with their plane, size, place and angle, which can be changed later, or become a sketch
 - Bodies are out of the way while you draw; *Show bodies* brings them back
 - A window with the ways to draw each shape, such as a circle by its centre, 2 or 3 points, and exact sizes to type in advance
 - Text in several fonts or your own ones, to extrude or to engrave; it stands in a frame that can be dimensioned, and can be changed later

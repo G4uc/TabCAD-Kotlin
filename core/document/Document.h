@@ -66,7 +66,7 @@ public:
     // `beside` is how far to the right they have to go to stand beside what is there.
     std::string offer(const std::string& data, const std::string& name, double& beside);
     // The same for an SVG file and the kind "svg"; `size` gets its width and height in mm.
-    std::string offerSvg(const std::string& file, const std::string& name, Dot& size);
+    std::string offerSvg(const std::string& file, const std::string& name, Dot& size, bool* texts = nullptr); // `texts`: some were left out
     void withdraw() { m_offer = {}; }
     std::string loosen(int step); // an SVG becomes a sketch like any other
     void endPreview();

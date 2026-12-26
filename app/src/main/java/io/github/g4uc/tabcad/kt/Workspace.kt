@@ -1078,7 +1078,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         // It lies where the open sketch does, which is finished first, or where a plane is selected
         val picked = if (s != null) s.on?.picks?.get("plane").orEmpty() else if (f != null && f.step >= 0) emptyList() else scene.selected.filter { kindOf(it) == Native.PLANES || kindOf(it) == Native.FACES }.take(1).map(Int::toString)
         closeForm()?.join() // it would withdraw the drawing
-        val size = DoubleArray(2)
+        val size = DoubleArray(3)
         val read = file.fold({ svg -> onKernel(part, null) { Native.offerSvg(it, svg, name.removeSuffix(".svg").removeSuffix(".SVG"), size) } }, { it.message ?: "The file cannot be read." })
         trace("svg $name: ${read ?: "${Format.number(size[0])} x ${Format.number(size[1])}"}")
         if (read != null) { problem = "$name: $read"; return@launch }
@@ -1089,6 +1089,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             s?.on?.values?.get("offset")?.let { values["offset"] = it }
             picks["plane"] = picked
         })
+        if (size[2] != 0.0) part.say("The texts of this SVG were left out. Turn them into paths to draw them too.")
     }
 
     /** [lent]: another app shows its file, and perhaps only this once. */

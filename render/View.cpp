@@ -596,8 +596,10 @@ unsigned View::pick() {
             if (c.mesh && c.revision == m_uploaded) change |= answerBox(r, inBox(*c.mesh, camera, size, r.at, r.to, style, kinds));
             continue;
         }
+        const bool finger = flat && r.radius == kFingerRadius;
+        if (finger && !(kinds & (PickFaces | PickAreas | PickPlanes | PickOrigin))) continue; // only lines are wanted: that is for the pen, and what it chose stays
         const auto look = [&](unsigned what) { return m_renderer.pick(camera, m_px, r.at * m_density, int(std::lround(r.radius * m_density)), m_density, style, what); };
-        const std::uint32_t id = look(kinds | (flat && r.radius == kFingerRadius ? PickFlat : 0u));
+        const std::uint32_t id = look(kinds | (finger ? PickFlat : 0u));
         Request asked = r;
         if (r.assumed && r.kind == PickKind::Select && !id && !look(PickAll | PickPlanes)) { // beside everything: this is the end of selecting several
             asked.add = false;

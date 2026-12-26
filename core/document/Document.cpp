@@ -680,10 +680,11 @@ std::string Document::offer(const std::string& data, const std::string& name, do
     if (!shown().empty()) beside = std::ceil((side(shown(), true) - side(body, false)) / 5 + 1) * 5;
     return {};
 }
-std::string Document::offerSvg(const std::string& file, const std::string& name, Dot& size) {
+std::string Document::offerSvg(const std::string& file, const std::string& name, Dot& size, bool* texts) {
     if (meshOnly()) return kNoMesh;
     SvgDrawing svg;
     if (const auto e = readSvg(file, svg); !e.empty()) return e;
+    if (texts) *texts = svg.texts;
     Offer o;
     o.name = name.empty() ? "SVG" : name;
     for (char& c : o.name) if ((unsigned char)c < 32) c = ' ';

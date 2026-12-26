@@ -36,6 +36,8 @@ class SketchState(private val n: IntArray) {
     /** The line of Mirror, or 0, and whether taps choose it */
     val axis get() = n[15]
     val picksAxis get() = n[16] != 0
+    /** The selected lines: 0 there are none, 1 not all are centerlines, 2 all are */
+    val centred get() = n[17]
     /** The id of the text that is selected, or 0 */
     val text get() = n[14]
     fun same(other: IntArray) = n.contentEquals(other)

@@ -183,15 +183,16 @@ FN(jstring, offer)(JNIEnv* env, jobject, jlong h, jint fd, jstring name, jdouble
     if (e.empty()) env->SetDoubleArrayRegion(beside, 0, 1, &x);
     return message(env, e);
 }
-// The shapes of an SVG file, for a step of the kind "svg", and their width and height in millimetres
+// The shapes of an SVG file, for a step of the kind "svg", their width and height in millimetres, and 1 when texts were left out
 FN(jstring, offerSvg)(JNIEnv* env, jobject, jlong h, jbyteArray file, jstring name, jdoubleArray size) {
     std::string s(size_t(env->GetArrayLength(file)), '\0');
     env->GetByteArrayRegion(file, 0, jsize(s.size()), reinterpret_cast<jbyte*>(s.data()));
     const std::string called = str(env, name);
     Dot is;
-    const std::string error = guarded([&] { return doc(h).offerSvg(s, called, is); });
-    const double v[2] = {is.x, is.y};
-    env->SetDoubleArrayRegion(size, 0, 2, v);
+    bool texts = false;
+    const std::string error = guarded([&] { return doc(h).offerSvg(s, called, is, &texts); });
+    const double v[3] = {is.x, is.y, double(texts)};
+    env->SetDoubleArrayRegion(size, 0, 3, v);
     return message(env, error);
 }
 FN(void, withdraw)(JNIEnv*, jobject, jlong h) { doc(h).withdraw(); }
@@ -517,14 +518,14 @@ FN(jfloatArray, sketchMarks)(JNIEnv* env, jobject, jlong h, jobjectArray texts) 
 // placed points, news, a number that is different for every selection, selected areas, and the selected text
 FN(jintArray, sketchState)(JNIEnv* env, jobject, jlong h) {
     const SketchEditor* e = view(h).editor();
-    if (!e) return ints(env, std::vector<jint>(17));
+    if (!e) return ints(env, std::vector<jint>(18));
     std::uint32_t key = 0;
     for (int id : e->selection()) key = key * 31 + std::uint32_t(id);
     key = key * 31 + std::uint32_t(e->axis() * 2 + e->picksAxis());
     const auto areas = e->pickedAreas();
     for (const auto& r : areas) key = key * 31 + std::uint32_t(std::hash<std::string>()(r.key));
     return ints(env, std::vector<jint>{jint(e->tool()), jint(e->rule()), jint(e->selection().size()), e->freedoms(), e->areas(), e->canUndo(), e->canRedo(),
-                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key), jint(areas.size()), e->pickedText() ? e->pickedText()->id : 0, e->axis(), e->picksAxis()});
+                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key), jint(areas.size()), e->pickedText() ? e->pickedText()->id : 0, e->axis(), e->picksAxis(), e->centred()});
 }
 FN(jintArray, sketchPossible)(JNIEnv* env, jobject, jlong h) {
     std::vector<jint> v;
