@@ -411,6 +411,7 @@ void Sketch::equations(const std::vector<double>& x, const std::vector<double>& 
         if (p) emit(beyond(P(p), m, u, v)); else emit(dot(u, v) / length(u));
         if (isClosed(c)) break;
     }
+    constexpr int kNear = 12, kFewSpans = 30;
     // What has no formula: how the value changes is measured. `on` are all points and radii that matter.
     std::vector<double> y;
     const auto measured = [&](const std::vector<int>& on, const std::function<double(const std::vector<double>&)>& f) {
@@ -511,10 +512,27 @@ void Sketch::equations(const std::vector<double>& x, const std::vector<double>& 
                 const auto now = shapeOf(x, c);
                 const double t = now.nearest(spot(x, r.items[0])); // beyond an end it goes straight on
                 const Dot w = now.way(t), n = Dot{-w.y, w.x} * (1 / std::max(size(w), 1e-12));
-                auto on = places(c);
                 const int p = 2 * pointIndex(r.items[0]);
+                std::vector<int> on;
+                const int spans = int(c.through.size()) - 1;
+                if (spans <= kFewSpans) {
+                    on = places(c);
+                    for (int i : {p, p + 1}) if (!has(on, i)) on.push_back(i);
+                    measured(on, [&](const std::vector<double>& v) { return dot(spot(v, r.items[0]) - shapeOf(v, c).at(t), n); });
+                    break;
+                }
+                // Each point farther along the spline matters about a quarter as much, so a part of it tells the slopes
+                const int here = std::clamp(int(t / Bent::kSpan), 0, spans - 1), low = isClosed(c) ? here - kNear : std::max(here - kNear, 0), high = isClosed(c) ? here + 1 + kNear : std::min(here + 1 + kNear, spans);
+                std::vector<int> part; // places in x
+                for (int i = low; i <= high; ++i) part.push_back(2 * pointIndex(c.through[size_t((i + spans) % spans == 0 && !isClosed(c) ? i : (i + spans) % spans)]));
+                for (int i : part) { on.push_back(i); on.push_back(i + 1); }
                 for (int i : {p, p + 1}) if (!has(on, i)) on.push_back(i);
-                measured(on, [&](const std::vector<double>& v) { return dot(spot(v, r.items[0]) - shapeOf(v, c).at(t), n); });
+                std::vector<Dot> q(part.size());
+                measured(on, [&](const std::vector<double>& v) {
+                    for (size_t i = 0; i < part.size(); ++i) q[i] = {v[size_t(part[i])], v[size_t(part[i]) + 1]};
+                    return dot(spot(v, r.items[0]) - Bent(q, false).at(t - low * Bent::kSpan), n);
+                });
+                out.back().value = dot(spot(x, r.items[0]) - now.at(t), n);
             }
             else emit(length(P(r.items[0]) - P(item(1)->c)) - R(r.items[1]));
             break;
