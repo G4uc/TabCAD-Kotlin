@@ -6,6 +6,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import android.content.Intent
 import android.net.Uri
+import io.github.g4uc.tabcad.kt.HomeIcon
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -185,7 +189,7 @@ private fun ThemePage(look: Look, dark: Boolean, onChange: (Look) -> Unit) {
         Label("Strong colours and thicker lines. Black is really black, which suits OLED displays.", size = 12, color = c.dim, lines = 2)
         OwnColors(look.strong(dark), dark) { onChange(look.with(it, dark)) }
     } else {
-        Swatches("Secondary colour", look.accent) { onChange(look.copy(accent = it)) }
+        Swatches("Secondary colour", look.ownAccent ?: look.accent.view, look.ownAccent == null) { rgb, preset -> onChange(if (preset != null) look.copy(accent = preset, ownAccent = null) else look.copy(ownAccent = rgb)) }
         Label("For what is selected or switched on. What cannot be done always gets another colour.", size = 12, color = c.dim, lines = 2)
     }
     Sample(paletteFor(dark, look))
@@ -208,19 +212,37 @@ private fun ThemePage(look: Look, dark: Boolean, onChange: (Look) -> Unit) {
     Label("Icons, texts, windows and bars. The part itself keeps its size. If it gets too large, press Revert.", size = 12, color = c.dim, lines = 2)
 
     Title("ICON")
-    Swatches("Icon on the home screen", look.icon) { onChange(look.copy(icon = it)) }
+    Swatches("Icon on the home screen", look.icon, Accent.entries.any { it.view == look.icon }) { rgb, _ -> onChange(look.copy(icon = rgb)) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        val icon = HomeIcon.of(look.icon)
+        Box(Modifier.size(72.dp).background(Color(0xFF0B1018), RoundedCornerShape(18.dp)), Alignment.Center) { Image(painterResource(icon.picture), "Icon ${icon.name}", Modifier.requiredSize(104.dp)) }
+        Label("Android only allows icons that come with the app, so it gets the nearest one of 25. Your part stays open when it changes.", Modifier.weight(1f), 12, c.dim, lines = 4)
+    }
     Label("Some home screens then need the icon to be put there again.", size = 12, color = c.dim, lines = 2)
 }
 
+/** Colours to choose from, and one of the user's own from the wheel or its hex code; [onChange] gets the preset too when it is one. */
 @Composable
-private fun Swatches(name: String, now: Accent, onChange: (Accent) -> Unit) {
+private fun Swatches(name: String, now: Int, isPreset: Boolean, onChange: (Int, Accent?) -> Unit) {
     val c = LocalPalette.current
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp)) { Label(name, Modifier.weight(1f), 14); Label(now.name, size = 13, color = c.dim) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.SpaceBetween) {
-        for (a in Accent.entries) Pressable({ onChange(a) }, Modifier.size(44.dp), lit = a == now, hint = "$name ${a.name}") {
-            Spacer(Modifier.size(28.dp).background(solid(a.view), CircleShape).border(if (a == now) 3.dp else 1.dp, if (a == now) c.text else c.line, CircleShape))
+    var mixing by remember { mutableStateOf(false) }
+    val preset = if (isPreset) Accent.entries.firstOrNull { it.view == now } else null
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Label(name, Modifier.weight(1f), 14)
+        Label(preset?.name ?: "#%06X".format(now), size = 13, color = c.dim)
+        Pressable({ mixing = !mixing }, Modifier.height(36.dp), lit = mixing || preset == null, border = c.line, hint = "$name own") {
+            Row(Modifier.padding(horizontal = 10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                Spacer(Modifier.size(18.dp).background(solid(now), CircleShape).border(1.dp, c.text, CircleShape))
+                Label("Own colour")
+            }
         }
     }
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.SpaceBetween) {
+        for (a in Accent.entries) Pressable({ mixing = false; onChange(a.view, a) }, Modifier.size(44.dp), lit = a == preset, hint = "$name ${a.name}") {
+            Spacer(Modifier.size(28.dp).background(solid(a.view), CircleShape).border(if (a == preset) 3.dp else 1.dp, if (a == preset) c.text else c.line, CircleShape))
+        }
+    }
+    if (mixing) ColorMixer(now, true) { onChange(it, null) }
 }
 
 /** The four colours that High contrast is made of */

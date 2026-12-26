@@ -3,6 +3,27 @@ package io.github.g4uc.tabcad.kt
 import android.content.res.Configuration
 import kotlin.math.pow
 
+/** The secondary colour with all that belongs to it, see [Accent]. */
+data class Shades(val light: Int, val dark: Int, val view: Int, val errorLight: Int, val errorDark: Int, val errorView: Int, val outline: Int, val frame: Int) {
+    companion object {
+        private fun mixed(a: Int, b: Int, t: Double): Int = listOf(16, 8, 0).fold(0) { rgb, s -> rgb or (Math.round((a shr s and 255) * (1 - t) + (b shr s and 255) * t).toInt() shl s) }
+        /** [rgb], made darker or lighter as little as needed until it can be seen on [back] */
+        private fun seen(rgb: Int, to: Int, back: Int, least: Double) = (0..50).map { mixed(rgb, to, it / 50.0) }.firstOrNull { contrast(it, back) >= least } ?: to
+        /** The first of these that nobody takes for [accent] */
+        private fun error(accent: Int, vararg of: Int) = of.firstOrNull { apart(it, accent) >= 45 } ?: of.maxBy { apart(it, accent) }
+
+        /** For a colour of the user: every window has to stay readable, and what is wrong has to look different from what is selected. */
+        fun of(rgb: Int): Shades {
+            val light = seen(rgb, 0x000000, 0xF7F8F9, 3.9)
+            val dark = seen(rgb, 0xFFFFFF, 0x2B323C, 4.5)
+            val view = seen(rgb, 0xFFFFFF, 0x20252D, 2.2) // an ordinary edge is nearly black
+            val pale = contrast(view, 0xE8ECF0) < 2 || apart(view, 0x9AA2AC) < 40 // it would be lost on the light background, or on the part
+            return Shades(light, dark, view, error(light, 0xD64545, 0x6A2BD0, 0x8A4B00, 0xB0008E), error(dark, 0xF06060, 0xFFC21A, 0xE070FF), error(view, 0xE01A1A, 0x6A28E0, 0xB000C8),
+                if (pale) 0x20252D else -1, if (apart(view, 0xCC7A0D) < 45) 0x0A7F8C else -1)
+        }
+    }
+}
+
 /**
  * The secondary colour: what is selected, switched on or can be taken. [light] and [dark] are for the windows of these
  * styles, [view] for the lines in the 3D view. Wrong lines get another colour than red where red would be too close.
@@ -17,7 +38,9 @@ enum class Accent(val light: Int, val dark: Int, val view: Int, val errorLight: 
     Orange(0xC45A00, 0xFF9A3D, 0xF07000, 0xB0008E, 0xE070FF, 0xB000C8, frame = 0x0A7F8C),
     Red(0xC92A2A, 0xFF6B6B, 0xE01A1A, 0x6A2BD0, 0xFFC21A, 0x6A28E0),
     Pink(0xC7357F, 0xFF82BC, 0xF0308F, 0x8A4B00, 0xFFC21A, 0x6A28E0),
-    White(0x4A5663, 0xFFFFFF, 0xFFFFFF, outline = 0x20252D),
+    White(0x4A5663, 0xFFFFFF, 0xFFFFFF, outline = 0x20252D);
+
+    val shades get() = Shades(light, dark, view, errorLight, errorDark, errorView, outline, frame)
 }
 
 /** Own colours for High contrast, null = the usual one */
@@ -56,13 +79,16 @@ data class Strong(val back: Int? = null, val ink: Int? = null, val accent: Int? 
 data class Look(
     val theme: String = "", // "light", "dark" or empty: like the system
     val accent: Accent = Accent.Blue,
-    val icon: Accent = Accent.Blue, // on the home screen
+    val ownAccent: Int? = null, // a colour of the user in place of [accent]
+    val icon: Int = Accent.Blue.view, // the colour that was asked for on the home screen, see [HomeIcon]
     val contrast: Boolean = false,
     val strongLight: Strong = Strong(),
     val strongDark: Strong = Strong(),
     val endlessGrid: Boolean = true,
     val scale: Float = 0f, // of the interface, 0 = as the screen needs it
 ) {
+    val isUsualAccent get() = ownAccent == null && accent == Accent.Blue
+    val shades get() = ownAccent?.let(Shades::of) ?: accent.shades
     fun strong(dark: Boolean) = if (dark) strongDark else strongLight
     fun with(strong: Strong, dark: Boolean) = if (dark) copy(strongDark = strong) else copy(strongLight = strong)
 
@@ -70,8 +96,8 @@ data class Look(
     fun viewColors(dark: Boolean): IntArray {
         val own = strong(dark)
         return if (contrast) intArrayOf(own.back ?: -1, own.ink ?: -1, own.accent ?: -1, own.error ?: -1, -1, -1)
-        else if (accent == Accent.Blue) IntArray(6) { -1 }
-        else intArrayOf(-1, -1, accent.view, accent.errorView, accent.outline, accent.frame)
+        else if (isUsualAccent) IntArray(6) { -1 }
+        else shades.run { intArrayOf(-1, -1, view, errorView, outline, frame) }
     }
 
     companion object {

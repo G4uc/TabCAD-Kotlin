@@ -80,7 +80,8 @@ class AppActivity : ComponentActivity(), Actions {
                 SideEffect { dark = now }
                 LaunchedEffect(settings.penMode) { work.scene.setPenMode(settings.penMode) }
                 LaunchedEffect(settings.leftHanded) { work.scene.setLeftHanded(settings.leftHanded) }
-                LaunchedEffect(look.icon) { showIcon(look.icon) }
+                val icon = HomeIcon.of(look.icon)
+                LaunchedEffect(icon) { showIcon(icon) }
                 LaunchedEffect(look.scale) { view.requestApplyInsets() } // the bars have another height
                 LaunchedEffect(now, look) {
                     work.scene.setStyle(now, look)
@@ -113,21 +114,21 @@ class AppActivity : ComponentActivity(), Actions {
      * Turns on the entry of the home screen with this icon, and the others off. Android closes a window that was opened from an entry
      * when that is turned off, so the app first opens itself again from the new one. What is being worked on stays in the memory.
      */
-    private fun showIcon(icon: Accent) {
-        fun name(a: Accent) = ComponentName(packageName, "io.github.g4uc.tabcad.kt." + if (a == Accent.Blue) "MainActivity" else "Icon${a.name}")
-        fun set(a: Accent, on: Boolean) {
+    private fun showIcon(icon: HomeIcon) {
+        fun name(a: HomeIcon) = ComponentName(packageName, "io.github.g4uc.tabcad.kt.${a.entry}")
+        fun set(a: HomeIcon, on: Boolean) {
             val state = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-            val now = packageManager.getComponentEnabledSetting(name(a)).let { if (it != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) it else if (a == Accent.Blue) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED }
+            val now = packageManager.getComponentEnabledSetting(name(a)).let { if (it != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) it else if (a.name == "Blue") PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED }
             if (now != state) { packageManager.setComponentEnabledSetting(name(a), state, PackageManager.DONT_KILL_APP); trace("icon ${a.name} $on") }
         }
         set(icon, true) // first, so that there is always one
         val from = intent.component
-        if (from != name(icon) && Accent.entries.any { from == name(it) }) {
+        if (from != name(icon) && HomeIcon.all.any { from == name(it) }) {
             finishAndRemoveTask() // else the new window joins the old task, which still belongs to the old entry
             applicationContext.startActivity(Intent.makeMainActivity(name(icon)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return // the new window turns the others off
         }
-        for (a in Accent.entries) if (a != icon) set(a, false)
+        for (a in HomeIcon.all) if (a != icon) set(a, false)
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); receive(intent) }

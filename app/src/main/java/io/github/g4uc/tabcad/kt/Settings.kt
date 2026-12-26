@@ -28,9 +28,9 @@ class Settings(context: Context) {
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) { state = value; store.edit().apply { write(value) }.apply() }
     }
 
-    private var storedLook by saved(Look(store.getString("theme", "") ?: "", readAccent("accent"), readAccent("icon"),
+    private var storedLook by saved(Look(store.getString("theme", "") ?: "", readAccent("accent"), readColor("ownAccent"), readColor("iconColor") ?: Accent.Blue.view,
         store.getBoolean("contrast", false), Strong.read(store.getString("strongLight", null)), Strong.read(store.getString("strongDark", null)), store.getBoolean("endlessGrid", true), store.getFloat("scale", 0f))) {
-        putString("theme", it.theme); putString("accent", it.accent.name); putString("icon", it.icon.name); putBoolean("contrast", it.contrast); putString("strongLight", it.strongLight.text()); putString("strongDark", it.strongDark.text())
+        putString("theme", it.theme); putString("accent", it.accent.name); putString("ownAccent", it.ownAccent?.let { c -> "%06X".format(c) }); putString("iconColor", "%06X".format(it.icon)); putBoolean("contrast", it.contrast); putString("strongLight", it.strongLight.text()); putString("strongDark", it.strongDark.text())
         putBoolean("endlessGrid", it.endlessGrid); putFloat("scale", it.scale)
     }
     var look: Look
@@ -87,6 +87,7 @@ class Settings(context: Context) {
     /** What stands in the toolbar, for every section of it */
     var tools by saved(Tools.read { store.getString("tools${it.name}", null) }) { all -> for ((section, t) in all) if (t == section.first) remove("tools${section.name}") else putString("tools${section.name}", t.text()) }
 
+    private fun readColor(key: String) = store.getString(key, null)?.toIntOrNull(16)
     private fun readAccent(key: String) = store.getString(key, null).let { name -> Accent.entries.firstOrNull { it.name == name } ?: Accent.Blue }
     private fun readMenu(text: String?, first: List<Command>): List<Command> {
         val names = text?.split(',') ?: return first

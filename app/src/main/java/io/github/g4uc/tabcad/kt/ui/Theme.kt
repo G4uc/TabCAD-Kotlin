@@ -5,8 +5,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
-import io.github.g4uc.tabcad.kt.Accent
 import io.github.g4uc.tabcad.kt.Look
+import io.github.g4uc.tabcad.kt.apart
 import io.github.g4uc.tabcad.kt.contrast
 
 @Immutable
@@ -65,10 +65,10 @@ fun paletteFor(dark: Boolean, look: Look): Palette {
             off = lerp(ink, back, 0.45f), accent = accent, onAccent = on(accent), warning = solid(own.errorOf(dark)), own = own.accent != null, halo = if (own.accent != null) accent.copy(alpha = 0.35f) else null, selected = accent)
     }
     val usual = if (dark) DarkPalette else LightPalette
-    val a = look.accent
-    if (a == Accent.Blue) return usual
+    if (look.isUsualAccent) return usual
+    val a = look.shades
     val accent = solid(if (dark) a.dark else a.light)
-    val white = a == Accent.White
+    val white = apart(if (dark) a.dark else a.light, usual.text.toArgb() and 0xFFFFFF) < 30 // too close to an ordinary line
     return usual.copy(hover = if (dark) usual.hover else lerp(Color.White, accent, 0.15f), pressed = if (dark) usual.pressed else lerp(Color.White, accent, 0.28f),
         accent = accent, onAccent = on(accent), warning = solid(if (dark) a.errorDark else a.errorLight), own = true, mark = solid(a.light),
         halo = if (white) (if (dark) Color(0xFF7F8C9A) else Color(0xFF2B3440)) else accent.copy(alpha = 0.35f), selected = if (white) Color.White else accent)
