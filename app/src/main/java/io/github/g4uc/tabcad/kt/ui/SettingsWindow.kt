@@ -59,6 +59,7 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
                 Label("Saves changes to the part's file. Parts that have no file yet are kept by the automatic backup.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 3)
                 Title("INPUT")
                 Switch("Pen mode", "On: the pen draws and its button opens the menu, fingers move the view and select only faces. Off: one finger draws in sketches, two move the view, and the menu has its own button at the bottom.", settings.penMode) { settings.penMode = it }
+                Label("Pen in use: ${settings.pen?.about ?: "none yet"}", Modifier.padding(bottom = 4.dp), 12, c.dim, lines = 2)
                 Switcher("Pen hand", listOf(false to "Right", true to "Left"), settings.leftHanded) { settings.leftHanded = it }
                 Label(if (settings.leftHanded) "To select several with the pen, hold a finger on the screen to the right of it." else "To select several with the pen, hold a finger on the screen to the left of it.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 2)
                 Title("TOOLBAR")

@@ -293,7 +293,6 @@ private fun BoxScope.CubeAndCommand(work: Workspace, actions: Actions) {
 
 @Composable
 private fun NavigationBar(work: Workspace, actions: Actions, modifier: Modifier) {
-    val penMode = actions.settings.penMode
     val scene = work.scene
     Panel(modifier) {
         Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
@@ -302,7 +301,7 @@ private fun NavigationBar(work: Workspace, actions: Actions, modifier: Modifier)
             IconButton("minus", "Zoom out", { scene.zoom(1 / 1.3f) })
             IconButton("grid", "Grid", scene::toggleGrid, enabled = work.studio == null, lit = scene.gridVisible)
             IconButton("section", "Section view", { Command.Section.run(work, actions) }, enabled = Command.Section.enabled(work), lit = work.current?.section != null)
-            if (!penMode) IconButton("wheel", "Commands", scene::openMenu)
+            if (actions.settings.menuButton) IconButton("wheel", "Commands", scene::openMenu)
         }
     }
 }

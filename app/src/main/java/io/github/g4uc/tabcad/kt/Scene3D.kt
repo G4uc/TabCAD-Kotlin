@@ -231,6 +231,7 @@ class Scene3D {
         this.sketch = null
         sketchOpen = true
         bodiesInSketch = false
+        rubber = 0.0
         perform(Native.viewOpenSketch(handle, sketch, fingerDraws))
     }
     fun closeSketch() {
@@ -254,7 +255,9 @@ class Scene3D {
     fun replaceDrawing(text: String) { Native.sketchReplace(handle, text); updateSketch() }
     fun useTool(tool: Int) { project(false); Native.sketchTool(handle, tool, 0); updateSketch() }
     fun constrain(rule: Int): String? { project(false); return Native.sketchConstrain(handle, rule).also { updateSketch() } }
-    fun sketchDo(what: Int, value: Double = 0.0) { Native.sketchDo(handle, what, value); updateSketch() }
+    /** The width of the eraser that was chosen, 0 = the tip draws */
+    var rubber = 0.0; private set
+    fun sketchDo(what: Int, value: Double = 0.0) { if (what == Native.SKETCH_ERASER) rubber = value; Native.sketchDo(handle, what, value); updateSketch() }
     /** Sizes that the next shapes get; an empty one is left to the pen. */
     fun setSizes(first: String, second: String): String? = Native.sketchSizes(handle, first, second).also { updateSketch() }
     fun words(): Words? = Native.sketchWords(handle)?.split('\n', limit = 6)?.let { Words(it[5], it[0], it[1].toInt(), it[2] == "1", it[3], it[4]) }

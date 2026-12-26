@@ -362,7 +362,7 @@ unsigned View::touch(Action action, Tool tool, const std::vector<Vec2>& points, 
     if (m_editor) m_editor->setTime(ms);
     unsigned change = 0;
     if (action == Action::Cancel && isPen) { m_penContact = m_penDragging = m_penMenu = m_penButtonDown = false; if (m_boxing) change = Drawing; m_boxing = false; if (m_editor) change |= sketchPen(action, points, false, kPenReach); }
-    else if (action == Action::Cancel) { cancel(ms); if (m_editor && m_stroke) change = sketchPen(action, points, false, kFingerReach); }
+    else if (action == Action::Cancel) { cancel(ms); if (m_editor && m_stroke && !m_penContact) change = sketchPen(action, points, false, kFingerReach); }
     else if (isPen) change = pen(action, points, extra, ms);
     else if (tool == Tool::Finger) change = finger(action, points, extra, ms);
     else change = mouse(action, points, extra);
@@ -393,6 +393,7 @@ unsigned View::pen(Action action, const std::vector<Vec2>& points, Extra extra, 
     const Vec2 at = points[0];
     penNear(at, ms);
     if (action == Action::Down) {
+        if (m_stroke && !m_penContact) { m_editor->cancelStroke(); m_stroke = false; } // the hand came down before the pen
         m_penContact = true;
         m_penDragging = m_penMenu = m_penButtonDown; // the menu was opened just before the tip came down
         m_pressAt = at;
