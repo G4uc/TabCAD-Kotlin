@@ -101,6 +101,7 @@ fun CommandWindow(work: Workspace, modifier: Modifier) {
                     form.kind == Kind.Split -> Label("A line of a sketch cuts straight through, upright on its sketch.", note, 11, c.dim, lines = 2)
                     form.kind == Kind.Thread && form.values["groove"] == "own" -> Label("The width of the groove in the bolt, at the top; it gets as deep as fits it. The same numbers in a hole make the nut for it.", note, 11, c.dim, lines = 3)
                     form.kind == Kind.Thread -> Label("Standard fits ordinary bolts and nuts. For printing use a clearance of 0.1 to 0.2 mm.", note, 11, c.dim, lines = 3)
+                    form.kind == Kind.Canvas -> Label("Choose a plane, then pull the arrows or enter the numbers. The picture is only for looking and drawing after it.", note, 11, c.dim, lines = 4)
                     form.kind == Kind.OffsetPlane -> Label("Pull the arrow or enter the distance.", note, 11, c.dim, lines = 2)
                     form.kind == Kind.AnglePlane -> Label("The angle is measured from level, or from the plane that you select.", note, 11, c.dim, lines = 2)
                     form.kind == Kind.Midplane -> Label("Halfway between two parallel planes, or between two sides of a corner.", note, 11, c.dim, lines = 2)

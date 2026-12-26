@@ -1,4 +1,6 @@
 // The bridge between Kotlin (Native.kt) and the C++ core.
+#include "core/sketch/Freehand.h"
+#include "core/sketch/Trace.h"
 #include "render/View.h"
 #include <EGL/egl.h>
 #include <Standard_Failure.hxx>
@@ -39,6 +41,27 @@ template <class F> std::string guarded(F f) {
     } catch (const std::exception&) {
         return "This did not work.";
     }
+}
+// The pixels of a bitmap, which Android keeps multiplied with how opaque they are
+bool pixelsOf(JNIEnv* env, jobject bitmap, int& width, int& height, std::vector<std::uint8_t>& rgba) {
+    AndroidBitmapInfo about{};
+    void* from = nullptr;
+    if (AndroidBitmap_getInfo(env, bitmap, &about) != ANDROID_BITMAP_RESULT_SUCCESS || about.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return false;
+    if (AndroidBitmap_lockPixels(env, bitmap, &from) != ANDROID_BITMAP_RESULT_SUCCESS || !from) return false;
+    width = int(about.width);
+    height = int(about.height);
+    try { rgba.resize(size_t(about.width) * about.height * 4); } catch (const std::bad_alloc&) { AndroidBitmap_unlockPixels(env, bitmap); return false; }
+    for (size_t y = 0; y < about.height; ++y) {
+        const auto* p = static_cast<const std::uint8_t*>(from) + y * about.stride;
+        auto* to = &rgba[y * about.width * 4];
+        for (size_t x = 0; x < about.width; ++x, p += 4, to += 4) {
+            const int a = p[3];
+            for (int k = 0; k < 3; ++k) to[k] = a == 255 || a == 0 ? p[k] : std::uint8_t(std::min(255, (p[k] * 255 + a / 2) / a));
+            to[3] = std::uint8_t(a);
+        }
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return true;
 }
 std::vector<std::uint32_t> idList(JNIEnv* env, jintArray a) {
     std::vector<std::uint32_t> v(size_t(env->GetArrayLength(a)));
@@ -170,6 +193,14 @@ FN(jlong, checksum)(JNIEnv*, jobject, jint fd) {
 FN(jstring, apply)(JNIEnv* env, jobject, jlong h, jint step, jstring spec, jint revision, jboolean preview) {
     const std::string s = str(env, spec);
     return message(env, guarded([&] { return doc(h).apply(step, s, revision, preview); }));
+}
+// A picture for a step of the kind "canvas"
+FN(jstring, offerPicture)(JNIEnv* env, jobject, jlong h, jobject bitmap) {
+    return message(env, guarded([&]() -> std::string {
+        int w = 0, high = 0;
+        std::vector<std::uint8_t> rgba;
+        return pixelsOf(env, bitmap, w, high, rgba) ? doc(h).offerPicture(w, high, std::move(rgba)) : "This picture cannot be used.";
+    }));
 }
 // The bodies of another file, for a step of the kind "insert"
 FN(jstring, offer)(JNIEnv* env, jobject, jlong h, jint fd, jstring name, jdoubleArray beside) {
@@ -559,6 +590,54 @@ FN(jstring, sketchSvg)(JNIEnv* env, jobject, jlong h, jbyteArray file, jdoubleAr
     env->SetDoubleArrayRegion(size, 0, 2, v);
     return message(env, error);
 }
+
+// ---- pictures, any thread -----------------------------------------------------------
+
+// The outlines in a picture. options: shape, level, smooth, speck, left, top, right, bottom; strokes: erase, radius, count, x, y, ...
+// Returns how many points, x, y, ... for every outline; svg[0] gets the shapes, about: level, curves, outlines, 1 = too many
+FN(jfloatArray, trace)(JNIEnv* env, jobject, jobject bitmap, jdoubleArray options, jfloatArray strokes, jobjectArray svg, jdoubleArray about) {
+    std::vector<jfloat> v;
+    Traced t;
+    if (const std::string error = guarded([&]() -> std::string {
+        int w = 0, h = 0;
+        std::vector<std::uint8_t> rgba;
+        double o[8] = {};
+        env->GetDoubleArrayRegion(options, 0, 8, o);
+        if (!pixelsOf(env, bitmap, w, h, rgba)) return "This picture cannot be used.";
+        TraceOptions want{TraceOptions::Shape(int(o[0])), o[1], o[2], o[3], o[4], o[5], o[6], o[7], {}};
+        std::vector<jfloat> s(size_t(env->GetArrayLength(strokes)));
+        env->GetFloatArrayRegion(strokes, 0, jsize(s.size()), s.data());
+        for (size_t i = 0; i + 3 <= s.size();) {
+            TraceOptions::Stroke k{s[i] != 0, s[i + 1], {}};
+            const size_t n = size_t(std::max(s[i + 2], 0.f));
+            i += 3;
+            if (n > (s.size() - i) / 2) break;
+            for (size_t j = 0; j < n; ++j, i += 2) k.at.push_back({s[i], s[i + 1]});
+            want.strokes.push_back(std::move(k));
+        }
+        t = trace(rgba.data(), w, h, want);
+        for (const auto& path : t.outlines) {
+            const auto dots = sampled(path, 0.15);
+            v.push_back(float(dots.size()));
+            for (const Dot& p : dots) v.insert(v.end(), {float(p.x), float(p.y)});
+        }
+        return {};
+    }); !error.empty()) return nullptr;
+    put(env, svg, t.svg());
+    const double told[4] = {t.level, double(t.curves), double(t.outlines.size()), t.full ? 1. : 0.};
+    env->SetDoubleArrayRegion(about, 0, 4, told);
+    jfloatArray out = env->NewFloatArray(jsize(v.size()));
+    if (out) env->SetFloatArrayRegion(out, 0, jsize(v.size()), v.data());
+    return out;
+}
+FN(jboolean, transparent)(JNIEnv* env, jobject, jobject bitmap) {
+    int w = 0, h = 0;
+    std::vector<std::uint8_t> rgba;
+    return pixelsOf(env, bitmap, w, h, rgba) && transparent(rgba.data(), w, h);
+}
+
+// ---- the open sketch, UI thread -----------------------------------------------------
+
 // Sizes of the next shapes, empty ones are left to the pen
 FN(jstring, sketchSizes)(JNIEnv* env, jobject, jlong h, jstring first, jstring second) { auto* e = view(h).editor(); return message(env, e ? e->setSizes(str(env, first), str(env, second)) : ""); }
 // The selected text: font, style, centred, height, angle and the letters, one in a line

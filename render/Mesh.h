@@ -7,6 +7,7 @@
 #include <vector>
 
 namespace tabcad {
+struct Picture;
 
 // Picking ids: 0 = nothing, face i = i, edge i = i | kEdgeBit (indices from 1,
 // matching TopExp::MapShapes order on the source shape).
@@ -26,6 +27,8 @@ struct PointMark { float p[3]; std::uint32_t id; std::vector<std::uint32_t> on; 
 
 struct MeshBody { int first = 0, count = 0, line = 0, lines = 0; Paint paint; }; // where one solid is in the triangles and segments
 
+struct CanvasMark { float at[4][3]; float alpha; std::shared_ptr<const Picture> picture; }; // corners: bottom left, bottom right, top right, top left
+
 struct Mesh {
     std::vector<TriVertex> triangles;
     std::vector<Segment> segments;
@@ -35,6 +38,7 @@ struct Mesh {
     std::vector<TriVertex> planes; // construction planes,
     std::vector<Segment> frames;   // their borders, and the axes
     std::vector<PointMark> points;
+    std::vector<CanvasMark> canvases;
     std::vector<MeshBody> bodies; // in the order of the solids
     float min[3] = {0, 0, 0};
     float max[3] = {0, 0, 0};

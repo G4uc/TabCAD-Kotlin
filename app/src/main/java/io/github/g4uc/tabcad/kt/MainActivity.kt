@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity(), Actions {
     }
     private val fontPicker = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) work.addFont(uri) }
     private val svgPicker = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) work.openSvg(uri) }
+    private val picturePicker = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) work.loadPicture(uri) }
     private var inserting: FileWindow? = null // what the picker was opened for
     private val folderPicker = registerForActivityResult(OpenDocumentTree()) { uri -> if (uri != null) work.usePlace(uri) }
     private val savePicker = registerForActivityResult(CreateDocument(FILE_TYPE)) { uri -> saved(uri) }
@@ -151,6 +152,7 @@ class MainActivity : ComponentActivity(), Actions {
         else { output = kind; quality = window.quality; exportPicker.launch(name) }
     }
     override fun pickSvg() = svgPicker.launch(arrayOf("*/*")) // some apps do not know the type of an SVG
+    override fun pickPicture() = picturePicker.launch(arrayOf("image/*"))
     override fun addFont() = fontPicker.launch(arrayOf("*/*")) // many apps do not know the type of a font
     override fun save(part: Part) = save(part, false)
     private fun save(part: Part, thenClose: Boolean) {

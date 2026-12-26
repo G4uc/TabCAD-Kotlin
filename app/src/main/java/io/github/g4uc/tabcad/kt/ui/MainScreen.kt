@@ -71,6 +71,7 @@ interface Actions {
     fun cloud(window: FileWindow, name: String)
     fun addFont()
     fun pickSvg()
+    fun pickPicture()
     fun save(part: Part)
     fun saveAs(part: Part)
     fun export(part: Part, output: Output, quality: Int = 1, name: String = part.name)
@@ -100,6 +101,7 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val sheet = work.sheet
                     if (sheet != null) { DrawingView(work, sheet, actions.settings); return@BoxWithConstraints }
+                    work.picture?.let { PictureView(work, it, actions.settings, actions); return@BoxWithConstraints }
                     SketchOverlay(work.scene)
                     PullArrows(work)
                     MeasuredLines(work)
@@ -146,6 +148,7 @@ private fun TopBar(work: Workspace, actions: Actions) {
                 MenuItem("Export for 3D Print…", part?.busy == false && part.hasBody && work.sketch == null, item { work.exportOpen = true })
                 MenuItem("Render…", Command.Render.enabled(work), item(work::openRender))
                 MenuItem("Drawing…", Command.Drawing.enabled(work), item(work::openDrawing))
+                MenuItem("Picture…", Command.Picture.enabled(work), item(work::openPicture))
                 MenuItem("Close", part != null, item { part?.let(actions::close) })
                 MenuLine()
                 MenuItem("Parameters…", Command.Parameters.enabled(work), item { work.parametersOpen = true })
@@ -192,7 +195,7 @@ private fun Tab(part: Part, active: Boolean, onSelect: () -> Unit, onClose: () -
 private val IntrinsicTab = 170.dp
 
 private const val NARROW = 56 // so that all of the ribbon fits on a screen of 1333 dp
-private val OUTPUT = listOf(Command.Render, Command.Drawing, Command.Print)
+private val OUTPUT = listOf(Command.Render, Command.Drawing, Command.Picture, Command.Print)
 
 @Composable
 private fun Ribbon(work: Workspace, settings: Settings, actions: Actions) {
@@ -200,15 +203,19 @@ private fun Ribbon(work: Workspace, settings: Settings, actions: Actions) {
     val sketching = work.scene.sketch != null
     val sheet = work.sheet
     val studio = work.studio
-    val special = sketching || sheet != null || studio != null
+    val picture = work.picture
+    val special = sketching || sheet != null || studio != null || picture != null
     Box(Modifier.fillMaxWidth().height(112.dp).background(c.panel)) {
         Box(Modifier.at((if (special) 12 else 126).dp, 0.dp).height(28.dp)) {
-            Label(if (sheet != null) "DRAWING" else if (studio != null) "RENDER" else if (sketching) "SKETCH" else "SOLID", Modifier.align(Alignment.Center).padding(horizontal = 4.dp), 12, c.accent, bold = true)
+            Label(if (sheet != null) "DRAWING" else if (picture != null) "PICTURE" else if (studio != null) "RENDER" else if (sketching) "SKETCH" else "SOLID", Modifier.align(Alignment.Center).padding(horizontal = 4.dp), 12, c.accent, bold = true)
             Spacer(Modifier.align(Alignment.BottomCenter).size(48.dp, 2.dp).background(c.accent))
         }
         if (sheet != null) {
             DrawingRibbon(work, sheet, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
             FinishButton("Finish Drawing", work::closeDrawing, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
+        } else if (picture != null) {
+            PictureRibbon(work, picture, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
+            FinishButton("Finish Picture", work::closePicture, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
         } else if (studio != null) {
             RenderRibbon(work, studio, actions, Modifier.padding(start = 8.dp, top = 30.dp, end = 122.dp))
             FinishButton("Finish Render", work::closeRender, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))

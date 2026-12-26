@@ -118,6 +118,7 @@ fun SketchPalette(work: Workspace, actions: Actions, modifier: Modifier) {
         if (sketch.tool == Command.Spline.tool) DialogButton("End Spline", { scene.sketchDo(Native.SKETCH_SIZES_DONE) }, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp).fillMaxWidth(), enabled = sketch.placed > 1)
         if (sketch.tool == Command.ImportSvg.tool) {
             Label(scene.svg, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp), 12, LocalPalette.current.dim, lines = 3)
+            if (work.current?.picture?.outlines != null) DialogButton("Prepared Picture", work::placePicture, Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp).fillMaxWidth())
             DialogButton("Other File…", actions::pickSvg, Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp).fillMaxWidth())
         }
         if (sketch.tool == Command.Line.tool || sketch.tool == Command.Centerline.tool) Toggle("Centerline", sketch.tool == Command.Centerline.tool) {

@@ -20,7 +20,7 @@ const std::string kMagic("TABCAD\x01\n", 8);
 const std::string kEmptyMagic("TABCAD\x02\n", 8); // no body yet; older versions say that the file is too new
 const std::string kTimeline("TIMELINE", 8);
 const std::string kDrawing("DRAWING2", 8); // the sheet comes last, so versions without drawings do not notice it
-constexpr std::uint32_t kTimelineVersion = 1, kWithParts = 2; // 2: with parts from other files, which older versions do not know
+constexpr std::uint32_t kTimelineVersion = 1, kWithParts = 2, kWithPictures = 3; // 2: with parts from other files, 3: with pictures; older versions do not know them
 constexpr std::uint32_t kMaxSteps = 5000;
 constexpr std::uint32_t kMaxGeometry = 256u << 20; // keep 4 GB tablets safe
 
@@ -129,10 +129,11 @@ Item readItem(Reader& r) {
 
 // version, step count, current step, parameters; per step: feature, label, error, number
 // of its shape (0 = none, 1 = the current one, others as stored), face names; then the shapes.
-// A step that inserts a part has the number and the face names of that part before its own.
+// A step that inserts a part has the number and the face names of that part before its own, a canvas its picture.
 std::string timelineBytes(const Model& model, int at) {
     std::string b;
-    put(b, std::any_of(model.steps.begin(), model.steps.end(), [](const StepPtr& s) { return s->feature->part != nullptr; }) ? kWithParts : kTimelineVersion);
+    const bool pictures = std::any_of(model.steps.begin(), model.steps.end(), [](const StepPtr& s) { return s->feature->picture != nullptr; });
+    put(b, pictures ? kWithPictures : std::any_of(model.steps.begin(), model.steps.end(), [](const StepPtr& s) { return s->feature->part != nullptr; }) ? kWithParts : kTimelineVersion);
     put(b, std::uint32_t(model.steps.size()));
     put(b, std::uint32_t(at));
     put(b, std::uint32_t(model.parameters.items.size()));
@@ -168,6 +169,7 @@ std::string timelineBytes(const Model& model, int at) {
         put(b, s->label);
         put(b, s->error);
         if (f.part) { put(b, numberOf(f.part->shape)); putNames(*f.part); }
+        if (f.kind == "canvas") put(b, f.picture ? f.picture->bytes : std::string());
         put(b, numberOf(s->body.shape));
         const bool same = last && *last == s->body.names;
         put(b, std::uint8_t(same));
@@ -192,7 +194,7 @@ int faceCount(const TopoDS_Shape& s) {
 bool parseTimeline(const std::string& raw, const TopoDS_Shape& current, LoadedFile& f) {
     Reader r{raw};
     const auto version = r.number<std::uint32_t>();
-    if (version != kTimelineVersion && version != kWithParts) return false;
+    if (version < kTimelineVersion || version > kWithPictures) return false;
     const std::uint32_t count = r.count(kMaxSteps), at = r.count(kMaxSteps);
     if (!r.good || count == 0 || at >= count) return false;
     Model model;
@@ -221,11 +223,15 @@ bool parseTimeline(const std::string& raw, const TopoDS_Shape& current, LoadedFi
         s->label = r.line();
         s->error = r.line();
         if (feature->kind == "insert") {
-            if (version != kWithParts) return false;
+            if (version < kWithParts) return false;
             auto part = std::make_shared<Body>();
             parts.push_back({part, r.number<std::uint32_t>()});
             readNames(*part);
             feature->part = part;
+        }
+        if (feature->kind == "canvas") {
+            if (version < kWithPictures) return false;
+            feature->picture = Picture::read(r.text()); // a damaged one is missing, the rest can be used
         }
         shapeOf.push_back(r.number<std::uint32_t>());
         if (r.number<std::uint8_t>()) { if (steps.empty()) return false; s->body.names = steps.back()->body.names; }

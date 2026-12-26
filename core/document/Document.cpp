@@ -169,7 +169,7 @@ std::vector<Document::Entry> Document::browser() const {
         std::string around = home(id);
         for (size_t k = i + 1; s.isSketch() && k < base() && around.empty(); ++k) if (model().uses(k, s.feature->id)) // the first body that it made a part of
             for (const auto& b : bodies) if (std::binary_search(b.steps.begin(), b.steps.end(), steps()[k]->feature->id)) { around = b.key; break; }
-        inside[around].push_back({s.isSketch() ? "sketch" : s.isPlane() ? "plane" : "axis", id, title(int(i)), 0, visible(int(i)), int(i), ""});
+        inside[around].push_back({s.isSketch() ? "sketch" : s.isPlane() ? "plane" : s.isAxis() ? "axis" : "canvas", id, title(int(i)), 0, visible(int(i)), int(i), ""});
     }
     for (const auto& [k, v] : steps()[0]->feature->values) if (k.rfind("group.", 0) == 0) {
         const std::string id = k.substr(6), name = look("name." + id);
@@ -287,6 +287,12 @@ void Document::addConstruction(const Step& s, std::uint32_t id, const Mesh& arou
     }
     const gp_Pnt from = s.plane.Location();
     const gp_Vec x(s.plane.XDirection()), y(s.plane.YDirection());
+    if (s.isCanvas()) {
+        CanvasMark m{{}, float(s.alpha), s.feature->picture};
+        for (int k = 0; k < 4; ++k) f(from.Translated(x * (s.wide * (k == 1 || k == 2 ? 0.5 : -0.5)) + y * (s.high * (k > 1 ? 0.5 : -0.5))), m.at[k]);
+        to.canvases.push_back(std::move(m));
+        return;
+    }
     const auto [left, right] = spread(from, s.plane.XDirection());
     const auto [bottom, top] = spread(from, s.plane.YDirection());
     const gp_Pnt c[4] = {from.Translated(x * left + y * bottom), from.Translated(x * right + y * bottom), from.Translated(x * right + y * top), from.Translated(x * left + y * top)};
@@ -369,11 +375,15 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
     for (size_t i = 0; i < base(); ++i) { // hidden ones keep their numbers, so that a step that uses one can be edited
         const Step& s = *steps()[i];
         if (!s.isConstruction() || !s.stands()) continue;
+        if (s.isCanvas()) { if (visible(int(i)) && !folded("s" + std::to_string(s.feature->id))) addConstruction(s, 0, *all, *all); continue; }
         auto& list = s.isPlane() ? m_planes : m_curves;
         list.push_back({{}, (s.isPlane() ? "w:" : "x:") + std::to_string(s.feature->id) + ":", {}});
         if (visible(int(i)) && !folded("s" + std::to_string(s.feature->id))) addConstruction(s, (s.isPlane() ? kPlaneBit : kCurveBit) | std::uint32_t(list.size()), *all, *all);
     }
-    if (all->triangles.empty() && all->curves.empty() && !all->frames.empty()) { // the camera looks at the first plane
+    if (all->triangles.empty() && !all->canvases.empty()) { // a picture alone, or with sketches
+        if (all->curves.empty()) for (int k = 0; k < 3; ++k) { all->min[k] = 1e30f; all->max[k] = -1e30f; }
+        for (const auto& c : all->canvases) for (const auto& p : c.at) for (int k = 0; k < 3; ++k) { all->min[k] = std::min(all->min[k], p[k]); all->max[k] = std::max(all->max[k], p[k]); }
+    } else if (all->triangles.empty() && all->curves.empty() && !all->frames.empty()) { // the camera looks at the first plane
         for (int k = 0; k < 3; ++k) { all->min[k] = 1e30f; all->max[k] = -1e30f; }
         for (const auto& c : all->frames) for (int k = 0; k < 3; ++k) { all->min[k] = std::min({all->min[k], c.a[k], c.b[k]}); all->max[k] = std::max({all->max[k], c.a[k], c.b[k]}); }
     }
@@ -625,7 +635,7 @@ std::string Document::offer(const std::string& data, const std::string& name, do
     if (other->meshOnly()) return other->note().empty() ? "This file can only be looked at." : other->note();
     const Body& body = other->shown();
     if (body.empty()) return "There is no body in this file.";
-    Offer o{std::make_shared<const Body>(body), name.empty() ? "Part" : name, {}};
+    Offer o{std::make_shared<const Body>(body), name.empty() ? "Part" : name, {}, {}};
     for (char& c : o.name) if ((unsigned char)c < 32) c = ' '; // the name becomes a line of the file
     const auto tree = other->browser();
     for (const auto& k : other->shownBodies()) {
@@ -640,6 +650,15 @@ std::string Document::offer(const std::string& data, const std::string& name, do
         return right ? box.CornerMax().X() : box.CornerMin().X();
     };
     if (!shown().empty()) beside = std::ceil((side(shown(), true) - side(body, false)) / 5 + 1) * 5;
+    return {};
+}
+std::string Document::offerPicture(int width, int height, std::vector<std::uint8_t> rgba) {
+    if (meshOnly()) return kNoMesh;
+    Offer o;
+    o.picture = Picture::make(width, height, std::move(rgba));
+    if (!o.picture) return "This picture cannot be used.";
+    m_offer = std::move(o);
+    m_last = {};
     return {};
 }
 void Document::nameParts(State& s, const Step& inserted) const {
@@ -707,7 +726,7 @@ std::string Document::feature(int step, const std::string& spec, int revision, s
         if (is == std::string::npos) continue;
         const std::string key = line.substr(0, is), value = line.substr(is + 1);
         if (key == "kind") { out->kind = value; continue; }
-        if (key == "offer") { if (value == "1" && m_offer.body) { out->part = m_offer.body; out->values["name"] = m_offer.name; } continue; }
+        if (key == "offer") { if (value == "1" && m_offer.body) { out->part = m_offer.body; out->values["name"] = m_offer.name; } else if (value == "1" && m_offer.picture) out->picture = m_offer.picture; continue; }
         if (key[0] != '@') { out->values[key] = value; continue; }
         const std::string role = key.substr(1);
         const std::vector<Item> old = out->items;
@@ -770,7 +789,7 @@ std::string Document::apply(int step, const std::string& spec, int revision, boo
     const auto next = std::make_shared<const Step>(std::move(m_last.step));
     State state = changed(step, next);
     if (step < 0 && next->feature->part) nameParts(state, *next);
-    if (next->feature->part) m_offer = {};
+    if (next->feature->part || next->feature->picture) m_offer = {};
     commit(std::move(state));
     return {};
 }

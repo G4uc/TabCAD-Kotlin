@@ -104,6 +104,8 @@ object Native {
     external fun setActive(doc: Long, active: Boolean): String?
     /** Reads the bodies of another file for a step of the kind "insert". [beside] gets how far to the right they stand free. */
     external fun offer(doc: Long, fd: Int, name: String, beside: DoubleArray): String?
+    /** The same with a picture for the kind "canvas" */
+    external fun offerPicture(doc: Long, picture: Bitmap): String?
     external fun withdraw(doc: Long)
     external fun isNative(doc: Long): Boolean
     /** About a file of another program: its size, or why it can only be shown */
@@ -172,6 +174,15 @@ object Native {
     external fun sketchSetWords(view: Long, text: String, font: String, style: Int, centred: Boolean, height: String, angle: String, outline: FloatArray): String?
     external fun sketchConstrain(view: Long, rule: Int): String?
     external fun sketchDo(view: Long, what: Int, value: Double)
+
+    // Pictures, any thread
+    /**
+     * The outlines in a picture. [options]: shape, level, smooth, speck, left, top, right, bottom; [strokes]: erase, radius, count, x, y, ...
+     * Returns count, x, y, ... for each of them; [svg] gets their shapes and [about] the level, curves, outlines and whether there were too many.
+     */
+    external fun trace(picture: Bitmap, options: DoubleArray, strokes: FloatArray, svg: Array<String?>, about: DoubleArray): FloatArray?
+    /** Enough of the picture is transparent to be its background. */
+    external fun transparent(picture: Bitmap): Boolean
 
     // The 3D view, OpenGL thread
     external fun glCreated(view: Long)

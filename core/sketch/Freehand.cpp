@@ -152,7 +152,8 @@ bool roundLoop(const std::vector<Dot>& p, double most, FreePiece& out) {
     return true;
 }
 
-FreePath pieces(const std::vector<Dot>& p, bool closed, double tolerance, double step) {
+// `round` and `flat`: how far a loop may be from a circle, and a stretch from a line, for its size
+FreePath pieces(const std::vector<Dot>& p, bool closed, double tolerance, double step, double round = 0.07, double flat = 0.02) {
     FreePath path;
     path.closed = closed;
     const size_t n = size_t(std::clamp(std::lround(lengthOf(p) / step), closed ? 8l : 2l, 6000l));
@@ -177,11 +178,11 @@ FreePath pieces(const std::vector<Dot>& p, bool closed, double tolerance, double
         }
         if (top) corners.push_back(i);
     }
-    if (FreePiece circle; closed && corners.size() <= 1 && roundLoop(raw.p, 0.07, circle)) { path.pieces = {circle}; return path; }
+    if (FreePiece circle; closed && corners.size() <= 1 && roundLoop(raw.p, round, circle)) { path.pieces = {circle}; return path; }
     const auto stretch = [&](std::vector<Dot> q) {
         Stretch s{std::move(q), false, {}, {}};
         const Dot a = s.p.front(), b = s.p.back();
-        const double straight = std::max(1.5 * tolerance, 0.02 * size(b - a));
+        const double straight = std::max(1.5 * tolerance, flat * size(b - a));
         if (size(b - a) > 1e-9 && std::all_of(s.p.begin(), s.p.end(), [&](Dot d) { return offLine(d, a, b) <= straight; })) { path.pieces.push_back(line(a, b)); return; }
         s.smooth(3);
         fit(s, tolerance, path.pieces);
@@ -241,6 +242,16 @@ FreePath smoothStroke(const std::vector<Dot>& points, double tolerance, double c
         p.back() = p.front();
     }
     return pieces(p, closed, tolerance, 2 * tolerance);
+}
+
+FreePath outlined(const std::vector<Dot>& ring, double tolerance) {
+    std::vector<Dot> p = ring;
+    if (p.size() < 3) return {};
+    p.push_back(p[0]);
+    double all = 0;
+    for (size_t i = 1; i < p.size(); ++i) all += cross(p[i - 1] - p[0], p[i] - p[0]) / 2;
+    const double r = std::sqrt(std::abs(all) / kPi);
+    return pieces(p, true, tolerance, std::max(0.75, tolerance), r > 0 ? std::min(0.07, tolerance / r) : 0, 0);
 }
 
 FreePath traced(const std::vector<Dot>& ring, double tolerance, double straight, double corner) {

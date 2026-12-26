@@ -42,6 +42,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
     Render("Render", "render"),
     Drawing("Drawing", "drawing"),
     Print("3D Print", "print"),
+    Picture("Picture", "picture"),
 
     Select("Select", "select", Where.Sketch, tool = 0),
     Line("Line", "line", Where.Sketch, tool = 1),
@@ -99,7 +100,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
         val part = work.current ?: return this == NewFile || this == Open
         val sketch = work.scene.sketch
         if (sketch != null && (this == Extrude || this == Revolve || this == Sweep || this == Loft)) return !part.busy && sketch.pickedAreas > 0 // it finishes the sketch
-        if (!fits(sketch != null) || work.sheet != null && this !in ON_PAPER || work.studio != null && this !in IN_STUDIO) return false
+        if (!fits(sketch != null) || (work.sheet != null || work.picture != null) && this !in ON_PAPER || work.studio != null && this !in IN_STUDIO) return false
         return when (this) {
             None -> false
             Box -> part.canEdit && !part.hasBody
@@ -107,13 +108,13 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
             Fillet, Chamfer, Shell, Move, Thread, RectangularPattern, CircularPattern, MirrorBody, SplitBody, TangentPlane, Align -> part.canEdit && part.hasBody
             OffsetPlane, AnglePlane, Midplane, CrossAxis, NormalAxis, AxisAlong, InsertPart -> part.canEdit
             Extrude, Revolve, Sweep, Loft -> part.canEdit && (part.hasBody || part.areas > 0)
-            Sketch, Parameters, Save -> part.canEdit
+            Sketch, Parameters, Save, Picture -> part.canEdit
             Drawing -> part.canEdit && part.hasBody
             Measure -> !part.busy && !part.isMesh && (part.hasBody || part.areas > 0)
             Print, Render -> !part.busy && part.hasBody
             Section -> if (sketch != null) part.section != null else !part.busy && part.hasBody
-            Undo -> sketch?.canUndo ?: part.canUndo
-            Redo -> sketch?.canRedo ?: part.canRedo
+            Undo -> work.picture?.run { before.isNotEmpty() } ?: sketch?.canUndo ?: part.canUndo
+            Redo -> work.picture?.run { after.isNotEmpty() } ?: sketch?.canRedo ?: part.canRedo
             Clear -> work.scene.selected.isNotEmpty()
             Delete -> sketch != null && (sketch.selected > 0 || sketch.text != 0)
             Project -> part.hasBody
@@ -145,6 +146,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
             Render -> work.openRender()
             Drawing -> work.openDrawing()
             Print -> work.exportOpen = true
+            Picture -> work.openPicture()
             Undo -> work.undo()
             Redo -> work.redo()
             Clear -> scene.clearSelection()
@@ -162,7 +164,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
             Delete -> scene.sketchDo(Native.SKETCH_DELETE)
             LookAt -> scene.lookAtSketch()
             Finish -> work.finishSketch()
-            ImportSvg -> actions.pickSvg()
+            ImportSvg -> if (work.current?.picture?.outlines != null) work.placePicture() else actions.pickSvg()
             else -> when {
                 kind != null -> work.start(kind)
                 rule >= 0 -> scene.constrain(rule)?.let { work.current?.say(it) }
@@ -173,7 +175,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
 
     companion object {
         const val CONSTRAIN = 12
-        private val ON_PAPER = setOf(Undo, Redo, Save, NewFile, Open) // while a drawing is shown
+        private val ON_PAPER = setOf(Undo, Redo, Save, NewFile, Open) // while a drawing or a picture is shown
         private val IN_STUDIO = ON_PAPER + setOf(Fit, Top, Front, Right, Clear, Section) // in the Render mode
     }
 }

@@ -1,5 +1,6 @@
 #include "SceneRenderer.h"
 #include "Shaders.h"
+#include "core/model/Picture.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -66,6 +67,26 @@ void main() {
     float top = max(dot(n, normalize(uEye + uUp * 1.5)), 0.0);
     color = vec4(uColor * (0.35 + 0.35 * head + 0.40 * top), 1.0);
 }
+)";
+
+// A picture on a plane; its corners come as uniforms
+const char* kCanvasVert = R"(
+uniform mat4 uMvp;
+uniform vec3 uCorners[4];
+out vec2 vAt;
+void main() {
+    int k = gl_VertexID == 2 ? 3 : gl_VertexID == 3 ? 2 : gl_VertexID; // a strip
+    vAt = vec2(k == 1 || k == 2 ? 1.0 : 0.0, k > 1 ? 0.0 : 1.0);
+    gl_Position = uMvp * vec4(uCorners[k], 1.0);
+    gl_Position.z -= 0.0003;
+}
+)";
+const char* kCanvasFrag = R"(
+uniform sampler2D uPicture;
+uniform float uAlpha;
+in vec2 vAt;
+out vec4 color;
+void main() { color = texture(uPicture, vAt); color.a *= uAlpha; }
 )";
 
 // Each segment is one instance expanded to a screen-space quad, because
@@ -315,6 +336,7 @@ void SceneRenderer::setMesh(const Mesh& mesh) {
     uploadLines(m_frameBuffer, mesh.frames);
     m_points = mesh.points;
     setBodies(mesh.bodies);
+    useCanvases(m_canvases, mesh.canvases);
     m_min = {mesh.min[0], mesh.min[1], mesh.min[2]};
     m_max = {mesh.max[0], mesh.max[1], mesh.max[2]};
     std::vector<Segment> dots; // a line without a length is as long as it is wide
@@ -361,6 +383,55 @@ void SceneRenderer::setPreview(const Mesh* mesh) {
     uploadLines(m_previewLines, mesh ? mesh->segments : std::vector<Segment>());
     uploadFaces(m_previewPlanes, mesh ? mesh->planes : std::vector<TriVertex>());
     uploadLines(m_previewFrames, mesh ? mesh->frames : std::vector<Segment>());
+    useCanvases(m_previewCanvases, mesh ? mesh->canvases : std::vector<CanvasMark>());
+}
+
+void SceneRenderer::useCanvases(std::vector<CanvasMark>& own, const std::vector<CanvasMark>& now) {
+    own = now;
+    for (const auto& c : now) {
+        if (!c.picture || m_textures.count(c.picture)) continue;
+        GLuint t = 0;
+        glGenTextures(1, &t);
+        glBindTexture(GL_TEXTURE_2D, t);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, c.picture->width, c.picture->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, c.picture->rgba.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        m_textures[c.picture] = t;
+    }
+    for (auto t = m_textures.begin(); t != m_textures.end();) { // of steps and parts that are gone
+        const auto same = [&](const CanvasMark& c) { return c.picture == t->first; };
+        if (std::any_of(m_canvases.begin(), m_canvases.end(), same) || std::any_of(m_previewCanvases.begin(), m_previewCanvases.end(), same)) { ++t; continue; }
+        glDeleteTextures(1, &t->second);
+        t = m_textures.erase(t);
+    }
+}
+void SceneRenderer::drawCanvases(const Frame& f, const std::vector<CanvasMark>& all) {
+    if (all.empty()) return;
+    if (!m_canvas) m_canvas = buildProgram(kCanvasVert, kCanvasFrag, "", "");
+    glUseProgram(m_canvas);
+    glUniformMatrix4fv(glGetUniformLocation(m_canvas, "uMvp"), 1, GL_FALSE, f.mvp.m);
+    glUniform1i(glGetUniformLocation(m_canvas, "uPicture"), 0);
+    glActiveTexture(GL_TEXTURE0);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+    glDepthMask(GL_FALSE);
+    glBindVertexArray(m_emptyVao);
+    for (const auto& c : all) {
+        const auto t = m_textures.find(c.picture);
+        if (t == m_textures.end()) continue;
+        glBindTexture(GL_TEXTURE_2D, t->second);
+        glUniform3fv(glGetUniformLocation(m_canvas, "uCorners"), 4, &c.at[0][0]);
+        glUniform1f(glGetUniformLocation(m_canvas, "uAlpha"), c.alpha);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindVertexArray(0);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
 }
 
 void SceneRenderer::uploadFaces(Buffer& b, const std::vector<TriVertex>& triangles) {
@@ -535,6 +606,8 @@ void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks&
     if (style.body) {
         drawBody(cam, f, l.face, l.edge, l.width * density, m_preview ? m_previewFaces : m_faceBuffer, m_preview ? m_previewLines : m_lineBuffer, m_preview ? m_previewBodies : m_bodies);
     }
+    drawCanvases(f, m_canvases);
+    drawCanvases(f, m_previewCanvases);
     drawAreas(f, l.selected, {0, usedAreas ? m_areaBuffer.count : m_freeAreas}, 0.16f);
     drawLines(whole(f), l.selected, l.width * density, 0.001f, m_curveBuffer, {0, m_curveBuffer.count});
     if (!plane.sketch) { // construction planes and axes

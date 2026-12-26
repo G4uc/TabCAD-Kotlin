@@ -5,6 +5,7 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.os.Process
@@ -75,6 +76,8 @@ class Part(val handle: Long, name: String, val id: String = UUID.randomUUID().to
     var sheet: Sheet? = null
     /** The same for its Render mode */
     var studio: Studio? = null
+    /** The picture that was opened last, also when its tab is closed */
+    var picture: Picture? = null
     var parameters by mutableStateOf(emptyList<ParameterInfo>())
     var message by mutableStateOf("")
         private set
@@ -148,6 +151,11 @@ class Workspace(private val context: Context, private val settings: Settings) {
     /** The Render mode is on. */
     var studio by mutableStateOf<Studio?>(null)
         private set
+    /** The Picture tab, in place of the 3D view */
+    var picture by mutableStateOf<Picture?>(null)
+        private set
+    private var placing: Part? = null // its next sketch gets the outlines of the picture
+    private var tracer: Job? = null
     var exportOpen by mutableStateOf(false)
     var files by mutableStateOf<FileWindow?>(null)
     var preview by mutableStateOf(Preview())
@@ -247,8 +255,9 @@ class Workspace(private val context: Context, private val settings: Settings) {
         current?.sheet = sheet
         sheet = part.sheet
         studio = part.studio
+        picture = part.picture?.takeIf { it.open }
         resetPicking()
-        scene.covered = sheet != null
+        scene.covered = sheet != null || picture != null
         browsed = emptySet()
         current = part
         trace("tabs ${parts.size} current ${part.name}")
@@ -284,6 +293,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (sketch?.part === part) { sketch = null; scene.closeSketch() }
         if (current === part) { closeMeasure(); form = null; stopPreview(); resetPicking() }
         if (sheet?.part === part) closeDrawing()
+        if (picture?.part === part) closePicture()
         if (studio?.part === part) closeRender()
         parts.removeAt(index)
         scope.launch(kernel) { part.closed = true; Native.free(part.handle); File(sessionDir, part.id).delete() }
@@ -331,8 +341,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
         if (form != null) { closeForm(); if (what == Native.UNDO || what == Native.REDO) return } // the first undo is for the open command
         change(part, message) { Native.history(it, what, step) }
     }
-    fun undo() { if (sketch != null) scene.sketchDo(Native.SKETCH_UNDO) else history(Native.UNDO, 0, "Undone") }
-    fun redo() { if (sketch != null) scene.sketchDo(Native.SKETCH_REDO) else history(Native.REDO, 0, "Redone") }
+    fun undo() { picture?.let { it.undo(); trace(it); return }; if (sketch != null) scene.sketchDo(Native.SKETCH_UNDO) else history(Native.UNDO, 0, "Undone") }
+    fun redo() { picture?.let { it.redo(); trace(it); return }; if (sketch != null) scene.sketchDo(Native.SKETCH_REDO) else history(Native.REDO, 0, "Redone") }
     fun goTo(step: Int) {
         val part = current ?: return
         if (step == part.step || step !in part.steps.indices) return
@@ -353,7 +363,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun browse(item: BrowserItem) {
         val part = current ?: return
         if (sectioning && sketch == null && item.kind == "plane") { cutAlong(item); return }
-        if (sketch != null || sheet != null || measuring || sectioning || part.isMesh || studio != null && item.step >= 0) return
+        if (sketch != null || sheet != null || picture != null || measuring || sectioning || part.isMesh || item.kind == "canvas" || studio != null && item.step >= 0) return
         val at = part.browser.indexOf(item)
         val inside = part.browser.drop(at + 1).takeWhile { it.depth > item.depth }
         val entries = (if (item.kind == "body" || item.step >= 0) listOf(item) else inside.filter { it.kind == "body" }).filter { it.visible }.map { it.id }
@@ -439,6 +449,87 @@ class Workspace(private val context: Context, private val settings: Settings) {
             s.paper = paper
             if (command != null && (if (before == null) !had else before.text != paper.text)) touch(s.part)
             trace("sheet scale ${paper.scale} picks ${paper.picks} view ${paper.view} dimension ${paper.dimension} dimensions ${paper.held.count { it.dimension }}")
+        }
+    }
+
+    // ---- the Picture tab ---------------------------------------------------------------
+
+    fun openPicture() {
+        val part = current ?: return
+        if (!part.canEdit || sketch != null || sheet != null || studio != null || picture != null) return
+        closeMeasure()
+        closeSection()
+        closeForm()
+        val p = part.picture ?: Picture(part).also { part.picture = it }
+        p.open = true
+        picture = p
+        scene.covered = true
+    }
+    fun closePicture() {
+        val p = picture ?: return
+        p.open = false
+        picture = null
+        scene.covered = false
+    }
+    fun loadPicture(uri: Uri) = launch {
+        val p = picture ?: return@launch
+        val name = withContext(Dispatchers.IO) { displayName(uri) }
+        val read = withTemp { temp -> withContext(Dispatchers.IO) { runCatching { copy(uri, temp); Picture.decode(temp).let { it to Native.transparent(it) } } } }
+        read.onFailure { problem = "$name: ${if (it is IOException && it !is ImageDecoder.DecodeException) it.message else "This is not a picture that Android can read."}" }
+        read.onSuccess { (bitmap, transparent) -> p.take(name, bitmap, transparent); trace("picture $name ${bitmap.width} x ${bitmap.height} transparent $transparent"); trace(p) }
+    }
+    /** Looks for the outlines again; while that takes longer than the next change, only the newest counts. */
+    fun trace(p: Picture) {
+        if (p.bitmap == null) return
+        p.tracing = true
+        if (tracer?.isActive == true) return
+        tracer = scope.launch {
+            var done: Any? = null
+            while (true) {
+                val bitmap = p.bitmap ?: break
+                val options = p.options()
+                val edit = p.edit
+                val now = listOf(bitmap, options.toList(), edit.strokes)
+                if (now == done) break
+                done = now
+                val strokes = p.strokes()
+                p.outlines = withContext(Dispatchers.Default) {
+                    val svg = arrayOfNulls<String>(1)
+                    val about = DoubleArray(4)
+                    Native.trace(bitmap, options, strokes, svg, about)?.let { Outlines(it, svg[0].orEmpty(), about) }
+                }
+            }
+            p.tracing = false
+            p.outlines?.let { trace("traced ${it.count} outlines ${it.curves} curves level ${it.level.toInt()} full ${it.full}") }
+        }
+    }
+    /** Asks for a plane; the sketch on it gets the outlines. */
+    fun pictureToSketch() {
+        val p = picture ?: return
+        if (p.svg() == null || !p.part.canEdit) return
+        closePicture()
+        start(Kind.Sketch)
+        placing = p.part
+    }
+    /** The outlines of the picture for the tool that places an SVG */
+    fun placePicture() {
+        val p = current?.picture ?: return
+        val file = p.svg() ?: run { current?.say("The picture has no outlines"); return }
+        scene.openSvg(p.name, file)?.let { problem = "${p.name}: $it" }
+    }
+    fun pictureOnPlane() {
+        val p = picture ?: return
+        val part = p.part
+        if (!part.canEdit) return
+        part.busy = true
+        launch {
+            val made = withContext(Dispatchers.Default) { runCatching { p.result() }.getOrNull() }
+            val error = if (made == null) "This picture cannot be used." else onKernel(part, null) { Native.offerPicture(it, made) }
+            part.busy = false
+            if (error != null) { problem = error; return@launch }
+            if (current !== part || picture !== p) { onKernel(part, Unit) { Native.withdraw(it) }; return@launch }
+            closePicture()
+            open(Form(Kind.Canvas, offered = true).apply { values["width"] = Format.number(p.area.width * p.edit.mm) })
         }
     }
 
@@ -791,6 +882,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         resetPicking()
         val part = current ?: return null
         if (!undone) return null
+        placing = null
         scene.select(emptyList())
         return scope.launch {
             val after = onKernel(part, null) { Native.endPreview(it); if (f.offered) Native.withdraw(it); if (f.step >= 0) Native.endEdit(it); if (Native.darken(it) || f.step >= 0) Snapshot(it) else null }
@@ -949,6 +1041,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
             scene.openSketch(opened, !settings.penMode)
             sketch?.version = scene.sketch?.version ?: 0
             part.say(if (step < 0) "Draw with the tools above, then Finish Sketch" else "Editing ${part.steps[step].label}")
+            if (placing === part) placePicture()
+            placing = null
         }
     }
     private fun sketched(changed: Boolean, message: String?) {

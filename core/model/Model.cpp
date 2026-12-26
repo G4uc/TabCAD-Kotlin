@@ -27,7 +27,7 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMaxSize = 100000; // mm
 constexpr int kMostCopies = 200; // bodies in one pattern, so that a tablet can still hold them
-const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper", "x", "y", "z", "turnx", "turny", "turnz", "gap", "count", "count2", "rise", "turns", "groovewidth"};
+const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper", "x", "y", "z", "turnx", "turny", "turnz", "gap", "count", "count2", "rise", "turns", "groovewidth", "opacity"};
 bool replaceWord(std::string& t, const std::string& from, const std::string& to) { // true when it was there
     const auto part = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
     bool any = false;
@@ -267,8 +267,8 @@ std::string Model::label(const Feature& f, size_t count, const std::map<std::str
     if (f.kind == "loft") return "Loft";
     if (Step s; s.feature = std::make_shared<const Feature>(f), s.isConstruction()) {
         int k = 1;
-        for (size_t i = 0; i < std::min(count, steps.size()); ++i) k += s.isPlane() ? steps[i]->isPlane() : steps[i]->isAxis();
-        return (s.isPlane() ? "Plane " : "Axis ") + std::to_string(k);
+        for (size_t i = 0; i < std::min(count, steps.size()); ++i) k += s.isPlane() ? steps[i]->isPlane() : s.isAxis() ? steps[i]->isAxis() : steps[i]->isCanvas();
+        return (s.isPlane() ? "Plane " : s.isAxis() ? "Axis " : "Canvas ") + std::to_string(k);
     }
     if (f.kind == "shell") return format("Shell %g mm", number("thickness"));
     if (f.kind == "fillet") return format("Fillet %g mm", number("radius"));
@@ -298,6 +298,21 @@ std::string Model::construct(const Feature& f, const Body& before, size_t count,
         out.pulls = {gp_Ax1(start, plane.Direction())};
         plane.SetLocation(plane.Location().Translated(gp_Vec(plane.Direction()) * d));
         out.plane = plane;
+        return {};
+    }
+    if (f.kind == "canvas") {
+        gp_Ax3 plane;
+        if (const auto why = planeAt("plane", plane); !why.empty()) return why;
+        if (!f.picture) return "The picture is missing.";
+        const double wide = number("width", 0.01, kMaxSize), x = number("x", -kMaxSize, kMaxSize), y = number("y", -kMaxSize, kMaxSize), a = number("angle", -360, 360), alpha = number("opacity", 1, 100);
+        if (!problem.empty()) return problem;
+        out.pulls = {gp_Ax1(plane.Location(), plane.XDirection()), gp_Ax1(plane.Location(), plane.YDirection())};
+        plane.SetLocation(plane.Location().Translated(gp_Vec(plane.XDirection()) * x + gp_Vec(plane.YDirection()) * y));
+        plane.Rotate(gp_Ax1(plane.Location(), plane.Direction()), a * kPi / 180);
+        out.plane = plane;
+        out.wide = wide;
+        out.high = wide * f.picture->height / f.picture->width;
+        out.alpha = alpha / 100;
         return {};
     }
     if (f.kind == "angleplane") {
@@ -735,6 +750,9 @@ void Model::restore() {
             const Step now = compute(s->feature, i);
             s->plane = now.plane;
             s->axis = now.axis;
+            s->wide = now.wide;
+            s->high = now.high;
+            s->alpha = now.alpha;
             s->error = now.error;
         }
         if (s->isSketch()) {

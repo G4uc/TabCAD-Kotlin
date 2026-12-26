@@ -48,10 +48,10 @@ fun PullArrows(work: Workspace) {
     val line = work.pull ?: return
     if (!form.kind.pulls || form.values["extent"] == "all" || work.scene.frame < 0) return
     val handles = when {
-        form.kind == Kind.Move || form.kind == Kind.Insert -> {
+        form.kind == Kind.Move || form.kind == Kind.Insert || form.kind == Kind.Canvas -> {
             val by = MOVES.map { valueOf(form, it.first) ?: 0.0 }
             MOVES.mapIndexedNotNull { i, (key, color) ->
-                if (line.size < 18) null else Handle(key, 1, 1f, DoubleArray(6) { k -> line[6 * i + k] + if (k < 3) by[k] else 0.0 }, color)
+                if (line.size < 6 * i + 6) null else Handle(key, 1, 1f, DoubleArray(6) { k -> line[6 * i + k] + if (k < 3) by[k] else 0.0 }, color)
             }
         }
         form.kind == Kind.Rectangular -> listOfNotNull(

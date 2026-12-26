@@ -12,6 +12,9 @@ FreePath smoothStroke(const std::vector<Dot>& points, double tolerance, double c
 std::vector<FreePath> outlineStroke(const FreePath& path, double width);
 FreePath roundDot(Dot at, double width);
 
+// The outline of something in a picture, no farther than `tolerance` pixels away. `ring` has a point for each pixel.
+FreePath outlined(const std::vector<Dot>& ring, double tolerance);
+
 // The same outline as lines and arcs. Rows of points become lines when they are longer than `straight`, and go on
 // smoothly where they turn by less than `corner` degrees. The last point is joined to the first one.
 FreePath traced(const std::vector<Dot>& ring, double tolerance, double straight, double corner);

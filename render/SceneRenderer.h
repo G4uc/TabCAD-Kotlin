@@ -3,6 +3,7 @@
 #include "Mesh.h"
 #include "Studio.h"
 #include <GLES3/gl3.h>
+#include <map>
 #include <memory>
 #include <unordered_map>
 
@@ -73,12 +74,17 @@ private:
     void fillCut(const Camera& cam, const Frame& f);
     void drawBody(const Camera& cam, const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines, const std::vector<MeshBody>& bodies);
     void drawMarks(const Frame& f, float density, const Marks& marks, SceneStyle style);
+    void useCanvases(std::vector<CanvasMark>& own, const std::vector<CanvasMark>& now);
+    void drawCanvases(const Frame& f, const std::vector<CanvasMark>& all);
     void drawEndlessGrid(const Camera& cam, const Frame& f, float density, Vec3 color, const GridPlane& plane);
     static void begin(const Frame& f);
     static Frame whole(Frame f);
     Program m_faces, m_lines, m_grid, m_cutFaces, m_cutLines, m_fill; // the last three are made when they are needed
     Buffer m_faceBuffer, m_lineBuffer, m_gridBuffer, m_previewFaces, m_previewLines, m_areaBuffer, m_curveBuffer, m_pointBuffer, m_planeBuffer, m_frameBuffer, m_previewPlanes, m_previewFrames;
     GLuint m_emptyVao = 0;
+    GLuint m_canvas = 0; // the program; made when there is a picture
+    std::vector<CanvasMark> m_canvases, m_previewCanvases;
+    std::map<std::shared_ptr<const Picture>, GLuint> m_textures;
     Ranges m_faceRanges, m_edgeRanges, m_areaRanges, m_curveRanges, m_planeRanges, m_frameRanges;
     bool m_preview = false;
     std::vector<MeshBody> m_bodies, m_previewBodies;

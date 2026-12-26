@@ -1,5 +1,6 @@
 #pragma once
 #include "Operations.h"
+#include "Picture.h"
 #include "core/params/Expression.h"
 #include <functional>
 #include <map>
@@ -21,13 +22,14 @@ struct Feature {
     int id = 0;
     std::string kind; // new body box sketch extrude revolve sweep loft shell fillet chamfer move thread mirror rectangular circular combine split
                       // insert align
-                      // offsetplane angleplane midplane tangentplane axis crossaxis normalaxis
+                      // offsetplane angleplane midplane tangentplane axis crossaxis normalaxis canvas
     std::map<std::string, std::string> values; // expressions and choices
     std::vector<Item> items;
     bool suppressed = false;
     Sketch sketch;
     std::vector<Projection> projections;
     std::shared_ptr<const Body> part; // insert: the bodies as they were in the other file
+    std::shared_ptr<const Picture> picture; // canvas
 
     std::string value(const std::string& key, const std::string& other = {}) const { const auto v = values.find(key); return v == values.end() ? other : v->second; }
     std::vector<const Item*> with(const std::string& role) const;
@@ -40,15 +42,17 @@ struct Step {
     std::vector<Solids> bodies;                     // and its bodies
     std::string label, error;                       // with an error the step changes nothing
     std::vector<double> numbers;                    // what its expressions gave
-    gp_Ax3 plane;                                   // construction planes and sketches: where it lies,
+    gp_Ax3 plane;                                   // construction planes, sketches and pictures: where it lies, for a picture its middle,
     std::shared_ptr<const Sketch> sketch;           // the drawing with the current sizes,
     std::shared_ptr<const std::vector<Region>> regions; // and its areas
     std::vector<gp_Ax1> pulls;                      // where the arrows to pull start, and their directions
     gp_Ax1 axis;                                    // construction axes
+    double wide = 0, high = 0, alpha = 1;           // pictures: millimetres, and how much hides what is behind
     bool isSketch() const { return feature->kind == "sketch"; }
     bool isPlane() const { return ends("plane"); }
     bool isAxis() const { return ends("axis"); }
-    bool isConstruction() const { return isPlane() || isAxis(); } // the body stays as it was
+    bool isCanvas() const { return feature->kind == "canvas"; }
+    bool isConstruction() const { return isPlane() || isAxis() || isCanvas(); } // the body stays as it was
     bool stands() const { return error.empty() && !feature->suppressed; }
 private:
     bool ends(const char* with) const { const std::string& k = feature->kind; const std::string w = with; return k.size() >= w.size() && k.compare(k.size() - w.size(), w.size(), w) == 0; }

@@ -42,7 +42,7 @@ unsigned View::contentChanged() {
             const auto c = m_scene->content();
             m_marksRevision = c.revision;
             if (c.mesh) {
-                const bool empty = c.mesh->triangles.empty() && c.mesh->curves.empty();
+                const bool empty = c.mesh->triangles.empty() && c.mesh->curves.empty() && c.mesh->canvases.empty();
                 first = !m_scene->cameraReady || (m_scene->cameraEmpty && !empty); // look at the first body
                 if (!empty) include(*c.mesh);
             }
@@ -54,6 +54,10 @@ unsigned View::contentChanged() {
 // Grows the visible depth, so that nothing is cut off after the model grew or the camera moved.
 void View::include(const Mesh& mesh) {
     Vec3 lo{mesh.min[0], mesh.min[1], mesh.min[2]}, hi{mesh.max[0], mesh.max[1], mesh.max[2]};
+    for (const auto& c : mesh.canvases) for (const auto& p : c.at) {
+        lo = {std::min(lo.x, p[0]), std::min(lo.y, p[1]), std::min(lo.z, p[2])};
+        hi = {std::max(hi.x, p[0]), std::max(hi.y, p[1]), std::max(hi.z, p[2])};
+    }
     for (const auto& f : mesh.frames) for (const auto* p : {f.a, f.b}) {
         lo = {std::min(lo.x, p[0]), std::min(lo.y, p[1]), std::min(lo.z, p[2])};
         hi = {std::max(hi.x, p[0]), std::max(hi.y, p[1]), std::max(hi.z, p[2])};
@@ -103,7 +107,7 @@ unsigned View::fit() {
     const auto mesh = m_scene ? m_scene->content().mesh : nullptr;
     if (!mesh) return 0;
     const Vec3 lo{mesh->min[0], mesh->min[1], mesh->min[2]}, hi{mesh->max[0], mesh->max[1], mesh->max[2]};
-    const bool empty = mesh->triangles.empty() && mesh->curves.empty();
+    const bool empty = mesh->triangles.empty() && mesh->curves.empty() && mesh->canvases.empty();
     m_camera = Camera();
     m_camera.target = (lo + hi) * 0.5f;
     m_camera.sceneRadius = empty ? 50.f : std::max(1.f, length(hi - lo) / 2);
