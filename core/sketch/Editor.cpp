@@ -257,6 +257,7 @@ int SketchEditor::hit(Dot p, double mm) const {
         const Dot d = p - r.label;
         if (std::abs(d.x) < (double(sizeText(r).size()) * 4 + 4 + m_reach) * mm && std::abs(d.y) < (9 + m_reach) * mm) return r.id;
     }
+    if (m_areasOnly && m_tool == SketchTool::Select) return 0;
     int best = 0;
     double nearest = (m_reach + 2) * mm;
     for (const auto& q : m_sketch.points) if (const double d = size(q.at - p); d < nearest && !std::binary_search(m_joints.begin(), m_joints.end(), q.id)) { nearest = d; best = q.id; }
@@ -919,6 +920,11 @@ void SketchEditor::erase() {
     m_sketch.erase(ids);
     m_selected.clear();
     changed();
+}
+bool SketchEditor::construction() const {
+    bool any = false;
+    for (int i : m_selected) if (const auto* c = m_sketch.curve(i); c && !m_sketch.framedBy(i)) { if (!c->construction) return false; any = true; }
+    return any || (m_construction && std::none_of(m_selected.begin(), m_selected.end(), [&](int i) { return m_sketch.curve(i); }));
 }
 void SketchEditor::toggleConstruction() {
     if (std::none_of(m_selected.begin(), m_selected.end(), [&](int i) { return m_sketch.curve(i); })) { m_construction = !m_construction; return; }

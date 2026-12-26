@@ -17,6 +17,9 @@ constexpr std::uint32_t kAreaBit = 0x400000u, kCurveBit = 0x200000u;
 constexpr std::uint32_t kPointBit = 0x100000u;
 // Construction planes; construction axes are among the curves
 constexpr std::uint32_t kPlaneBit = 0x080000u;
+// XY, XZ and YZ through the origin, shown while a sketch looks for its plane
+constexpr std::uint32_t kOriginBits = 0x0F0000u;
+constexpr bool isOriginId(std::uint32_t id) { return (id & 0xFFFFFCu) == kOriginBits; }
 constexpr bool isPlaneId(std::uint32_t id) { return (id & 0xF80000u) == kPlaneBit; }
 
 struct TriVertex { float p[3]; float n[3]; std::uint32_t id; };

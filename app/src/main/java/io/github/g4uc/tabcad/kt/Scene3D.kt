@@ -145,6 +145,8 @@ class Scene3D {
     fun select(ids: List<Int>, others: List<Int> = emptyList()) = perform(Native.viewSelect(handle, ids.toIntArray(), others.toIntArray()))
     /** A command that takes areas may take one a second time. */
     fun pickable(kinds: Int, adding: Boolean = false) = Native.viewPickable(handle, if (kinds != Native.ANYTHING && kinds and Native.AREAS != 0) kinds or Native.USED else kinds, adding)
+    /** Then only the pen selects lines, and a finger faces and areas */
+    fun setPenMode(on: Boolean) = Native.viewPenMode(handle, on)
     fun setLeftHanded(left: Boolean) = Native.viewHand(handle, left)
     fun touched() { turn?.cancel() }
     fun firstSize() { if (!sized) { sized = true; fit() } }

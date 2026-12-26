@@ -214,8 +214,10 @@ unsigned View::sketchTap(Vec2 at, bool add, double reach) {
     Dot p;
     if (!drawsAt(at, p)) return 0;
     m_editor->setReach(reach);
+    m_editor->setAreasOnly(m_penMode && reach == kFingerReach);
     m_editor->press(p, dpSize(), add);
     m_editor->release(p, dpSize());
+    m_editor->setAreasOnly(false);
     m_editor->leave();
     return Drawing;
 }
@@ -260,6 +262,12 @@ void View::penSeen(std::int64_t ms) {
 unsigned View::penButton(bool down, Vec2 at) {
     const bool pressed = down && !m_penButtonDown;
     m_penButtonDown = down;
+    if (pressed && m_editor && !m_picking && m_editor->tool() == SketchTool::Spline && m_editor->placed() > 1) { // it ends the spline
+        if (m_stroke) m_editor->cancelStroke();
+        m_stroke = false;
+        m_editor->sizesDone();
+        return Drawing;
+    }
     if (!pressed) return 0;
     m_pressAt = at;
     return Menu;
@@ -511,9 +519,11 @@ unsigned View::pick() {
     Camera camera;
     SceneStyle style;
     unsigned kinds;
+    bool flat;
     {
         Lock l(m_mutex);
         kinds = m_pickable;
+        flat = m_penMode;
         wanted.swap(m_taps);
         if (wanted.empty() && m_pick.pending) wanted.push_back(m_pick);
         m_pick.pending = false;
@@ -524,7 +534,7 @@ unsigned View::pick() {
     unsigned change = 0;
     for (const Request& r : wanted) {
         const auto look = [&](unsigned what) { return m_renderer.pick(camera, m_px, r.at * m_density, int(std::lround(r.radius * m_density)), m_density, style, what); };
-        const std::uint32_t id = look(kinds);
+        const std::uint32_t id = look(kinds | (flat && r.radius == kFingerRadius ? PickFlat : 0u));
         Request asked = r;
         if (r.assumed && r.kind == PickKind::Select && !id && !look(PickAll | PickPlanes)) { // beside everything: this is the end of selecting several
             asked.add = false;
@@ -559,10 +569,11 @@ Studio::Next View::draw() {
     SceneStyle style;
     Marks marks;
     GridPlane plane;
-    bool usedAreas;
+    bool usedAreas, origin;
     {
         Lock l(m_mutex);
         usedAreas = m_pickable & PickUsed;
+        origin = m_pickable & PickOrigin && !m_editor;
         camera = m_camera;
         style = m_style;
         if (m_editor) { plane = {m_origin, m_x, m_y, true}; style.body = style.body && (m_picking || m_sketchBodies); }
@@ -570,7 +581,7 @@ Studio::Next View::draw() {
     }
     if (style.studio.on) { m_studioOpen = true; return m_renderer.drawStudio(camera, m_px, m_density, marks, style); }
     if (m_studioOpen) { m_renderer.closeStudio(); m_studioOpen = false; }
-    m_renderer.draw(camera, m_px, m_density, marks, style, plane, usedAreas);
+    m_renderer.draw(camera, m_px, m_density, marks, style, plane, usedAreas, origin);
     return Studio::Next::Nothing;
 }
 Studio::Made View::picture(int width, int height, unsigned char* out) {

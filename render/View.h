@@ -54,6 +54,7 @@ public:
     void setPickable(unsigned kinds) { Lock l(m_mutex); m_pickable = kinds; } // of Pickable
     // The resting finger belongs to the hand without the pen: left of the pen, or right of it for left-handers.
     void setLeftHanded(bool on) { Lock l(m_mutex); m_leftHanded = on; }
+    void setPenMode(bool on) { Lock l(m_mutex); m_penMode = on; } // the pen selects lines, a finger only faces and areas
     void setPicking(bool on) { Lock l(m_mutex); m_picking = on; }
     void showBodies(bool on) { Lock l(m_mutex); m_sketchBodies = on; } // while a sketch is open; otherwise they are out of the way
     SketchEditor* editor() const { return m_editor.get(); } // null when no sketch is open
@@ -129,7 +130,7 @@ private:
     // sketch
     std::shared_ptr<SketchEditor> m_editor;
     Vec3 m_origin, m_x{1, 0, 0}, m_y{0, 1, 0};
-    bool m_fingerDraws = false, m_picking = false, m_stroke = false, m_sketchBodies = false;
+    bool m_penMode = false, m_fingerDraws = false, m_picking = false, m_stroke = false, m_sketchBodies = false;
 
     // pen and mouse
     Vec2 m_pressAt;

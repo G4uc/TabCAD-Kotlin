@@ -21,6 +21,8 @@ struct GridPlane { Vec3 origin, x{1, 0, 0}, y{0, 1, 0}; bool sketch = false; }; 
 enum Pickable : unsigned { PickFaces = 1, PickEdges = 2, PickAreas = 4, PickCurves = 8, PickAll = 15,
     PickUsed = 16, // also areas that already became a body; otherwise they are neither shown nor found
     PickPlanes = 64, // construction planes; where edges can be picked as well, a face in front of or behind one is meant
+    PickFlat = 256, // of all these only what is flat, and no line or corner: a tap on an edge means the face there
+    PickOrigin = 128, // the planes through the origin, which are shown with this; a face before or behind one is meant
     PickPoints = 32 }; // corners, when one of their edges can be seen there
 // Highlighted items of the model, which stay visible above the preview of a command.
 struct Marks {
@@ -39,7 +41,7 @@ public:
     void setMesh(const Mesh& mesh);
     void setBodies(const std::vector<MeshBody>& bodies); // the same mesh with other paints
     void setPreview(const Mesh* mesh); // drawn in place of the model, but never picked
-    void draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane = {}, bool usedAreas = false);
+    void draw(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style, const GridPlane& plane = {}, bool usedAreas = false, bool origin = false);
     // The Render mode in place of draw()
     Studio::Next drawStudio(const Camera& cam, Vec2 px, float density, const Marks& marks, SceneStyle style);
     Studio::Made picture(const Camera& cam, const StudioLook& look, const Section& section, int width, int height, unsigned char* out);
@@ -73,11 +75,14 @@ private:
     void fillCut(const Camera& cam, const Frame& f);
     void drawBody(const Camera& cam, const Frame& f, Vec3 face, Vec3 edge, float lineWidth, const Buffer& faces, const Buffer& lines, const std::vector<MeshBody>& bodies);
     void drawMarks(const Frame& f, float density, const Marks& marks, SceneStyle style);
+    void placeOrigin(const Camera& cam, Vec2 px, float density);
     void drawEndlessGrid(const Camera& cam, const Frame& f, float density, Vec3 color, const GridPlane& plane);
     static void begin(const Frame& f);
     static Frame whole(Frame f);
     Program m_faces, m_lines, m_grid, m_cutFaces, m_cutLines, m_fill; // the last three are made when they are needed
-    Buffer m_faceBuffer, m_lineBuffer, m_gridBuffer, m_previewFaces, m_previewLines, m_areaBuffer, m_curveBuffer, m_pointBuffer, m_planeBuffer, m_frameBuffer, m_previewPlanes, m_previewFrames;
+    Buffer m_faceBuffer, m_lineBuffer, m_gridBuffer, m_previewFaces, m_previewLines, m_areaBuffer, m_curveBuffer, m_pointBuffer, m_planeBuffer, m_frameBuffer, m_previewPlanes, m_previewFrames, m_originPlanes, m_originFrames;
+    float m_originSide = 0; // 0: they are not shown
+    Vec3 m_originWay;       // to which side of the origin they lie
     GLuint m_emptyVao = 0;
     Ranges m_faceRanges, m_edgeRanges, m_areaRanges, m_curveRanges, m_planeRanges, m_frameRanges;
     bool m_preview = false;

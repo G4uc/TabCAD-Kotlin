@@ -28,6 +28,10 @@ object Native {
     const val ALL = 15
     const val POINTS = 32 // corners
     const val PLANES = 64 // construction planes
+    const val ORIGIN = 128 // shows the planes through the origin and finds them, too
+    private const val ORIGIN_BITS = 0x0F0000
+    /** The name of a plane through the origin that was tapped, or null */
+    fun originOf(id: Int) = if (id and 0xFFFFFC == ORIGIN_BITS) listOf(null, "p:XY", "p:XZ", "p:YZ")[id and 3] else null
     const val ANYTHING = ALL or PLANES // what a tap finds without a command
     const val USED = 16 // also areas that already became a body
 
@@ -133,6 +137,7 @@ object Native {
     external fun viewClearSelection(view: Long): Int
     external fun viewSelect(view: Long, ids: IntArray, others: IntArray): Int
     external fun viewHand(view: Long, left: Boolean)
+    external fun viewPenMode(view: Long, on: Boolean)
     external fun viewPickable(view: Long, kinds: Int, adding: Boolean)
     external fun viewTouch(view: Long, action: Int, tool: Int, xy: FloatArray, count: Int, button: Boolean, add: Boolean, contact: Float, ms: Long): Int
     external fun viewHover(view: Long, tool: Int, x: Float, y: Float, inRange: Boolean, button: Boolean, ms: Long): Int

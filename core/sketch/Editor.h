@@ -50,6 +50,7 @@ public:
     // The text that is selected gets these letters and sizes, or the next one that is drawn.
     std::string setText(SketchText t);
     const SketchText* pickedText() const; // when only a text is selected
+    void setAreasOnly(bool on) { m_areasOnly = on; } // Select finds no points, lines and signs then
     void setReach(double dp) { m_reach = dp; } // of a tap: larger for a finger than for a pen
 
     // One pointer that draws. `add` keeps what is selected.
@@ -64,7 +65,7 @@ public:
     std::string constrain(Rule rule); // the selected items, or the ones tapped next
     void erase();
     void toggleConstruction();
-    bool construction() const { return m_construction; }
+    bool construction() const; // of the selected curves, or without any of what is drawn next
     void undo();
     void redo();
     bool canUndo() const { return !m_undo.empty() || (m_tool == SketchTool::Spline && !m_placed.empty()); }
@@ -143,7 +144,7 @@ private:
     std::vector<std::vector<Dot>> m_svgLines; // and how it looks
     int m_typing = 0, m_typed = 0; // the text that was changed last, and the version it made
     Sketch m_full;               // with the curves of the texts
-    bool m_join = true, m_grid = true, m_construction = false;
+    bool m_areasOnly = false, m_join = true, m_grid = true, m_construction = false;
 
     struct Stroke { std::vector<int> curves; std::vector<Dot> line; }; // without a width; `line` when it is closed
     std::vector<Dot> m_ink;       // the freehand stroke that is being drawn
