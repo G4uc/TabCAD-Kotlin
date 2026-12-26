@@ -21,7 +21,7 @@ browser and the timeline will feel familiar.
 ## Install
 
 1. Open the [latest release](https://github.com/G4uc/TabCAD/releases/latest) on the tablet and download the `.apk` file:
-   `arm64` for tablets and phones, `x86_64` only for Chromebooks and PCs with an Intel or AMD processor.
+   **`arm64` for Android tablets and phones**. `x86_64` is only for Chromebooks and emulators with an Intel or AMD processor.
 2. Tap the download. Android asks once whether the browser may install apps.
 3. Tap Install. A newer version is installed over the old one; your files and settings stay.
 
