@@ -68,6 +68,7 @@ object Native {
     const val SKETCH_WAY = 11
     const val SKETCH_SIZES_DONE = 12
     const val SKETCH_BODIES = 13
+    const val SKETCH_COPIES = 14
 
     init { System.loadLibrary("tabcad") }
 

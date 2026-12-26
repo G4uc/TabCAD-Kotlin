@@ -196,10 +196,12 @@ private fun ShapeOptions(work: Workspace, shape: Shape, sketch: SketchState) {
     val scene = work.scene
     val focus = LocalFocusManager.current
     val way = if (shape.ways.isEmpty()) 0 else work.ways[sketch.tool] ?: 0
-    val fields = shape.sizes(way)
+    val offset = sketch.tool == Command.Offset.tool
+    val fields = if (offset && work.copies == 1) listOf("Distance", "Distance 2") else shape.sizes(way)
     var typed by remember(way) { mutableStateOf(List(2) { "" }) }
     var error by remember(way) { mutableStateOf<String?>(null) }
     fun type(i: Int, text: String) { typed = typed.mapIndexed { k, t -> if (k == i) text else t }; error = scene.setSizes(typed[0], typed[1]) }
+    LaunchedEffect(work.copies) { if (offset) { scene.sketchDo(Native.SKETCH_COPIES, work.copies.toDouble()); if (work.copies != 1 && typed[1].isNotEmpty()) type(1, "") } }
     LaunchedEffect(way) { scene.sketchDo(Native.SKETCH_WAY, way.toDouble()); scene.setSizes(typed[0], typed[1]) }
     LaunchedEffect(sketch.version) { if (shape.ways.isEmpty() && fields.getOrNull(1) == "Angle") { typed = List(2) { "" }; scene.setSizes("", "") } } // each line has its own length
     if (shape.ways.isNotEmpty()) Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)) {
@@ -207,6 +209,11 @@ private fun ShapeOptions(work: Workspace, shape: Shape, sketch: SketchState) {
             Pressable({ focus.clearFocus(); work.ways[sketch.tool] = i }, Modifier.weight(1f).height(52.dp), lit = way == i, hint = "${shape.name} $name", border = if (way == i) c.accent else Color.Transparent) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) { Glyph(glyph, c.text, c.accent, 24.dp); Label(name, size = 11) }
             }
+        }
+    }
+    if (offset) Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)) {
+        listOf("One Side", "Both Sides", "Symmetric").forEachIndexed { i, name ->
+            Pressable({ focus.clearFocus(); work.copies = i }, Modifier.weight(1f).height(34.dp), lit = work.copies == i, hint = "Offset $name", border = if (work.copies == i) c.accent else Color.Transparent) { Label(name, size = 11) }
         }
     }
     fields.forEachIndexed { i, name ->

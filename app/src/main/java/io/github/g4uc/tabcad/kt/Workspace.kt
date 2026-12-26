@@ -178,6 +178,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
     val freePen = FreePen()
     /** The type of each shape in the sketch that was used last */
     val ways = mutableStateMapOf<Int, Int>()
+    /** Of Offset: a copy on one side, on both with a distance for each, or on both with the same one */
+    var copies by mutableStateOf(0)
     /** The next text of a sketch */
     var words by mutableStateOf(Words())
     /** The font that was just added, for the text whose window is open */

@@ -541,9 +541,8 @@ FN(void, sketchReplace)(JNIEnv* env, jobject, jlong h, jstring drawing) {
 FN(jint, sketchDimension)(JNIEnv* env, jobject, jlong h, jobjectArray out) {
     auto* e = view(h).editor();
     const int id = e ? e->takeDimension() : 0;
-    const auto* r = e ? e->sketch().rule(id) : nullptr;
-    if (!r) return 0;
-    put(env, out, r->driven ? std::string() : r->text);
+    if (!id || (id > 0 && !e->sketch().rule(id))) return 0;
+    put(env, out, e->sizeOf(id));
     return id;
 }
 FN(jstring, sketchSetDimension)(JNIEnv* env, jobject, jlong h, jint id, jstring expression) {
@@ -615,6 +614,7 @@ FN(void, sketchDo)(JNIEnv*, jobject, jlong h, jint what, jdouble value) {
     case 11: e->setWay(int(value)); break;
     case 12: e->sizesDone(); break;
     case 13: view(h).showBodies(value != 0); break;
+    case 14: e->setCopies(int(value)); break;
     default: break;
     }
 }
