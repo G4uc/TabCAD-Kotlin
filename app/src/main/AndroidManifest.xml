@@ -4,7 +4,7 @@
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <application
         android:name=".TabCadApp"
-        android:label="TabCAD Kotlin"
+        android:label="TabCAD"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.TabCAD"
         android:enableOnBackInvokedCallback="true"

@@ -1,12 +1,12 @@
-# TabCAD (Kotlin)
+# TabCAD
 
 A lightweight, open-source CAD app for Android tablets. Draw a sketch with the
 pen, pull it into a solid, round its edges, and get a drawing, a file for the
 3D printer or a rendered picture. If you know Fusion 360, the ribbon, the
 browser and the timeline will feel familiar.
 
-**[Download the latest APK](https://github.com/G4uc/TabCAD-Kotlin/releases/latest)** ·
-[All versions and what is new](https://github.com/G4uc/TabCAD-Kotlin/releases)
+**[Download the latest APK](https://github.com/G4uc/TabCAD/releases/latest)** ·
+[All versions and what is new](https://github.com/G4uc/TabCAD/releases)
 
 | Sketch | Model |
 | --- | --- |
@@ -20,7 +20,7 @@ browser and the timeline will feel familiar.
 
 ## Install
 
-1. Open the [latest release](https://github.com/G4uc/TabCAD-Kotlin/releases/latest) on the tablet and download the `.apk` file:
+1. Open the [latest release](https://github.com/G4uc/TabCAD/releases/latest) on the tablet and download the `.apk` file:
    `arm64` for tablets and phones, `x86_64` only for Chromebooks and PCs with an Intel or AMD processor.
 2. Tap the download. Android asks once whether the browser may install apps.
 3. Tap Install. A newer version is installed over the old one; your files and settings stay.
@@ -105,7 +105,7 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 ## Not there yet
 
 Joints that move are planned. Ideas and problems are
-welcome in the [issues](https://github.com/G4uc/TabCAD-Kotlin/issues); please add the version,
+welcome in the [issues](https://github.com/G4uc/TabCAD/issues); please add the version,
 which stands at the bottom of the settings.
 
 ## Source

@@ -66,11 +66,11 @@ jobs:
         run: |
           BT="$ANDROID_SDK_ROOT/build-tools/35.0.0"
           for ABI in arm64-v8a x86_64; do
-            OUT="TabCAD-Kotlin-$ABI-unsigned.apk"
+            OUT="TabCAD-$ABI-unsigned.apk"
             "$BT/zipalign" -P 16 -f 4 "app/build/outputs/apk/release/app-$ABI-release-unsigned.apk" "$OUT"
           done
           "$BT/aapt2" dump badging "$OUT" | grep -E '^package|sdkVersion|targetSdk|uses-permission|native-code'
-          ls -l TabCAD-*.apk; unzip -lv TabCAD-Kotlin-arm64-v8a-unsigned.apk | sort -k3 -n -r | head -12
+          ls -l TabCAD-*.apk; unzip -lv TabCAD-arm64-v8a-unsigned.apk | sort -k3 -n -r | head -12
       - uses: actions/upload-artifact@v4
         with:
           name: apk
@@ -116,7 +116,7 @@ jobs:
       - name: Sign with a throwaway key
         run: |
           "$JAVA_HOME_17_X64/bin/keytool" -genkeypair -keystore tmp.p12 -storetype PKCS12 -storepass throwaway -alias t -keyalg RSA -keysize 2048 -validity 2 -dname CN=test
-          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" sign --ks tmp.p12 --ks-pass pass:throwaway --out test.apk TabCAD-Kotlin-x86_64-unsigned.apk
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" sign --ks tmp.p12 --ks-pass pass:throwaway --out test.apk TabCAD-x86_64-unsigned.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules

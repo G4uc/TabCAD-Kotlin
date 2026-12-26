@@ -75,7 +75,7 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
                 val context = LocalContext.current
                 val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
                 Spacer(Modifier.fillMaxWidth().padding(top = 18.dp).height(1.dp).background(c.line))
-                Label("TabCAD Kotlin, version $version", Modifier.padding(top = 10.dp).align(Alignment.CenterHorizontally), 12, c.dim)
+                Label("TabCAD, version $version", Modifier.padding(top = 10.dp).align(Alignment.CenterHorizontally), 12, c.dim)
             }
         }
     }
