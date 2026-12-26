@@ -103,6 +103,7 @@ std::vector<std::string> Document::joints() const {
             const double low = limits && *m.low ? parameters().value(f.value(m.low, "0")).number : std::min(-most, now), high = limits && *m.high ? parameters().value(f.value(m.high, "0")).number : std::max(most, now);
             row += "\t" + key + "\t" + m.name + "\t" + text(now) + "\t" + text(low) + "\t" + text(high);
         }
+        for (const char* k : {"linka", "linkb"}) row += "\t" + text(parameters().value(f.value(k, "1")).number); // the leader goes by the first one
         rows.push_back(row);
     }
     return rows;
@@ -112,7 +113,8 @@ std::string Document::moveJoint(int step, const std::map<std::string, double>& v
     s = m_history[m_now];
     auto& steps = s.model.steps;
     auto f = std::make_shared<Feature>(*steps[size_t(step)]->feature);
-    for (const auto& [k, v] : values) f->values[k] = text(v);
+    // What did not change stays as it was entered, it may be an expression
+    for (const auto& [k, v] : values) if (std::abs(s.model.parameters.value(f->value(k, "0")).number - v) > 1e-9) f->values[k] = text(v);
     Step next = s.model.compute(f, size_t(step));
     if (!next.error.empty()) return next.error;
     std::vector<bool> stood;

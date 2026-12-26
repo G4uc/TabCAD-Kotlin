@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Job
 
 /** The outlines that were found in a picture; the same places as in it, y goes down. */
 class Outlines(points: FloatArray, val svg: String, about: DoubleArray) {
@@ -64,6 +65,7 @@ class Picture(val part: Part) {
     var outlines by mutableStateOf<Outlines?>(null)
     /** The outlines are not those of the newest changes yet. */
     var tracing by mutableStateOf(false)
+    var tracer: Job? = null
 
     val width get() = bitmap?.width ?: 0
     val height get() = bitmap?.height ?: 0

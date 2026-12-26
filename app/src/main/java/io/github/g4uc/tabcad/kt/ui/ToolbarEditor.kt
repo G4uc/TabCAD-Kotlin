@@ -97,7 +97,7 @@ fun ToolbarEditor(tools: Map<ToolGroup, Tools>, tab: ToolTab, scroll: ScrollStat
                 if (moved != 0f) { at = at.copy(y = at.y + moved / density); drop(command) }
             }
         }
-        Box(Modifier.fillMaxWidth().height((all.last().top + all.last().height).dp).pointerInput(Unit) {
+        Box(Modifier.fillMaxWidth().height((all.last().top + all.last().height).dp).pointerInput(columns) {
             fun dp(p: Offset) = Offset(p.x / this.density, p.y / this.density)
             awaitEachGesture {
                 val down = awaitFirstDown()

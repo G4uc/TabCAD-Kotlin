@@ -88,9 +88,9 @@ private fun Link(work: Workspace, bench: Bench) {
     val focus = LocalFocusManager.current
     val first = bench.joint
     val second = bench.joints.firstOrNull { it.step == bench.second }
-    ChoiceRow(choice("first", "Joint 1", bench.joints), "${bench.first}") { bench.first = it.toInt() }
+    ChoiceRow(choice("first", "Joint 1", bench.joints), "${bench.first}") { bench.first = it.toInt(); bench.readLink() }
     if (first != null) ValueRow(Size("a", if (first.moves[0].angle) "Turns by" else "Goes by", "1", 1.0, if (first.moves[0].angle) "°" else "mm", flips = true), bench.a, emptyList(), null, Form.number(bench.a).let { it == null || it == 0.0 }, { focus.clearFocus() }) { bench.a = it }
-    ChoiceRow(choice("second", "Joint 2", bench.joints), "${bench.second}") { bench.second = it.toInt() }
+    ChoiceRow(choice("second", "Joint 2", bench.joints), "${bench.second}") { bench.second = it.toInt(); bench.readLink() }
     if (second != null) ValueRow(second.moves[0].angle.let { Size("b", if (it) "Turns by" else "Goes by", "1", 1.0, if (it) "°" else "mm", flips = true) }, bench.b, emptyList(), null, Form.number(bench.b).let { it == null || it == 0.0 }, { focus.clearFocus() }) { bench.b = it }
     val linked = first != null && second != null && (first.leader == second.step || second.leader == first.step)
     val error = bench.error

@@ -132,7 +132,7 @@ Item readItem(Reader& r) {
 // A step that inserts a part has the number and the face names of that part before its own, a canvas its picture.
 std::string timelineBytes(const Model& model, int at) {
     std::string b;
-    const bool pictures = std::any_of(model.steps.begin(), model.steps.end(), [](const StepPtr& s) { return s->feature->picture != nullptr; });
+    const bool pictures = std::any_of(model.steps.begin(), model.steps.end(), [](const StepPtr& s) { return s->feature->kind == "canvas"; }); // also one whose picture is damaged
     put(b, pictures ? kWithPictures : std::any_of(model.steps.begin(), model.steps.end(), [](const StepPtr& s) { return s->feature->part != nullptr; }) ? kWithParts : kTimelineVersion);
     put(b, std::uint32_t(model.steps.size()));
     put(b, std::uint32_t(at));
@@ -211,7 +211,7 @@ bool parseTimeline(const std::string& raw, const TopoDS_Shape& current, LoadedFi
         if (!ids.insert(feature->id).second) return false;
         feature->kind = r.line();
         feature->suppressed = r.number<std::uint8_t>() != 0;
-        for (std::uint32_t n = r.count(100); n && r.good; --n) { const std::string k = r.line(); feature->values[k] = r.line(); }
+        for (std::uint32_t n = r.count(100000); n && r.good; --n) { const std::string k = r.line(); feature->values[k] = r.line(); }
         for (std::uint32_t n = r.count(100000); n && r.good; --n) feature->items.push_back(readItem(r));
         const bool sketch = r.number<std::uint8_t>() != 0;
         if (sketch != (feature->kind == "sketch" || feature->kind == "svg")) return false;

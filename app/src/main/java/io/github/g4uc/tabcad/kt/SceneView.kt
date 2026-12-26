@@ -134,7 +134,7 @@ class SceneView(context: Context, private val scene: Scene3D, private val settin
             ++count
         }
         val byKey = keyPressed && (tool == 1 || tool == 2) && action == 1
-        if (byKey) keyPressed = false
+        if (byKey || (tool == 1 || tool == 2) && action != 1) keyPressed = false // a press belongs to one stroke only
         val button = button(e, tool) || byKey
         val adds = e.metaState and (KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) != 0
         if (tool == 1 || tool == 2) { penTouches = action < 2; penAt = null }

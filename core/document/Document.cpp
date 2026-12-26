@@ -497,6 +497,7 @@ TopoDS_Shape Document::shapeOf(std::uint32_t id) const {
         const int at = model().find(std::atoi(on->name.c_str() + 2));
         if (at < 0) return {};
         const Step& s = *steps()[size_t(at)];
+        if (Mount m; s.isOrigin() && model().originOf(*s.feature, steps()[base() - 1]->body, m).empty()) return BRepBuilderAPI_MakeEdge(gp_Lin(m.frame.Axis()), -kEndless, kEndless).Edge();
         if (s.isAxis()) return BRepBuilderAPI_MakeEdge(gp_Lin(s.axis), -kEndless, kEndless).Edge();
         return BRepBuilderAPI_MakeFace(gp_Pln(s.plane), -kEndless, kEndless, -kEndless, kEndless).Face();
     }

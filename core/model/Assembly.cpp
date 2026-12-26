@@ -173,6 +173,40 @@ bool clash(const Body& body, const std::string& a, const std::string& b) {
     const auto two = solidsAt(body, {a, b});
     return common(two[0], two[1], nullptr) > 0;
 }
+// Tells a body from its mirror image; "" for one that is its own mirror image or has no clear axes.
+// The middles of the faces are looked at along the main axes: these can only be turned by pairs, which keeps the signs.
+static std::string hand(const GProp_GProps& volume, const TopTools_IndexedMapOfShape& faces) {
+    const GProp_PrincipalProps main = volume.PrincipalProperties();
+    struct Axis { double moment; gp_Vec way; } axes[3];
+    main.Moments(axes[0].moment, axes[1].moment, axes[2].moment);
+    axes[0].way = main.FirstAxisOfInertia();
+    axes[1].way = main.SecondAxisOfInertia();
+    axes[2].way = main.ThirdAxisOfInertia();
+    std::sort(axes, axes + 3, [](const Axis& a, const Axis& b) { return a.moment < b.moment; });
+    const double most = axes[2].moment;
+    if (most <= 0 || axes[1].moment - axes[0].moment < 1e-3 * most || axes[2].moment - axes[1].moment < 1e-3 * most) return {};
+    axes[2].way = axes[0].way.Crossed(axes[1].way);
+    double all = 0, size = 0, turn = 0, lean[3] = {};
+    std::vector<std::pair<double, gp_Vec>> middles;
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        GProp_GProps one;
+        BRepGProp::SurfaceProperties(faces(i), one);
+        middles.push_back({one.Mass(), gp_Vec(volume.CentreOfMass(), one.CentreOfMass())});
+        all += one.Mass();
+        size = std::max(size, middles.back().second.Magnitude());
+    }
+    if (all <= 0 || size <= 0) return {};
+    for (const auto& [area, at] : middles) {
+        double p[3];
+        for (int k = 0; k < 3; ++k) { p[k] = at.Dot(axes[k].way) / size; lean[k] += area / all * p[k] * p[k] * p[k]; }
+        turn += area / all * p[0] * p[1] * p[2];
+    }
+    std::string signs;
+    const bool leans = std::abs(lean[0]) > 1e-5 && std::abs(lean[1]) > 1e-5 && std::abs(lean[2]) > 1e-5;
+    if (std::abs(turn) > 1e-5) signs += turn > 0 ? " +" : " -";
+    if (leans) signs += (lean[0] > 0) ^ (lean[1] > 0) ^ (lean[2] > 0) ? " a" : " b";
+    return signs;
+}
 std::string likeness(const TopoDS_Shape& solid) {
     GProp_GProps volume, area;
     BRepGProp::VolumeProperties(solid, volume);
@@ -184,7 +218,7 @@ std::string likeness(const TopoDS_Shape& solid) {
     TopExp::MapShapes(solid, TopAbs_FACE, faces);
     char text[160];
     std::snprintf(text, sizeof text, "%d %.5g %.5g %.4g %.4g %.4g", faces.Extent(), volume.Mass(), area.Mass(), m[0], m[1], m[2]);
-    return text;
+    return text + hand(volume, faces);
 }
 
 } // namespace tabcad

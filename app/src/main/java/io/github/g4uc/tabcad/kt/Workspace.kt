@@ -65,7 +65,9 @@ class JointInfo(row: String) {
     val step = words[0].toInt()
     val label = words[1]
     val leader = words[2].toInt()
-    val moves = words.drop(3).chunked(5).map { JointMove(it[0], it[1], it[2].toDouble(), it[3].toDouble(), it[4].toDouble()) }
+    /** How far the leader and this one go while they are linked */
+    val link = words.takeLast(2)
+    val moves = words.drop(3).dropLast(2).chunked(5).map { JointMove(it[0], it[1], it[2].toDouble(), it[3].toDouble(), it[4].toDouble()) }
     val free get() = if (leader >= 0) moves.drop(1) else moves
 }
 /** An open window of the Assemble tab: [tool] is DriveJoints, MotionLink, Interference, PartsList or ExplodedView. */
@@ -82,6 +84,12 @@ class Bench(val tool: Command) {
     var contact by mutableStateOf(false)
     var a by mutableStateOf("1")
     var b by mutableStateOf("1")
+    /** Shows how far two joints go that are linked already. */
+    fun readLink() {
+        val one = joint ?: return
+        val two = joints.firstOrNull { it.step == second } ?: return
+        if (two.leader == one.step) { a = two.link[0]; b = two.link[1] } else if (one.leader == two.step) { a = one.link[1]; b = one.link[0] }
+    }
     var rows by mutableStateOf(emptyList<List<String>>())
     var apart by mutableFloatStateOf(0f)
 }
@@ -186,7 +194,6 @@ class Workspace(private val context: Context, private val settings: Settings) {
     /** The Picture tab, in place of the 3D view */
     var picture by mutableStateOf<Picture?>(null)
         private set
-    private var tracer: Job? = null
     var exportOpen by mutableStateOf(false)
     var files by mutableStateOf<FileWindow?>(null)
     var preview by mutableStateOf(Preview())
@@ -527,8 +534,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun trace(p: Picture) {
         if (p.bitmap == null) return
         p.tracing = true
-        if (tracer?.isActive == true) return
-        tracer = scope.launch {
+        if (p.tracer?.isActive == true) return
+        p.tracer = scope.launch {
             var done: Any? = null
             while (true) {
                 val bitmap = p.bitmap ?: break
@@ -749,6 +756,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             if ((tool == Command.DriveJoints || tool == Command.MotionLink) && b.joints.isEmpty()) { part.say("No joint here can move"); closeBench(); return@launch }
             b.first = (b.joints.firstOrNull { it.leader < 0 } ?: b.joints.firstOrNull())?.step ?: -1
             b.second = b.joints.firstOrNull { it.step != b.first }?.step ?: -1
+            b.readLink()
             b.ready = true
             if (tool == Command.ExplodedView) { b.apart = 1f; explodeTo() }
         }

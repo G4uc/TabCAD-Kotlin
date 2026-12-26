@@ -502,6 +502,11 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
                 const Step* s = construction(name, count);
                 if (!s) return "The axis that this step used does not exist any more.";
                 axis = s->axis;
+                if (s->isOrigin()) { // it went with its part
+                    Mount m;
+                    if (const auto why = originOf(*s->feature, before, m); !why.empty()) return why;
+                    axis = m.frame.Axis();
+                }
             } else if (name[0] == 'f') {
                 const TopoDS_Face face = findFace(before, name.substr(2), picked[0]->near);
                 if (face.IsNull()) return "The axis of this step does not exist any more.";

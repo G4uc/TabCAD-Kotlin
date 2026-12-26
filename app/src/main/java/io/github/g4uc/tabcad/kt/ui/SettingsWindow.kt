@@ -78,7 +78,9 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
     var tools by remember(settings.tools) { mutableStateOf(settings.tools) }
     var leaving by remember { mutableStateOf(false) }
     val dark = if (look.theme.isEmpty()) isSystemInDarkTheme() else look.theme == "dark"
-    val problem = if (look.contrast) look.strong(dark).problem(dark) else null
+    // Also the colours of the style that is not shown now have to be fine before they are kept
+    val problem = (if (look.contrast) look.strong(dark).problem(dark) else null)
+        ?: listOf(true, false).firstNotNullOfOrNull { d -> look.strong(d).takeIf { it != settings.look.strong(d) }?.problem(d)?.let { "High contrast, ${if (d) "Black" else "White"}: $it" } }
     val changed = listOfNotNull(Page.Theme.takeIf { look != settings.look }, Page.Input.takeIf { input != settings.input }, Page.Toolbar.takeIf { tools != settings.tools })
     fun close() { if (changed.isEmpty()) onClose() else leaving = true }
     ScaledDialog(::close, DialogProperties(usePlatformDefaultWidth = false)) {

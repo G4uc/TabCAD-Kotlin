@@ -35,7 +35,7 @@ struct Clash { std::string a, b; double volume = 0; TopoDS_Shape common; };
 std::vector<Clash> clashes(const Body& body, const std::vector<std::string>& among);
 bool clash(const Body& body, const std::string& a, const std::string& b); // is there one between these two?
 
-// The same for bodies of the same shape, wherever they are
+// The same for bodies of the same shape, wherever they are; a left part is not the same as a right one
 std::string likeness(const TopoDS_Shape& solid);
 
 } // namespace tabcad
