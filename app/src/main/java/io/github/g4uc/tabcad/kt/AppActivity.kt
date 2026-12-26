@@ -109,7 +109,10 @@ class AppActivity : ComponentActivity(), Actions {
         work.scene.surface = view
         if (savedInstanceState == null) receive(intent)
     }
-    /** Turns on the entry of the home screen with this icon, and the others off. */
+    /**
+     * Turns on the entry of the home screen with this icon, and the others off. Android closes a window that was opened from an entry
+     * when that is turned off, so the app first opens itself again from the new one. What is being worked on stays in the memory.
+     */
     private fun showIcon(icon: Accent) {
         fun name(a: Accent) = ComponentName(packageName, "io.github.g4uc.tabcad.kt." + if (a == Accent.Blue) "MainActivity" else "Icon${a.name}")
         fun set(a: Accent, on: Boolean) {
@@ -118,6 +121,11 @@ class AppActivity : ComponentActivity(), Actions {
             if (now != state) { packageManager.setComponentEnabledSetting(name(a), state, PackageManager.DONT_KILL_APP); trace("icon ${a.name} $on") }
         }
         set(icon, true) // first, so that there is always one
+        val from = intent.component
+        if (from != name(icon) && Accent.entries.any { from == name(it) }) {
+            startActivity(Intent.makeMainActivity(name(icon)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            return // the new window turns the others off
+        }
         for (a in Accent.entries) if (a != icon) set(a, false)
     }
 
