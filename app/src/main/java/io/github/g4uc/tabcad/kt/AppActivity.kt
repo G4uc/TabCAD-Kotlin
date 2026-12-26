@@ -123,7 +123,8 @@ class AppActivity : ComponentActivity(), Actions {
         set(icon, true) // first, so that there is always one
         val from = intent.component
         if (from != name(icon) && Accent.entries.any { from == name(it) }) {
-            startActivity(Intent.makeMainActivity(name(icon)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            finishAndRemoveTask() // else the new window joins the old task, which still belongs to the old entry
+            applicationContext.startActivity(Intent.makeMainActivity(name(icon)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return // the new window turns the others off
         }
         for (a in Accent.entries) if (a != icon) set(a, false)
