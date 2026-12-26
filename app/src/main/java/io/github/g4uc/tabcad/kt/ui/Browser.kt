@@ -200,7 +200,7 @@ private fun ItemEntry(work: Workspace, item: BrowserItem, all: List<BrowserItem>
                 if (now - tapped < 400) { tapped = 0; moving = false; open = free } else { tapped = now; work.browse(item) }
             }, Modifier.weight(1f).height(34.dp), lit = item.id in work.browsed, hint = item.name) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Glyph(when (item.kind) { "body" -> "block"; else -> item.kind }, c.dim, c.accent, 17.dp)
+                    Glyph(when (item.kind) { "body" -> "block"; "svg" -> "importsvg"; else -> item.kind }, c.dim, c.accent, 17.dp)
                     Label(item.name, Modifier.weight(1f).padding(start = 6.dp, end = 6.dp), color = if (item.visible) c.text else c.dim)
                     Paint.read(item.paint)?.let { Spacer(Modifier.padding(end = 10.dp).size(11.dp).background(Color(0xFF000000.toInt() or it.shown), CircleShape).border(1.dp, c.line, CircleShape)) }
                 }
@@ -216,6 +216,10 @@ private fun ItemEntry(work: Workspace, item: BrowserItem, all: List<BrowserItem>
             MenuItem("Rename…") { open = false; onRename() }
             if (item.kind != "component") MenuItem("Move to…", all.any { it.id != item.id && (it.kind == "component" || it.kind == "folder" && item.kind != "folder") }) { moving = true }
             if (item.kind == "plane" || item.kind == "axis") MenuItem("Edit…", work.studio == null) { open = false; work.editStep(item.step) }
+            if (item.kind == "svg") {
+                MenuItem("Edit SVG…", work.studio == null) { open = false; work.editStep(item.step) }
+                MenuItem("Turn into Sketch", work.studio == null) { open = false; work.loosen(item.step) }
+            }
             if (item.kind == "sketch") MenuItem("Edit Sketch", work.studio == null) { open = false; work.editSketch(item.step) }
             if (item.kind == "folder" || item.kind == "component") MenuItem("Remove, Keep What Is Inside") { act("delete ${item.id}", "${item.name} removed") }
         }

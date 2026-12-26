@@ -52,6 +52,7 @@ object Native {
     const val BRING_BACK = 5
     const val SHOW = 6
     const val HIDE = 7
+    const val LOOSEN = 8 // an SVG becomes a sketch
 
     // sketchDo()
     const val SKETCH_UNDO = 0
@@ -85,6 +86,8 @@ object Native {
     external fun apply(doc: Long, step: Int, spec: String, revision: Int, preview: Boolean): String?
     external fun works(doc: Long, step: Int, spec: String, revision: Int): Boolean
     external fun shellLimits(doc: Long, step: Int): DoubleArray
+    /** Shows only what an extrusion adds or takes away, much sooner than apply(), while its arrow is pulled. */
+    external fun pulled(doc: Long, step: Int, spec: String, revision: Int): String?
     external fun endPreview(doc: Long)
     external fun edit(doc: Long, step: Int): String?
     external fun endEdit(doc: Long)
@@ -109,6 +112,8 @@ object Native {
     external fun setActive(doc: Long, active: Boolean): String?
     /** Reads the bodies of another file for a step of the kind "insert". [beside] gets how far to the right they stand free. */
     external fun offer(doc: Long, fd: Int, name: String, beside: DoubleArray): String?
+    /** Reads an SVG file for a new step of the kind "svg"; [size] gets its width and height in mm. Returns what is wrong with it. */
+    external fun offerSvg(doc: Long, file: ByteArray, name: String, size: DoubleArray): String?
     external fun withdraw(doc: Long)
     external fun isNative(doc: Long): Boolean
     /** About a file of another program: its size, or why it can only be shown */
@@ -173,8 +178,6 @@ object Native {
     external fun sketchDimension(view: Long, text: Array<String?>): Int
     external fun sketchSetDimension(view: Long, id: Int, expression: String): String?
     external fun sketchTool(view: Long, tool: Int, rule: Int)
-    /** Reads an SVG file for the tool that places it; [size] gets its width and height in mm. Returns what is wrong with it. */
-    external fun sketchSvg(view: Long, file: ByteArray, size: DoubleArray): String?
     external fun sketchSizes(view: Long, first: String, second: String): String?
     external fun sketchWords(view: Long): String?
     external fun sketchSetWords(view: Long, text: String, font: String, style: Int, centred: Boolean, height: String, angle: String, outline: FloatArray): String?

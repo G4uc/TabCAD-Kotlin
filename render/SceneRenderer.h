@@ -87,6 +87,7 @@ private:
     Ranges m_faceRanges, m_edgeRanges, m_areaRanges, m_curveRanges, m_planeRanges, m_frameRanges;
     bool m_preview = false;
     std::vector<MeshBody> m_bodies, m_previewBodies;
+    bool m_previewThrough = false;
     Vec3 m_min, m_max;
     int m_content = 0;
     Studio m_studio;

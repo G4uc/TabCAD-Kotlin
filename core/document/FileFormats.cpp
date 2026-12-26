@@ -212,7 +212,7 @@ bool parseTimeline(const std::string& raw, const TopoDS_Shape& current, LoadedFi
         for (std::uint32_t n = r.count(100); n && r.good; --n) { const std::string k = r.line(); feature->values[k] = r.line(); }
         for (std::uint32_t n = r.count(100000); n && r.good; --n) feature->items.push_back(readItem(r));
         const bool sketch = r.number<std::uint8_t>() != 0;
-        if (sketch != (feature->kind == "sketch")) return false;
+        if (sketch != (feature->kind == "sketch" || feature->kind == "svg")) return false;
         if (sketch) {
             if (!Sketch::read(r.text(), feature->sketch)) return false;
             for (std::uint32_t n = r.count(100000); n && r.good; --n) { Projection p; p.id = r.number<std::int32_t>(); p.edge = readItem(r); feature->projections.push_back(p); }

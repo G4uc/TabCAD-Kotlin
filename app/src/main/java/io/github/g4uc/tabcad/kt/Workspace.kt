@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import android.os.Build
 import android.os.Process
 import android.os.ParcelFileDescriptor
@@ -110,7 +111,8 @@ val READABLE = listOf(PART_EXTENSION, ".stl", ".obj", ".3mf", ".brep")
 class Preview(val error: String? = null, val searching: Boolean = false, val largest: Double? = null) { val failed get() = error != null }
 
 /** The part whose sketch is open. [step] is the edited one, or -1; [version] is the drawing it began with. */
-class SketchSession(val part: Part, val step: Int) { var version = -1; var finishing = false }
+/** [on]: the plane and the offset that a new sketch was begun with */
+class SketchSession(val part: Part, val step: Int, val on: Form? = null) { var version = -1; var finishing = false }
 
 class Recent(val uri: Uri, val name: String)
 
@@ -154,6 +156,10 @@ class Workspace(private val context: Context, private val settings: Settings) {
         private set
     /** Where the arrow of the open command starts, and its direction */
     var pull by mutableStateOf<DoubleArray?>(null)
+    /** An arrow is held. A part that takes long to make then shows only the pulled shape; letting go makes the whole. */
+    var pulling = false
+        set(on) { if (field == on) return; field = on; if (!on && form != null) showPreview() }
+    private var longest = 0L // of the exact previews of the open command, in ms
     /** The window of Section Analysis is open; the section itself belongs to the part. */
     var sectioning by mutableStateOf(false); private set
     /** The window of Measure is open. */
@@ -342,6 +348,8 @@ class Workspace(private val context: Context, private val settings: Settings) {
     }
     fun delete(step: Int) = history(Native.DELETE, step, "Step deleted")
     fun suppress(step: Int, on: Boolean) = history(if (on) Native.SUPPRESS else Native.BRING_BACK, step, if (on) "Step suppressed" else "Step is back")
+    /** An SVG becomes a sketch, whose curves can be changed one by one. */
+    fun loosen(step: Int) = history(Native.LOOSEN, step, "The SVG is a sketch now")
     fun showSketch(step: Int, on: Boolean) = history(if (on) Native.SHOW else Native.HIDE, step, (current?.steps?.getOrNull(step)?.label ?: "Sketch") + if (on) " shown" else " hidden")
 
     /** Folders, names and hidden bodies; see Document::arrange() in C++. */
@@ -368,7 +376,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
             val fits = when {
                 f == null -> ids
                 role == null -> emptyList()
-                item.kind == "sketch" -> if (role.kinds and Native.AREAS != 0) ids.filter { it and Native.AREA_BIT != 0 } else if (role.key == "path") ids.filter { it and Native.CURVE_BIT != 0 } else emptyList()
+                item.kind == "sketch" || item.kind == "svg" -> if (role.kinds and Native.AREAS != 0) ids.filter { it and Native.AREA_BIT != 0 } else if (role.key == "path") ids.filter { it and Native.CURVE_BIT != 0 } else emptyList()
                 item.kind == "plane" -> if (role.kinds and Native.PLANES != 0) ids else emptyList()
                 item.kind == "axis" -> if (role.key.startsWith("axis") || role.key == "to") ids else emptyList()
                 role.key in WHOLE_BODIES -> ids
@@ -716,6 +724,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
         form = next
         preview = Preview()
         pull = null
+        longest = 0
         scene.watched = next.kind.pulls
         trace("form ${next.kind.id} ${next.step}")
         use(next.active)
@@ -724,7 +733,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun use(role: Role?) {
         val f = form ?: return
         f.active = role
-        scene.pickable((role?.kinds ?: 0) or if (f.kind == Kind.Sketch) Native.ORIGIN else 0, role?.adds == true)
+        scene.pickable((role?.kinds ?: 0) or if (f.kind == Kind.Sketch || f.kind == Kind.Svg) Native.ORIGIN else 0, role?.adds == true)
         scene.select(Form.ids(f.picks[role?.key]), f.kind.roles.filter { it !== role }.flatMap { Form.ids(f.picks[it.key]) })
     }
     fun pickFixed(role: Role, name: String) {
@@ -841,13 +850,17 @@ class Workspace(private val context: Context, private val settings: Settings) {
         val sketch = f.kind == Kind.Sketch
         val (error, results, arrow) = onKernel(part, null) { doc ->
             val error = when {
-                f.ready && !sketch -> Native.apply(doc, f.step, spec, revision, true)
+                f.ready && !sketch -> {
+                    val soon = pulling && longest > 60 && (f.kind == Kind.Extrude || f.kind == Kind.Svg) && Native.pulled(doc, f.step, spec, revision) == null
+                    val from = SystemClock.uptimeMillis()
+                    if (soon) null else Native.apply(doc, f.step, spec, revision, true).also { longest = maxOf(longest, SystemClock.uptimeMillis() - from) }
+                }
                 else -> { Native.endPreview(doc); null }
             }
             Triple(error, expressions.mapValues { Native.evaluate(doc, it.value) }, if (f.ready && f.kind.pulls) Native.pull(doc) else null)
         } ?: return
         f.results = results
-        pull = arrow
+        pull = arrow ?: pull.takeIf { pulling } // else the arrow would be gone from under the finger
         trace("preview ${error ?: "shown"}")
         if (error == null) { preview = Preview(); scene.previewChanged(emptyList()); return }
         val limited = f.kind.limit != null && !wanted && (f.kind != Kind.Extrude || (Form.number(f.values["taper"].orEmpty()) ?: f.results["taper"] ?: 0.0) != 0.0)
@@ -945,9 +958,10 @@ class Workspace(private val context: Context, private val settings: Settings) {
                 form?.let { it.active?.let { role -> it.picks[role.key] = emptyList(); use(role) } }
                 return@launch
             }
+            val on = form.takeIf { step < 0 }
             closeForm(false)
             refresh(part, after)
-            sketch = SketchSession(part, step)
+            sketch = SketchSession(part, step, on)
             scene.contentChanged()
             scene.openSketch(opened, !settings.penMode)
             sketch?.version = scene.sketch?.version ?: 0
@@ -1057,8 +1071,24 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun openSvg(uri: Uri) = launch {
         val name = withContext(Dispatchers.IO) { displayName(uri) }
         val file = withTemp { temp -> withContext(Dispatchers.IO) { runCatching { copy(uri, temp); if (temp.length() > 20 shl 20) throw IOException("This SVG is too large."); temp.readBytes() } } }
-        val error = file.fold({ if (sketch == null) null else scene.openSvg(name, it) }, { it.message ?: "The file cannot be read." })
-        if (error != null) problem = "$name: $error"
+        val part = current ?: return@launch
+        val s = sketch
+        if (s == null && !part.canEdit || studio != null) return@launch
+        val f = form
+        // It lies where the open sketch does, which is finished first, or where a plane is selected
+        val picked = if (s != null) s.on?.picks?.get("plane").orEmpty() else if (f != null && f.step >= 0) emptyList() else scene.selected.filter { kindOf(it) == Native.PLANES || kindOf(it) == Native.FACES }.take(1).map(Int::toString)
+        closeForm()?.join() // it would withdraw the drawing
+        val size = DoubleArray(2)
+        val read = file.fold({ svg -> onKernel(part, null) { Native.offerSvg(it, svg, name.removeSuffix(".svg").removeSuffix(".SVG"), size) } }, { it.message ?: "The file cannot be read." })
+        trace("svg $name: ${read ?: "${Format.number(size[0])} x ${Format.number(size[1])}"}")
+        if (read != null) { problem = "$name: $read"; return@launch }
+        if (s != null && !leaveSketch() || current !== part) { onKernel(part, Unit) { Native.withdraw(it) }; return@launch }
+        if (sketch != null || form != null) return@launch
+        open(Form(Kind.Svg, offered = true).apply {
+            values["width"] = Format.number(size[0])
+            s?.on?.values?.get("offset")?.let { values["offset"] = it }
+            picks["plane"] = picked
+        })
     }
 
     /** [lent]: another app shows its file, and perhaps only this once. */

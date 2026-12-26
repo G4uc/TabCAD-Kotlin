@@ -3,12 +3,14 @@ package io.github.g4uc.tabcad.kt.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -23,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -48,10 +51,11 @@ fun PullArrows(work: Workspace) {
     val line = work.pull ?: return
     if (!form.kind.pulls || form.values["extent"] == "all" || work.scene.frame < 0) return
     val handles = when {
-        form.kind == Kind.Move || form.kind == Kind.Insert -> {
+        form.kind == Kind.Move || form.kind == Kind.Insert || form.kind == Kind.Svg -> {
             val by = MOVES.map { valueOf(form, it.first) ?: 0.0 }
             MOVES.mapIndexedNotNull { i, (key, color) ->
-                if (line.size < 18) null else Handle(key, 1, 1f, DoubleArray(6) { k -> line[6 * i + k] + if (k < 3) by[k] else 0.0 }, color)
+                // it starts as far along all the arrows as was entered
+                if (line.size < 6 * i + 6) null else Handle(key, 1, 1f, DoubleArray(6) { k -> line[6 * i + k] + if (k < 3) (0 until line.size / 6).sumOf { a -> by[a] * line[6 * a + 3 + k] } else 0.0 }, color)
             }
         }
         form.kind == Kind.Rectangular -> listOfNotNull(
@@ -63,12 +67,12 @@ fun PullArrows(work: Workspace) {
         else -> listOf(Handle("distance", 1, 1f, line))
     }
     Box(Modifier.fillMaxSize().clipToBounds()) {
-        for (h in handles) key(form, h.key) { PullArrow(form, h, FloatArray(5).also { Native.viewSee(work.scene.handle, h.line, it) }) }
+        for (h in handles) key(form, h.key) { PullArrow(work, form, h, FloatArray(5).also { Native.viewSee(work.scene.handle, h.line, it) }) }
     }
 }
 
 @Composable
-private fun PullArrow(form: Form, handle: Handle, see: FloatArray) {
+private fun PullArrow(work: Workspace, form: Form, handle: Handle, see: FloatArray) {
     val c = LocalPalette.current
     val value = valueOf(form, handle.key) ?: return
     val long = hypot(see[2], see[3])
@@ -81,6 +85,8 @@ private fun PullArrow(form: Form, handle: Handle, see: FloatArray) {
     var held by remember { mutableStateOf<Offset?>(null) } // the place to touch stays under the finger while it pulls
     val state by rememberUpdatedState(Triple(value, way, dp))
     val place by rememberUpdatedState(middle)
+    val now by rememberUpdatedState(handle) // its part changes with the direction
+    DisposableEffect(Unit) { onDispose { work.pulling = false } }
     val color = if (held != null) c.warning else handle.color ?: c.accent
     Canvas(Modifier.fillMaxSize()) {
         fun at(p: Offset) = Offset(p.x.dp.toPx(), p.y.dp.toPx())
@@ -95,16 +101,33 @@ private fun PullArrow(form: Form, handle: Handle, see: FloatArray) {
     }
     val touch = held ?: middle
     Box(Modifier.at((touch.x - 30).dp, (touch.y - 30).dp).size(60.dp).semantics { contentDescription = "Pull ${handle.key}" }.pointerInput(Unit) {
-        var from = 0.0
-        var sum = Offset.Zero
-        detectDragGestures(onDragStart = { from = state.first; sum = Offset.Zero; held = place }, onDragEnd = { held = null }, onDragCancel = { held = null }) { change, by ->
-            change.consume()
-            sum += Offset(by.x / density, by.y / density)
-            val (_, along, scale) = state
-            val raw = from + (sum.x * along.x + sum.y * along.y) / scale / handle.part
-            val step = STEPS.firstOrNull { it * scale * handle.part >= 3 } ?: STEPS.last()
-            val next = (raw / step).roundToLong() * step
-            if (handle.moves || abs(next) > 1e-6) form.values[handle.key] = Format.number(next)
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            down.consume()
+            val from = state.first
+            var sum = Offset.Zero
+            var pulls = false // a tap changes nothing
+            held = place
+            work.pulling = true
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    val by = change.positionChange()
+                    if (!change.pressed) break
+                    change.consume()
+                    sum += Offset(by.x / density, by.y / density)
+                    pulls = pulls || sum.getDistance() > 2
+                    if (!pulls) continue
+                    val (_, along, scale) = state
+                    val raw = from + (sum.x * along.x + sum.y * along.y) / scale / now.part
+                    val step = STEPS.firstOrNull { it * scale * now.part >= 1.5 } ?: STEPS.last() // on the screen it moves without jumps
+                    val next = (raw / step).roundToLong() * step
+                    if (now.moves || abs(next) > 1e-6) form.values[now.key] = Format.number(next)
+                }
+            } finally {
+                held = null
+                work.pulling = false
+            }
         }
     })
     if (held != null) Box(Modifier.at((middle.x + 34).dp, (middle.y - 14).dp).background(c.panel, Rounded).border(1.dp, c.line, Rounded)) { Label("${Format.number(value)} mm", Modifier.padding(8.dp, 5.dp), 13) }
@@ -112,4 +135,4 @@ private fun PullArrow(form: Form, handle: Handle, see: FloatArray) {
 }
 private fun valueOf(form: Form, key: String) = Form.number(form.values[key].orEmpty()) ?: form.results[key]?.takeIf { it.isFinite() }
 private val MOVES = listOf("x" to Color(0xFFE0483E), "y" to Color(0xFF4CAF50), "z" to Color(0xFF3F7FE8))
-private val STEPS = listOf(0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0)
+private val STEPS = listOf(0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0)

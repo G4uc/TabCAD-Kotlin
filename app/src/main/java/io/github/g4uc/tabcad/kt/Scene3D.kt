@@ -220,10 +220,7 @@ class Scene3D {
 
     // ---- sketch ------------------------------------------------------------------
 
-    /** The SVG file that is placed next */
-    var svg by mutableStateOf("")
     fun openSketch(sketch: Long, fingerDraws: Boolean) {
-        svg = ""
         turn?.cancel()
         menuAt = null
         this.sketch = null
@@ -255,15 +252,6 @@ class Scene3D {
     fun sketchDo(what: Int, value: Double = 0.0) { Native.sketchDo(handle, what, value); updateSketch() }
     /** Sizes that the next shapes get; an empty one is left to the pen. */
     fun setSizes(first: String, second: String): String? = Native.sketchSizes(handle, first, second).also { updateSketch() }
-    /** The next picture that is placed: its name and size. Returns what is wrong with the file. */
-    fun openSvg(name: String, file: ByteArray): String? {
-        if (!sketchOpen) return null
-        val size = DoubleArray(2)
-        val error = Native.sketchSvg(handle, file, size)
-        if (error == null) { svg = "$name, ${Format.number(size[0])} x ${Format.number(size[1])} mm"; useTool(Command.ImportSvg.tool) }
-        trace("svg ${file.size}: ${error ?: svg}")
-        return error
-    }
     fun words(): Words? = Native.sketchWords(handle)?.split('\n', limit = 6)?.let { Words(it[5], it[0], it[1].toInt(), it[2] == "1", it[3], it[4]) }
     /** Changes the selected text, or the one that is drawn next. */
     fun setWords(w: Words): String? {

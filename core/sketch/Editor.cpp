@@ -726,7 +726,7 @@ void SketchEditor::create() {
         m_sketch.frame(text);
     } else if (m_tool == SketchTool::Svg) {
         if (m_sketch.curves.size() + m_svg->sketch.curves.size() > kMaxCurves) { m_message = "There is no room for this in the sketch. Put it into a new one."; return; }
-        made = addSvg(m_sketch, *m_svg, placed[0].at, svgScale());
+        made = addSvg(m_sketch, m_svg->sketch, {placed[0].at, svgScale()});
         if (m_construction) for (auto& c : m_sketch.curves) if (has(made, c.id)) c.construction = true;
     } else {
         std::vector<Dot> p;

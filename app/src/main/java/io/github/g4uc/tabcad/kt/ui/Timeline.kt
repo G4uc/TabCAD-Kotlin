@@ -83,6 +83,10 @@ private fun StepButton(work: Workspace, i: Int, step: StepInfo, marker: Boolean,
                 MenuItem("Edit Sketch", !step.suppressed && !wrong, item { work.editSketch(i) })
                 MenuItem("Change Plane…", onClick = item { work.editStep(i) })
                 MenuItem(if (step.visible) "Hide Sketch" else "Show Sketch", !step.suppressed && !later, item { work.showSketch(i, !step.visible) })
+            } else if (kind == Kind.Svg) {
+                MenuItem("Edit SVG…", !step.suppressed, item { work.editStep(i) })
+                MenuItem("Turn into Sketch", !step.suppressed && !wrong, item { work.loosen(i) })
+                MenuItem(if (step.visible) "Hide SVG" else "Show SVG", !step.suppressed && !later, item { work.showSketch(i, !step.visible) })
             } else if (step.isConstruction) {
                 MenuItem("Edit ${kind?.title}…", onClick = item { work.editStep(i) })
                 MenuItem(if (step.visible) "Hide" else "Show", !step.suppressed && !wrong && !later, item { work.showSketch(i, !step.visible) })

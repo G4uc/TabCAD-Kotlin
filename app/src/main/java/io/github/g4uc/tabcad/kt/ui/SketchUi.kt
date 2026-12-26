@@ -116,10 +116,6 @@ fun SketchPalette(work: Workspace, actions: Actions, modifier: Modifier) {
         if (writing) TextOptions(work, actions, sketch.text)
         else if (shape != null) key(sketch.tool, work.sketch) { ShapeOptions(work, shape, sketch) }
         if (sketch.tool == Command.Spline.tool) DialogButton("End Spline", { scene.sketchDo(Native.SKETCH_SIZES_DONE) }, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp).fillMaxWidth(), enabled = sketch.placed > 1)
-        if (sketch.tool == Command.ImportSvg.tool) {
-            Label(scene.svg, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp), 12, LocalPalette.current.dim, lines = 3)
-            DialogButton("Other File…", actions::pickSvg, Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp).fillMaxWidth())
-        }
         if (sketch.tool == Command.Line.tool || sketch.tool == Command.Centerline.tool) Toggle("Centerline", sketch.tool == Command.Centerline.tool) {
             scene.useTool(if (sketch.tool == Command.Centerline.tool) Command.Line.tool else Command.Centerline.tool)
         }
@@ -187,7 +183,6 @@ private val SHAPES = mapOf(
     Command.Ellipse.tool to Shape("Ellipse", emptyList()) { listOf("Radius 1", "Radius 2") },
     Command.Spline.tool to Shape("Spline", emptyList()) { emptyList() },
     Command.Offset.tool to Shape("Offset", listOf("Chain" to "offset", "One curve" to "offsetone")) { listOf("Distance") },
-    Command.ImportSvg.tool to Shape("SVG", emptyList()) { listOf("Width") },
 )
 
 @Composable
@@ -225,7 +220,7 @@ private fun ShapeOptions(work: Workspace, shape: Shape, sketch: SketchState) {
         }
     }
     error?.let { Label(it, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp), 12, c.warning, lines = 3) }
-    if (fields.isNotEmpty()) Label(if (sketch.tool == Command.ImportSvg.tool) "Empty: as large as in the file" else "Empty: as you draw it", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp), 11, c.dim)
+    if (fields.isNotEmpty()) Label("Empty: as you draw it", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp), 11, c.dim)
     Spacer(Modifier.padding(vertical = 4.dp).height(1.dp).fillMaxWidth().background(c.line))
 }
 

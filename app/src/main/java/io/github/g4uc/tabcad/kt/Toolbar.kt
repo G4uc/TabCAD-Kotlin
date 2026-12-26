@@ -3,7 +3,7 @@ package io.github.g4uc.tabcad.kt
 /** A section of the toolbar: what it holds, and the [shown] ones of it, as long as the user has not changed that. */
 enum class ToolGroup(val title: String, val sketch: Boolean, val commands: List<Command>, val shown: Set<Command>) {
     Create("CREATE", false,
-        listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Thread, Command.RectangularPattern, Command.CircularPattern, Command.MirrorBody, Command.Box),
+        listOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Loft, Command.Thread, Command.RectangularPattern, Command.CircularPattern, Command.MirrorBody, Command.Box, Command.ImportSvg),
         setOf(Command.Sketch, Command.Extrude, Command.Revolve, Command.Sweep, Command.Thread, Command.RectangularPattern)),
     Modify("MODIFY", false,
         listOf(Command.Fillet, Command.Chamfer, Command.Shell, Command.Move, Command.Combine, Command.SplitBody, Command.Parameters),

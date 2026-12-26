@@ -58,12 +58,17 @@ public:
     // the part stays as it is and only the view shows what would happen.
     // Step -1 adds a new step behind the current one, others are changed.
     std::string apply(int step, const std::string& spec, int revision, bool preview);
+    // Only the shape that an extrusion adds or takes away, over the part as it is: soon enough to follow an arrow.
+    std::string pulled(int step, const std::string& spec, int revision);
     bool works(int step, const std::string& spec, int revision) const;
     std::vector<double> shellLimits(int step) const; // see Operations.h
     // The bodies of another file, for the next step of the kind "insert" that has a line "offer=1".
     // `beside` is how far to the right they have to go to stand beside what is there.
     std::string offer(const std::string& data, const std::string& name, double& beside);
+    // The same for an SVG file and the kind "svg"; `size` gets its width and height in mm.
+    std::string offerSvg(const std::string& file, const std::string& name, Dot& size);
     void withdraw() { m_offer = {}; }
+    std::string loosen(int step); // an SVG becomes a sketch like any other
     void endPreview();
     // While a step is edited, the view shows the part as it was before that step.
     std::string edit(int step);
@@ -190,8 +195,12 @@ private:
     std::vector<Item> m_areas, m_curves, m_planes; // of the sketches and the construction in the view, by id
     std::vector<gp_Pnt> m_points;
     Result m_last; // of the last command, so that OK after a preview costs nothing
-    struct Offer { std::shared_ptr<const Body> body; std::string name; std::vector<std::pair<std::string, std::string>> looks; }; // names and paints
+    struct Offer { std::shared_ptr<const Body> body; std::string name; std::vector<std::pair<std::string, std::string>> looks; std::shared_ptr<const Sketch> svg; Dot size; }; // names and paints
     Offer m_offer;
+    struct Flat { std::shared_ptr<const Mesh> mesh; gp_Dir up; };
+    void addCurves(const Step& s, Mesh& to) const; // of an SVG that is being placed
+    std::vector<Flat> m_flats; // the profiles of pulled(),
+    std::string m_flatsKey;    // and what they were made from
     std::shared_ptr<Feature> m_draft; // the sketch that is open in the editor
     int m_draftStep = -1;
     int m_lit = 0; // the id of a sketch that is shown although a step has used it, until the next step is made or given up

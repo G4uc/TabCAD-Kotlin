@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "core/sketch/Svg.h"
 #include "core/kernel/TestPart.h"
 #include <unordered_map>
 #include <set>
@@ -169,7 +170,7 @@ std::vector<Document::Entry> Document::browser() const {
         std::string around = home(id);
         for (size_t k = i + 1; s.isSketch() && k < base() && around.empty(); ++k) if (model().uses(k, s.feature->id)) // the first body that it made a part of
             for (const auto& b : bodies) if (std::binary_search(b.steps.begin(), b.steps.end(), steps()[k]->feature->id)) { around = b.key; break; }
-        inside[around].push_back({s.isSketch() ? "sketch" : s.isPlane() ? "plane" : "axis", id, title(int(i)), 0, visible(int(i)), int(i), ""});
+        inside[around].push_back({s.isSvg() ? "svg" : s.isSketch() ? "sketch" : s.isPlane() ? "plane" : "axis", id, title(int(i)), 0, visible(int(i)), int(i), ""});
     }
     for (const auto& [k, v] : steps()[0]->feature->values) if (k.rfind("group.", 0) == 0) {
         const std::string id = k.substr(6), name = look("name." + id);
@@ -625,7 +626,7 @@ std::string Document::offer(const std::string& data, const std::string& name, do
     if (other->meshOnly()) return other->note().empty() ? "This file can only be looked at." : other->note();
     const Body& body = other->shown();
     if (body.empty()) return "There is no body in this file.";
-    Offer o{std::make_shared<const Body>(body), name.empty() ? "Part" : name, {}};
+    Offer o{std::make_shared<const Body>(body), name.empty() ? "Part" : name, {}, {}, {}};
     for (char& c : o.name) if ((unsigned char)c < 32) c = ' '; // the name becomes a line of the file
     const auto tree = other->browser();
     for (const auto& k : other->shownBodies()) {
@@ -640,6 +641,34 @@ std::string Document::offer(const std::string& data, const std::string& name, do
         return right ? box.CornerMax().X() : box.CornerMin().X();
     };
     if (!shown().empty()) beside = std::ceil((side(shown(), true) - side(body, false)) / 5 + 1) * 5;
+    return {};
+}
+std::string Document::offerSvg(const std::string& file, const std::string& name, Dot& size) {
+    if (meshOnly()) return kNoMesh;
+    SvgDrawing svg;
+    if (const auto e = readSvg(file, svg); !e.empty()) return e;
+    Offer o;
+    o.name = name.empty() ? "SVG" : name;
+    for (char& c : o.name) if ((unsigned char)c < 32) c = ' ';
+    o.svg = std::make_shared<const Sketch>(std::move(svg.sketch));
+    o.size = size = svg.size;
+    if (o.size.x < 1e-6) o.size.x = o.size.y; // an upright line: its height is what can be changed
+    size = o.size;
+    m_offer = std::move(o);
+    m_last = {};
+    return {};
+}
+std::string Document::loosen(int step) {
+    if (meshOnly() || step < 1 || step >= int(steps().size()) || !steps()[size_t(step)]->isSvg()) return "This is not an SVG.";
+    const Step& s = *steps()[size_t(step)];
+    if (!s.sketch) return s.error.empty() ? "This SVG is suppressed." : s.error;
+    auto f = std::make_shared<Feature>(*s.feature);
+    f->kind = "sketch";
+    f->sketch = *s.sketch;
+    for (const char* k : {"name", "size", "width", "x", "y", "angle", "flip"}) f->values.erase(k);
+    Step next = model().compute(f, size_t(step));
+    if (!next.error.empty()) return next.error;
+    commit(changed(step, std::make_shared<const Step>(std::move(next))));
     return {};
 }
 void Document::nameParts(State& s, const Step& inserted) const {
@@ -707,7 +736,7 @@ std::string Document::feature(int step, const std::string& spec, int revision, s
         if (is == std::string::npos) continue;
         const std::string key = line.substr(0, is), value = line.substr(is + 1);
         if (key == "kind") { out->kind = value; continue; }
-        if (key == "offer") { if (value == "1" && m_offer.body) { out->part = m_offer.body; out->values["name"] = m_offer.name; } continue; }
+        if (key == "offer") { if (value == "1" && m_offer.body) { out->part = m_offer.body; out->values["name"] = m_offer.name; } else if (value == "1" && m_offer.svg) { out->sketch = *m_offer.svg; out->values["name"] = m_offer.name; out->values["size"] = std::to_string(m_offer.size.x); } continue; }
         if (key[0] != '@') { out->values[key] = value; continue; }
         const std::string role = key.substr(1);
         const std::vector<Item> old = out->items;
@@ -759,6 +788,7 @@ std::string Document::apply(int step, const std::string& spec, int revision, boo
             auto mesh = std::make_shared<Mesh>(*buildMesh(now.shape));
             mesh->bodies = painted(*mesh, keysOf(m_last.step.body, hiddenBodies()));
             if (m_last.step.isConstruction()) addConstruction(m_last.step, 0, m_scene->content().mesh ? *m_scene->content().mesh : *mesh, *mesh);
+            if (m_last.step.isSvg()) addCurves(m_last.step, *mesh);
             m_last.mesh = mesh;
             if (!now.empty() && m_last.mesh->triangles.empty()) m_last.step.error = "The result cannot be displayed. The part is unchanged.";
         }
@@ -770,8 +800,87 @@ std::string Document::apply(int step, const std::string& spec, int revision, boo
     const auto next = std::make_shared<const Step>(std::move(m_last.step));
     State state = changed(step, next);
     if (step < 0 && next->feature->part) nameParts(state, *next);
-    if (next->feature->part) m_offer = {};
+    if (next->feature->part || next->isSvg()) m_offer = {};
     commit(std::move(state));
+    return {};
+}
+void Document::addCurves(const Step& s, Mesh& to) const {
+    if (!s.sketch) return;
+    to.through = true;
+    if (to.triangles.empty()) for (int k = 0; k < 3; ++k) { to.min[k] = 1e30f; to.max[k] = -1e30f; }
+    for (const auto& c : s.sketch->curves) {
+        const double end = c.kind == CurveKind::Line ? 1 : sweep(*s.sketch, c);
+        const int parts = c.kind == CurveKind::Line ? 1 : std::max(4, int(end / 10));
+        Segment l{};
+        for (int i = 0; i <= parts; ++i) {
+            const gp_Pnt p = place(s.plane, along(*s.sketch, c, end * i / parts));
+            std::copy(l.b, l.b + 3, l.a);
+            l.b[0] = float(p.X()); l.b[1] = float(p.Y()); l.b[2] = float(p.Z());
+            for (int k = 0; k < 3; ++k) { to.min[k] = std::min(to.min[k], l.b[k]); to.max[k] = std::max(to.max[k], l.b[k]); }
+            if (i) to.frames.push_back(l);
+        }
+    }
+}
+std::string Document::pulled(int step, const std::string& spec, int revision) {
+    std::shared_ptr<Feature> f;
+    if (const auto e = feature(step, spec, revision, f); !e.empty()) return e;
+    const auto on = m_scene->content().mesh;
+    if (!on) return kNoMesh;
+    const auto fresh = [&] {
+        auto mesh = std::make_shared<Mesh>();
+        mesh->through = true; // a cut goes into the body
+        mesh->triangles = on->triangles;
+        mesh->segments = on->segments;
+        mesh->bodies = on->bodies;
+        std::copy(on->min, on->min + 3, mesh->min);
+        std::copy(on->max, on->max + 3, mesh->max);
+        return mesh;
+    };
+    if (f->kind == "svg") {
+        const size_t count = step < 0 ? base() : size_t(step);
+        Step s;
+        s.feature = f;
+        if (const auto e = model().placeSvg(*f, model().steps[count - 1]->body, count, s); !e.empty()) return e;
+        auto mesh = fresh();
+        addCurves(s, *mesh);
+        m_scene->setPreview(mesh);
+        return {};
+    }
+    if (f->kind != "extrude" || f->value("extent") == "all") return "Only an extrusion with a distance can be shown soon.";
+    std::string key = std::to_string(step) + "|" + std::to_string(revision);
+    std::istringstream lines(spec);
+    for (std::string line; std::getline(lines, line);) if (line[0] == '@') key += "\n" + line;
+    if (key != m_flatsKey) {
+        m_flats.clear();
+        m_flatsKey.clear();
+        std::vector<ProfileFace> faces;
+        const size_t count = step < 0 ? base() : size_t(step);
+        if (const auto e = model().profiles(*f, model().steps[count - 1]->body, count, false, faces); !e.empty()) return e;
+        for (const auto& p : faces) m_flats.push_back({buildMesh(p.face), p.up});
+        m_flatsKey = key;
+    }
+    const std::string way = f->value("direction", "one");
+    const Value d = parameters().value(f->value("distance")), other = way == "two" ? parameters().value(f->value("distance2")) : Value{};
+    if (!d.ok() || !other.ok() || std::abs(d.number) > 1e5 || std::abs(other.number) > 1e5) return "Enter a distance.";
+    const double to = way == "symmetric" ? d.number / 2 : d.number, from = way == "symmetric" ? -to : way == "two" ? -other.number : 0;
+    auto mesh = fresh();
+    const bool none = on->triangles.empty() && on->curves.empty();
+    if (none) for (int k = 0; k < 3; ++k) { mesh->min[k] = 1e30f; mesh->max[k] = -1e30f; }
+    for (const auto& flat : m_flats) {
+        const float up[3] = {float(flat.up.X()), float(flat.up.Y()), float(flat.up.Z())};
+        const auto at = [&](const float* p, double h, float* q) { for (int k = 0; k < 3; ++k) { q[k] = p[k] + up[k] * float(h); mesh->min[k] = std::min(mesh->min[k], q[k]); mesh->max[k] = std::max(mesh->max[k], q[k]); } };
+        for (const double h : {from, to}) {
+            for (auto v : flat.mesh->triangles) { at(v.p, h, v.p); v.id = 0; mesh->planes.push_back(v); }
+            for (auto s : flat.mesh->segments) { at(s.a, h, s.a); at(s.b, h, s.b); s.id = 0; mesh->frames.push_back(s); }
+        }
+        for (const auto& s : flat.mesh->segments) {
+            float c[4][3];
+            at(s.a, from, c[0]); at(s.b, from, c[1]); at(s.b, to, c[2]); at(s.a, to, c[3]);
+            const float x = s.b[0] - s.a[0], y = s.b[1] - s.a[1], z = s.b[2] - s.a[2];
+            for (const int k : {0, 1, 2, 0, 2, 3}) mesh->planes.push_back({{c[k][0], c[k][1], c[k][2]}, {y * up[2] - z * up[1], z * up[0] - x * up[2], x * up[1] - y * up[0]}, 0});
+        }
+    }
+    m_scene->setPreview(mesh);
     return {};
 }
 bool Document::works(int step, const std::string& spec, int revision) const {
@@ -791,6 +900,8 @@ bool Document::darken() {
 void Document::endPreview() {
     m_scene->setPreview(nullptr);
     m_last = {};
+    m_flats.clear();
+    m_flatsKey.clear();
 }
 
 Document::State Document::changed(int step, StepPtr next) const {
@@ -940,7 +1051,7 @@ std::string Document::beginSketch(const std::string& spec, int revision, std::st
     return {};
 }
 std::string Document::editSketch(int step, std::string& text) {
-    if (meshOnly() || step < 1 || step >= int(steps().size()) || !steps()[size_t(step)]->isSketch()) return "This is not a sketch.";
+    if (meshOnly() || step < 1 || step >= int(steps().size()) || steps()[size_t(step)]->feature->kind != "sketch") return "This is not a sketch.";
     const Step& s = *steps()[size_t(step)];
     if (!s.sketch) return s.error.empty() ? "This sketch is suppressed." : s.error;
     m_draft = std::make_shared<Feature>(*s.feature);

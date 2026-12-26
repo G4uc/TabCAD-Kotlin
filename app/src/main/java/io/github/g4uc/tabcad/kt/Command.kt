@@ -61,7 +61,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
     Ellipse("Ellipse", "ellipse", Where.Sketch, tool = 16),
     Spline("Spline", "spline", Where.Sketch, tool = 17),
     Offset("Offset", "offset", Where.Sketch, tool = 18),
-    ImportSvg("Import SVG", "importsvg", Where.Sketch, tool = 19),
+    ImportSvg("Import SVG", "importsvg", Where.Both),
     Project("Project", "project", Where.Sketch),
     Coincident("Coincident", "coincident", Where.Sketch, rule = 0),
     Horizontal("Horizontal", "horizontal", Where.Sketch, rule = 2),
@@ -107,7 +107,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
             Fillet, Chamfer, Shell, Move, Thread, RectangularPattern, CircularPattern, MirrorBody, SplitBody, TangentPlane, Align -> part.canEdit && part.hasBody
             OffsetPlane, AnglePlane, Midplane, CrossAxis, NormalAxis, AxisAlong, InsertPart -> part.canEdit
             Extrude, Revolve, Sweep, Loft -> part.canEdit && (part.hasBody || part.areas > 0)
-            Sketch, Parameters, Save -> part.canEdit
+            Sketch, Parameters, Save, ImportSvg -> part.canEdit
             Drawing -> part.canEdit && part.hasBody
             Measure -> !part.busy && !part.isMesh && (part.hasBody || part.areas > 0)
             Print, Render -> !part.busy && part.hasBody

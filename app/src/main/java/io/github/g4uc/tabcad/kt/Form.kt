@@ -123,17 +123,24 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
     TangentPlane("tangentplane", "Tangent Plane", "tangentplane", listOf(Role("face", "Face", "A cylinder or cone", Native.FACES)), listOf(Size("angle", "Angle", "0", 15.0, "°", flips = true))),
     Axis("axis", "Axis Along Edge", "axis", listOf(Role("axis", "Edge", "An edge, line or round face", STRAIGHT)), emptyList()),
     CrossAxis("crossaxis", "Axis of Two Planes", "crossaxis", listOf(flat("plane", "First"), flat("plane2", "Second")), emptyList()),
-    NormalAxis("normalaxis", "Upright Axis", "normalaxis", listOf(flat("plane", "Face", "A flat face or plane")), emptyList());
+    NormalAxis("normalaxis", "Upright Axis", "normalaxis", listOf(flat("plane", "Face", "A flat face or plane")), emptyList()),
+    Svg("svg", "SVG", "importsvg", listOf(flat("plane", "Plane", "Select a plane or flat face")), listOf(
+        Size("width", "Width", "100", 5.0),
+        Size("x", "X Distance", "0", 1.0, flips = true),
+        Size("y", "Y Distance", "0", 1.0, flips = true),
+        Size("angle", "Angle", "0", 15.0, "°", flips = true),
+        Choice("flip", "Flip", listOf("0" to "None", "1" to "Horizontal", "2" to "Vertical", "3" to "Both")),
+        Size("offset", "Offset", "0", 1.0, flips = true)));
 
     /** Has arrows in the view that change its sizes */
-    val pulls get() = this == Extrude || this == Move || this == Rectangular || this == OffsetPlane || this == Insert || this == Align
+    val pulls get() = this == Extrude || this == Move || this == Rectangular || this == OffsetPlane || this == Insert || this == Align || this == Svg
     /** Makes a plane or an axis, no body. */
     val constructs get() = this in OffsetPlane..NormalAxis
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } }
 }
 
-/** What is entered in the window of a command. [step] is the one that is edited, or -1 for a new one. [offered]: it takes the part that Native.offer() read. */
+/** What is entered in the window of a command. [step] is the one that is edited, or -1 for a new one. [offered]: it takes the part that Native.offer() read, or the drawing of Native.offerSvg(). */
 class Form(val kind: Kind, val step: Int = -1, val offered: Boolean = false) {
     val values = mutableStateMapOf<String, String>().apply { for (f in kind.fields) put(f.key, f.first) }
     /** Ids of the view or names, by role. */
