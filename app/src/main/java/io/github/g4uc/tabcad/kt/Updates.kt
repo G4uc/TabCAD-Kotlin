@@ -21,7 +21,7 @@ object Updates {
             return c.getHeaderField("Location")?.substringAfter("/releases/tag/v", "")?.takeIf { numbers(it).isNotEmpty() } ?: throw IOException("no release in the answer")
         } finally { c.disconnect() }
     }
-    private fun numbers(version: String) = version.split('.').map { it.toIntOrNull() ?: return emptyList() }
+    private fun numbers(version: String): List<Int> = version.split('.').map { it.toIntOrNull() ?: return emptyList() }
     /** 4.5 and 4.5.0 are the same. */
     fun isNewer(version: String, than: String): Boolean {
         val a = numbers(version)
