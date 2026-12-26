@@ -129,17 +129,24 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
         Size("x", "X Distance", "0", 1.0, flips = true),
         Size("y", "Y Distance", "0", 1.0, flips = true),
         Size("angle", "Angle", "0", 15.0, "°", flips = true),
-        Size("opacity", "Opacity", "60", 10.0, "%")));
+        Size("opacity", "Opacity", "60", 10.0, "%"))),
+    Svg("svg", "SVG", "importsvg", listOf(flat("plane", "Plane", "Select a plane or flat face")), listOf(
+        Size("width", "Width", "100", 5.0),
+        Size("x", "X Distance", "0", 1.0, flips = true),
+        Size("y", "Y Distance", "0", 1.0, flips = true),
+        Size("angle", "Angle", "0", 15.0, "°", flips = true),
+        Choice("flip", "Flip", listOf("0" to "None", "1" to "Horizontal", "2" to "Vertical", "3" to "Both")),
+        Size("offset", "Offset", "0", 1.0, flips = true)));
 
     /** Has arrows in the view that change its sizes */
-    val pulls get() = this == Extrude || this == Move || this == Rectangular || this == OffsetPlane || this == Insert || this == Align || this == Canvas
+    val pulls get() = this == Extrude || this == Move || this == Rectangular || this == OffsetPlane || this == Insert || this == Align || this == Canvas || this == Svg
     /** Makes a plane or an axis, or lays a picture there; no body. */
     val constructs get() = this in OffsetPlane..Canvas
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } }
 }
 
-/** What is entered in the window of a command. [step] is the one that is edited, or -1 for a new one. [offered]: it takes the part that Native.offer() read, or the picture of Native.offerPicture(). */
+/** What is entered in the window of a command. [step] is the one that is edited, or -1 for a new one. [offered]: it takes the part that Native.offer() read, the picture of Native.offerPicture() or the drawing of Native.offerSvg(). */
 class Form(val kind: Kind, val step: Int = -1, val offered: Boolean = false) {
     val values = mutableStateMapOf<String, String>().apply { for (f in kind.fields) put(f.key, f.first) }
     /** Ids of the view or names, by role. */

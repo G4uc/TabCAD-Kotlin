@@ -21,7 +21,7 @@ struct Projection { int id = 0; Item edge; }; // the curve or point of the sketc
 struct Feature {
     int id = 0;
     std::string kind; // new body box sketch extrude revolve sweep loft shell fillet chamfer move thread mirror rectangular circular combine split
-                      // insert align
+                      // insert align svg
                       // offsetplane angleplane midplane tangentplane axis crossaxis normalaxis canvas
     std::map<std::string, std::string> values; // expressions and choices
     std::vector<Item> items;
@@ -48,7 +48,8 @@ struct Step {
     std::vector<gp_Ax1> pulls;                      // where the arrows to pull start, and their directions
     gp_Ax1 axis;                                    // construction axes
     double wide = 0, high = 0, alpha = 1;           // pictures: millimetres, and how much hides what is behind
-    bool isSketch() const { return feature->kind == "sketch"; }
+    bool isSketch() const { return feature->kind == "sketch" || isSvg(); }
+    bool isSvg() const { return feature->kind == "svg"; } // the file is in feature->sketch, and stays as it was read
     bool isPlane() const { return ends("plane"); }
     bool isAxis() const { return ends("axis"); }
     bool isCanvas() const { return feature->kind == "canvas"; }
@@ -73,6 +74,9 @@ struct Model {
     // A new name in every expression that uses the parameter
     void rename(const std::string& from, const std::string& to);
     bool mentions(const std::string& name) const;
+    // The flat faces that a step of the kind extrude, revolve ... starts from
+    std::string profiles(const Feature& f, const Body& body, size_t count, bool separate, std::vector<ProfileFace>& out) const;
+    std::string placeSvg(const Feature& f, const Body& body, size_t count, Step& out) const; // without its areas
 
 private:
     std::vector<double> numbers(const Feature& f) const;
@@ -83,7 +87,6 @@ private:
     using AxisOf = std::function<std::string(const char* role, gp_Ax1& axis)>;
     using Number = std::function<double(const char* key, double low, double high)>;
     std::string construct(const Feature& f, const Body& before, size_t count, const AxisOf& axisOf, const Number& number, const std::string& problem, Step& out) const;
-    std::string profiles(const Feature& f, const Body& body, size_t count, bool separate, std::vector<ProfileFace>& out) const;
 };
 
 gp_Ax3 facePlane(const gp_Pnt& on, const gp_Dir& up);

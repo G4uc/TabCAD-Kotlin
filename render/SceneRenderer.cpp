@@ -378,6 +378,7 @@ void SceneRenderer::setBodies(const std::vector<MeshBody>& bodies) {
 
 void SceneRenderer::setPreview(const Mesh* mesh) {
     m_preview = mesh;
+    m_previewThrough = mesh && mesh->through;
     m_previewBodies = mesh ? mesh->bodies : std::vector<MeshBody>();
     uploadFaces(m_previewFaces, mesh ? mesh->triangles : std::vector<TriVertex>());
     uploadLines(m_previewLines, mesh ? mesh->segments : std::vector<Segment>());
@@ -647,8 +648,10 @@ void SceneRenderer::draw(const Camera& cam, Vec2 px, float density, const Marks&
         const Vec3 color = style.dark ? Vec3{0.95f, 0.68f, 0.25f} : Vec3{0.80f, 0.48f, 0.05f};
         drawFlat(f, color, m_planeBuffer, {0, m_planeBuffer.count}, 0.14f);
         drawLines(whole(f), color, l.width * density, 0.001f, m_frameBuffer, {0, m_frameBuffer.count});
+        if (m_previewThrough) glDisable(GL_DEPTH_TEST);
         drawFlat(f, l.selected, m_previewPlanes, {0, m_previewPlanes.count}, 0.3f);
         drawLines(whole(f), l.selected, l.width * 1.4f * density, 0.0012f, m_previewFrames, {0, m_previewFrames.count});
+        if (m_previewThrough) glEnable(GL_DEPTH_TEST);
     }
     if (!origin) m_originSide = 0;
     else {

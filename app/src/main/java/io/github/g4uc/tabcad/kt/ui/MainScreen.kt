@@ -107,7 +107,12 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                     MeasuredLines(work)
                     Browser(work, Modifier.padding(8.dp))
                     NavigationBar(work, actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
-                    val notice = if (work.scene.holding) "Selecting several: ${work.scene.selection.lowercase()}" else work.scene.hint
+                    val tool = work.scene.sketch?.tool
+                    val notice = when {
+                        !work.scene.holding -> work.scene.hint
+                        tool in STRAIGHT -> "Steps of 45°"
+                        else -> "Selecting several: ${work.scene.selection.lowercase()}"
+                    }
                     if (notice.isNotEmpty()) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
                         Label(notice, Modifier.padding(12.dp, 8.dp), color = if (work.scene.holding) palette.accent else palette.text, bold = work.scene.holding)
                     }
@@ -279,7 +284,7 @@ private fun BoxScope.CubeAndCommand(work: Workspace, actions: Actions) {
     val place = remember { WindowPlace(settings) }
     val studio = work.studio
     val wide = LocalConfiguration.current.screenWidthDp >= 600 // not on a phone
-    val tall = wide && scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Insert || it == Kind.Rectangular } && !place.moved // it needs the whole height, so the cube goes beside it
+    val tall = wide && scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Insert || it == Kind.Rectangular || it == Kind.Svg } && !place.moved // it needs the whole height, so the cube goes beside it
     Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = if (tall) 302.dp else 8.dp).size(124.dp).pointerInput(Unit) {}) {
         ViewCube(scene, Modifier.align(Alignment.Center))
         IconButton("home", "Home view", scene::fit, size = 32.dp)
@@ -295,7 +300,6 @@ private fun BoxScope.CubeAndCommand(work: Workspace, actions: Actions) {
 
 @Composable
 private fun NavigationBar(work: Workspace, actions: Actions, modifier: Modifier) {
-    val penMode = actions.settings.penMode
     val scene = work.scene
     Panel(modifier) {
         Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
@@ -304,7 +308,7 @@ private fun NavigationBar(work: Workspace, actions: Actions, modifier: Modifier)
             IconButton("minus", "Zoom out", { scene.zoom(1 / 1.3f) })
             IconButton("grid", "Grid", scene::toggleGrid, enabled = work.studio == null, lit = scene.gridVisible)
             IconButton("section", "Section view", { Command.Section.run(work, actions) }, enabled = Command.Section.enabled(work), lit = work.current?.section != null)
-            if (!penMode) IconButton("wheel", "Commands", scene::openMenu)
+            if (actions.settings.menuButton) IconButton("wheel", "Commands", scene::openMenu)
         }
     }
 }
@@ -330,3 +334,6 @@ private fun Questions(work: Workspace, actions: Actions) {
     }
     work.problem?.let { MessageBox(it, { work.problem = null }) { DialogButton("OK", { work.problem = null }, primary = true) } }
 }
+
+/** A resting finger keeps the next point of these in steps of 45° from the one before. */
+private val STRAIGHT = listOf(Command.Line, Command.Centerline, Command.Rectangle, Command.Arc, Command.Polygon, Command.Ellipse, Command.Spline, Command.Slot).map { it.tool }

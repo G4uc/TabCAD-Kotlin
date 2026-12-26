@@ -205,8 +205,9 @@ public:
 private:
     static Box tight(const Sketch& s, const SketchCurve& c) { // boxOf() is a little larger
         const double end = c.kind == CurveKind::Line ? 1 : sweep(s, c);
-        Box b{along(s, c, 0), along(s, c, 0)};
-        for (int i = 1; i <= 200; ++i) { const Dot p = along(s, c, end * i / 200); b = {{std::min(b.low.x, p.x), std::min(b.low.y, p.y)}, {std::max(b.high.x, p.x), std::max(b.high.y, p.y)}}; }
+        const Track track(s, c);
+        Box b{track.at(0), track.at(0)};
+        for (int i = 1; i <= 200; ++i) { const Dot p = track.at(end * i / 200); b = {{std::min(b.low.x, p.x), std::min(b.low.y, p.y)}, {std::max(b.high.x, p.x), std::max(b.high.y, p.y)}}; }
         return b;
     }
     bool shown(const Tag& t) const {
@@ -459,22 +460,27 @@ std::string readSvg(const std::string& file, SvgDrawing& out) {
     return {};
 }
 
-std::vector<int> addSvg(Sketch& s, const SvgDrawing& svg, Dot at, double scale) {
+std::vector<int> addSvg(Sketch& s, const Sketch& svg, const SvgPlace& place) {
+    const double x = std::cos(place.angle * kPi / 180) * place.scale, y = std::sin(place.angle * kPi / 180) * place.scale;
+    const bool other = place.aside != place.over; // arcs run the other way round
     std::map<int, int> known;
     std::vector<int> made;
     const auto spot = [&](int id) {
         if (!id) return 0;
         int& to = known[id];
-        if (!to) to = s.addPoint(at + svg.sketch.at(id) * scale);
+        if (!to) {
+            const Dot p = svg.at(id), q{place.aside ? -p.x : p.x, place.over ? -p.y : p.y};
+            to = s.addPoint(place.at + Dot{q.x * x - q.y * y, q.x * y + q.y * x});
+        }
         return to;
     };
-    for (const auto& c : svg.sketch.curves) {
-        const int m = spot(c.c), a = spot(c.a), b = spot(c.b);
+    for (const auto& c : svg.curves) {
+        const int m = spot(c.c), a = spot(other && c.kind != CurveKind::Line ? c.b : c.a), b = spot(other && c.kind != CurveKind::Line ? c.a : c.b);
         std::vector<int> through;
         for (int id : c.through) through.push_back(spot(id));
         switch (c.kind) {
         case CurveKind::Line: made.push_back(s.addLine(a, b)); break;
-        case CurveKind::Circle: made.push_back(s.addCircle(m, c.r * scale)); break;
+        case CurveKind::Circle: made.push_back(s.addCircle(m, c.r * place.scale)); break;
         case CurveKind::Arc: made.push_back(s.addArc(m, a, b)); break;
         case CurveKind::Ellipse: made.push_back(s.addEllipse(m, through[0], through[1], a, b)); break;
         case CurveKind::Spline: made.push_back(s.addSpline(through)); break;

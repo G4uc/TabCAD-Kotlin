@@ -57,12 +57,13 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
     Mirror("Mirror", "mirror", Where.Sketch, tool = 10),
     Dimension("Dimension", "dimension", Where.Sketch, tool = 11),
     Freehand("Freehand", "freehand", Where.Sketch, tool = 13),
+    /** Only a switch in the window of [Line]; it stands in no toolbar or list. */
     Centerline("Centerline", "centerline", Where.Sketch, tool = 14),
     Text("Text", "text", Where.Sketch, tool = 15),
     Ellipse("Ellipse", "ellipse", Where.Sketch, tool = 16),
     Spline("Spline", "spline", Where.Sketch, tool = 17),
     Offset("Offset", "offset", Where.Sketch, tool = 18),
-    ImportSvg("Import SVG", "importsvg", Where.Sketch, tool = 19),
+    ImportSvg("Import SVG", "importsvg", Where.Both),
     Project("Project", "project", Where.Sketch),
     Coincident("Coincident", "coincident", Where.Sketch, rule = 0),
     Horizontal("Horizontal", "horizontal", Where.Sketch, rule = 2),
@@ -108,7 +109,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
             Fillet, Chamfer, Shell, Move, Thread, RectangularPattern, CircularPattern, MirrorBody, SplitBody, TangentPlane, Align -> part.canEdit && part.hasBody
             OffsetPlane, AnglePlane, Midplane, CrossAxis, NormalAxis, AxisAlong, InsertPart -> part.canEdit
             Extrude, Revolve, Sweep, Loft -> part.canEdit && (part.hasBody || part.areas > 0)
-            Sketch, Parameters, Save, Picture -> part.canEdit
+            Sketch, Parameters, Save, ImportSvg, Picture -> part.canEdit
             Drawing -> part.canEdit && part.hasBody
             Measure -> !part.busy && !part.isMesh && (part.hasBody || part.areas > 0)
             Print, Render -> !part.busy && part.hasBody
@@ -128,7 +129,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
         val s = work.scene.sketch ?: return if (this == Section) work.current?.section != null else if (this == Measure) work.measuring else kind != null && work.form?.kind == kind
         return when {
             work.scene.projecting -> this == Project
-            tool >= 0 -> s.tool == tool
+            tool >= 0 -> s.tool == tool || this == Line && s.tool == Centerline.tool
             rule >= 0 -> s.tool == CONSTRAIN && s.rule == rule
             else -> this == Construction && s.construction
         }
@@ -164,7 +165,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
             Delete -> scene.sketchDo(Native.SKETCH_DELETE)
             LookAt -> scene.lookAtSketch()
             Finish -> work.finishSketch()
-            ImportSvg -> if (work.current?.picture?.outlines != null) work.placePicture() else actions.pickSvg()
+            ImportSvg -> actions.pickSvg()
             else -> when {
                 kind != null -> work.start(kind)
                 rule >= 0 -> scene.constrain(rule)?.let { work.current?.say(it) }

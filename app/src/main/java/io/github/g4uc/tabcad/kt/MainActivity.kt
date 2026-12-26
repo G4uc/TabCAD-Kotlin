@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity(), Actions {
         super.onCreate(savedInstanceState)
         savedInstanceState?.let { output = Output.entries[it.getInt("output")]; quality = it.getInt("quality"); if (it.getBoolean("inserts")) inserting = FileWindow(null, inserts = true, step = it.getInt("step")) }
         window.isNavigationBarContrastEnforced = false
-        view = SceneView(this, work.scene)
+        view = SceneView(this, work.scene, settings)
         val controls = ComposeView(this).apply {
             setContent {
                 val system = isSystemInDarkTheme()
@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity(), Actions {
             }
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) // else nobody tells how high the keyboard is
-        val root = RootView(this, work.scene)
+        val root = RootView(this, work.scene, settings)
         root.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(controls, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.setOnApplyWindowInsetsListener { _, insets -> // the 3D view fills the space between the bars
@@ -197,6 +197,8 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     // ---- keyboard ----------------------------------------------------------------
+
+    override fun dispatchKeyEvent(event: KeyEvent) = view.penKey(event) || super.dispatchKeyEvent(event)
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val part = work.current ?: return super.onKeyDown(keyCode, event)

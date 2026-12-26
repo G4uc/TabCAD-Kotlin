@@ -2,7 +2,9 @@ package io.github.g4uc.tabcad.kt
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +29,23 @@ class Settings(context: Context) {
     var autosave by saved(store.getInt("autosave", 0)) { putInt("autosave", it) }
     /** Off: there is no pen, so its button must not be needed for anything. */
     var penMode by saved(store.getBoolean("penMode", hasPen())) { putBoolean("penMode", it) }
+    /** The pen that was used last, null = none yet */
+    var pen by saved(Pen.read(store.getString("pen", null))) { putString("pen", it?.text) }; private set
+    private var penDevice = -1
+    private var penMaker = ""
+    /** Every event of a pen comes here, so that the app knows what this one can do. */
+    fun penUsed(e: MotionEvent, index: Int) {
+        if (e.deviceId != penDevice) { penDevice = e.deviceId; penMaker = Pen.makerOf(e.device) }
+        val known = pen?.takeIf { it.maker == penMaker }
+        val now = (known ?: Pen(penMaker)).after(e, index)
+        if (now === known) return
+        pen = now
+        trace("pen is ${now.about}")
+        if (!penMode && !store.contains("penMode")) penMode = true // nobody has chosen yet, and there is a pen
+    }
+    fun penHasButton() { pen?.takeIf { !it.button }?.let { pen = it.copy(button = true) } }
+    /** Without a button on the pen the menu needs one on the screen. */
+    val menuButton get() = !penMode || pen?.hasButton != true && !Build.MANUFACTURER.equals("samsung", true)
     /** Which hand has the pen: a finger of the other one is held on the screen to select several. */
     var leftHanded by saved(store.getBoolean("leftHanded", false)) { putBoolean("leftHanded", it) }
     /** How far the window of a command was moved from its place at the right, in dp */

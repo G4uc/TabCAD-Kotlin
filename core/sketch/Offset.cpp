@@ -166,6 +166,8 @@ std::string Sketch::offset(const std::vector<int>& ids, double d, const std::str
             slope = unit(x - k.a) * (l.forward ? -1 : 1);
             return (size(x - k.a) - k.r) * (l.forward ? -1 : 1) - d;
         };
+        // Where a place beside a bent curve belongs; at an open end that is its end, however far away the copy is
+        const auto foot = [&](size_t i, bool start, Dot x) { return !closed && i == (start ? 0 : n - 1) ? legs[i].t(start) : legs[i].track.bent->nearest(x); };
         struct Place { Dot from, to; bool gone = false, round = false; }; // `round`: an arc leads to it from the one before
         std::vector<Place> at(n);
         for (size_t i = 0; i < n; ++i) at[i].gone = !isBent(*legs[i].c) && legs[i].c->kind != CurveKind::Line && grown(legs[i]) < 1e-3;
@@ -208,7 +210,7 @@ std::string Sketch::offset(const std::vector<int>& ids, double d, const std::str
                 const Leg& l = legs[i];
                 bool runs;
                 if (l.c->kind == CurveKind::Line) runs = dot(at[i].to - at[i].from, l.way(0)) > 1e-6;
-                else if (isBent(*l.c)) { const double a = l.track.bent->nearest(at[i].from), b = l.track.bent->nearest(at[i].to); runs = l.forward ? b > a + 1e-3 : a > b + 1e-3; }
+                else if (isBent(*l.c)) { const double a = foot(i, true, at[i].from), b = foot(i, false, at[i].to); runs = l.forward ? b > a + 1e-3 : a > b + 1e-3; }
                 else {
                     const Dot a = at[i].from - l.track.a, b = at[i].to - l.track.a;
                     double w = std::atan2(cross(a, b), dot(a, b)) * 180 / kPi * (l.forward ? 1 : -1);
@@ -243,7 +245,7 @@ std::string Sketch::offset(const std::vector<int>& ids, double d, const std::str
             else {
                 held = false;
                 const Bent& b = *l.track.bent;
-                const double t0 = b.nearest(next.at(from)), t1 = b.nearest(next.at(to));
+                const double t0 = foot(i, l.forward, next.at(from)), t1 = foot(i, !l.forward, next.at(to));
                 const auto reach = [&](double t, int p) { // beyond its end a curve goes straight on
                     const Dot e = b.at(t) + left(l.way(t)) * d;
                     if (size(e - next.at(p)) < 1e-5) return p;

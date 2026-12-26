@@ -1,4 +1,5 @@
 #include "Model.h"
+#include "core/sketch/Svg.h"
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
@@ -160,6 +161,27 @@ std::string Model::locate(const Feature& f, const Body& body, size_t count, Step
     return {};
 }
 
+std::string Model::placeSvg(const Feature& f, const Body& body, size_t count, Step& out) const {
+    if (const auto e = locate(f, body, count, out); !e.empty()) return e;
+    std::string problem;
+    const auto number = [&](const char* key, const char* name, double low, double high, const char* first) {
+        const Value v = parameters.value(f.value(key, first));
+        if (!problem.empty()) return v.number;
+        if (!v.ok()) problem = v.error;
+        else if (v.number < low || v.number > high) problem = format("The %s can be from %g to %g.", name, low, high);
+        return v.number;
+    };
+    const double size = std::strtod(f.value("size").c_str(), nullptr), wide = number("width", "width", 0.01, kMaxSize, "0"), x = number("x", "X distance", -kMaxSize, kMaxSize, "0"), y = number("y", "Y distance", -kMaxSize, kMaxSize, "0"), angle = number("angle", "angle", -360, 360, "0");
+    if (!problem.empty()) return problem;
+    if (!(size > 0) || f.sketch.curves.empty()) return "The SVG is missing.";
+    Sketch s;
+    const std::string flip = f.value("flip", "0");
+    addSvg(s, f.sketch, {{x, y}, wide / size, angle, flip == "1" || flip == "3", flip == "2" || flip == "3"});
+    out.pulls = {gp_Ax1(out.plane.Location(), out.plane.XDirection()), gp_Ax1(out.plane.Location(), out.plane.YDirection())};
+    out.sketch = std::make_shared<const Sketch>(std::move(s));
+    return {};
+}
+
 const Step* Model::construction(const std::string& name, size_t count) const {
     const int at = find(std::atoi(name.c_str() + 2));
     if (at < 0 || size_t(at) >= count) return nullptr;
@@ -249,12 +271,13 @@ std::string Model::label(const Feature& f, size_t count, const std::map<std::str
     if (f.kind == "box") return format("Box %g x %g x %g mm", number("length"), number("width"), number("height"));
     if (f.kind == "sketch") {
         int k = 1;
-        for (size_t i = 0; i < std::min(count, steps.size()); ++i) k += steps[i]->isSketch();
+        for (size_t i = 0; i < std::min(count, steps.size()); ++i) k += steps[i]->feature->kind == "sketch";
         return "Sketch " + std::to_string(k);
     }
     if (f.kind == "extrude") return f.value("extent") == "all" ? "Extrude through all" : format("Extrude %g mm", number("distance"));
     if (f.kind == "revolve") return format("Revolve %g deg", number("angle"));
     if (f.kind == "insert") return f.value("name", "Part");
+    if (f.kind == "svg") return f.value("name", "SVG");
     if (f.kind == "align") return "Align";
     if (f.kind == "sweep") return "Sweep";
     if (f.kind == "move") return f.value("copy") == "1" ? "Copy" : "Move";
@@ -490,6 +513,11 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         }
         if (out.isConstruction()) {
             if (const auto why = construct(f, before, count, axisOf, number, problem, out); !why.empty()) return stop(why);
+            return {before, {}};
+        }
+        if (f.kind == "svg") {
+            if (const auto e = placeSvg(f, before, count, out); !e.empty()) return stop(e);
+            out.regions = std::make_shared<const std::vector<Region>>(findRegions(*out.sketch));
             return {before, {}};
         }
         if (f.kind == "sketch") {

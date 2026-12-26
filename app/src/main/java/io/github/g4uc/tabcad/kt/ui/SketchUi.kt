@@ -111,29 +111,30 @@ fun SketchPalette(work: Workspace, actions: Actions, modifier: Modifier) {
     val shape = SHAPES[sketch.tool]
     val writing = sketch.tool == Command.Text.tool || sketch.text != 0
     Panel(modifier.width(224.dp)) {
-        Heading(if (writing) "TEXT" else if (shape != null) shape.name.uppercase() else "SKETCH PALETTE")
+        val command = if (scene.projecting) Command.Project else if (sketch.tool == Command.CONSTRAIN) Command.entries.firstOrNull { it.rule == sketch.rule } else Command.entries.firstOrNull { it.tool == sketch.tool && it != Command.Select }
+        val edits = !writing && shape == null && command != null && command != Command.Freehand // works on what is there
+        Heading(if (writing) "TEXT" else shape?.name?.uppercase() ?: command?.title?.uppercase() ?: "SKETCH PALETTE")
         Column(Modifier.verticalScroll(rememberScrollState())) {
         if (writing) TextOptions(work, actions, sketch.text)
         else if (shape != null) key(sketch.tool, work.sketch) { ShapeOptions(work, shape, sketch) }
-        if (sketch.tool == Command.Spline.tool) DialogButton("End Spline", { scene.sketchDo(Native.SKETCH_SIZES_DONE) }, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp).fillMaxWidth(), enabled = sketch.placed > 1)
-        if (sketch.tool == Command.ImportSvg.tool) {
-            Label(scene.svg, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp), 12, LocalPalette.current.dim, lines = 3)
-            if (work.current?.picture?.outlines != null) DialogButton("Prepared Picture", work::placePicture, Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp).fillMaxWidth())
-            DialogButton("Other File…", actions::pickSvg, Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp).fillMaxWidth())
+        if (sketch.tool == Command.Mirror.tool) MirrorOptions(scene, sketch)
+        else if (edits) Label(scene.hint, Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp), 12, LocalPalette.current.dim, lines = 4)
+        if (sketch.tool == Command.Corner.tool) Option(CORNER, radius, { focus.clearFocus() }) { t ->
+            radius = t
+            Form.number(t)?.takeIf { it > 0 }?.let { scene.sketchDo(Native.SKETCH_RADIUS, it) }
         }
+        if (edits && sketch.tool != Command.Mirror.tool) DialogButton("Done", { focus.clearFocus(); scene.useTool(Command.Select.tool) }, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp).fillMaxWidth(), primary = true)
+        if (sketch.tool == Command.Spline.tool) DialogButton("End Spline", { scene.sketchDo(Native.SKETCH_SIZES_DONE) }, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp).fillMaxWidth(), enabled = sketch.placed > 1)
         if (sketch.tool == Command.Line.tool || sketch.tool == Command.Centerline.tool) Toggle("Centerline", sketch.tool == Command.Centerline.tool) {
             scene.useTool(if (sketch.tool == Command.Centerline.tool) Command.Line.tool else Command.Centerline.tool)
         }
-        if (!writing) Toggle("Construction", sketch.construction) { scene.sketchDo(Native.SKETCH_CONSTRUCTION) }
+        if (sketch.tool == Command.Select.tool && !writing && !scene.projecting && sketch.centred > 0) Toggle("Centerline", sketch.centred == 2) { scene.useTool(Command.Centerline.tool) } // of the selected lines
+        if (!writing && !edits) Toggle("Construction", sketch.construction) { scene.sketchDo(Native.SKETCH_CONSTRUCTION) }
         Toggle("Snap to grid", snaps) { snaps = !snaps; scene.sketchDo(Native.SKETCH_GRID, if (snaps) 1.0 else 0.0) }
         if (work.current?.hasBody == true) Toggle("Show bodies", scene.bodiesInSketch) { scene.showBodies(!scene.bodiesInSketch) }
         if (sketch.tool == Command.Polygon.tool) Option(SIDES, sides, { focus.clearFocus() }) { t ->
             sides = t
             Form.number(t)?.takeIf { it in 3.0..64.0 }?.let { scene.sketchDo(Native.SKETCH_SIDES, it) }
-        }
-        if (sketch.tool == Command.Corner.tool) Option(CORNER, radius, { focus.clearFocus() }) { t ->
-            radius = t
-            Form.number(t)?.takeIf { it > 0 }?.let { scene.sketchDo(Native.SKETCH_RADIUS, it) }
         }
         if (sketch.tool == Command.Freehand.tool) {
             fun setPen() {
@@ -175,11 +176,30 @@ fun SketchPalette(work: Workspace, actions: Actions, modifier: Modifier) {
     }
 }
 
+/** What is mirrored, and over which line. A tap on a field makes the next taps go there. */
+@Composable
+private fun MirrorOptions(scene: Scene3D, sketch: SketchState) {
+    val c = LocalPalette.current
+    for (line in listOf(false, true)) {
+        val active = sketch.picksAxis == line
+        val text = if (line) if (sketch.axis != 0) "1 line" else "Tap a line" else if (sketch.selected > 0) "${sketch.selected} selected" else "Tap curves"
+        Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label(if (line) "Mirror Line" else "Objects", Modifier.width(76.dp))
+            Pressable({ scene.sketchDo(Native.SKETCH_PICK_AXIS, if (line) 1.0 else 0.0) }, Modifier.weight(1f).height(34.dp), idle = if (if (line) sketch.axis == 0 else sketch.selected == 0) c.raised else c.hover,
+                border = if (active) c.accent else c.line, hint = "${if (line) "Mirror Line" else "Objects"}: $text") { Label(text, Modifier.padding(horizontal = 8.dp)) }
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(8.dp, Alignment.End)) {
+        DialogButton("OK", { scene.sketchDo(Native.SKETCH_MIRROR) }, primary = true, enabled = sketch.axis != 0 && sketch.selected > 0)
+        DialogButton("Cancel", { scene.useTool(Command.Select.tool) })
+    }
+}
+
 /** What can be chosen while a shape is drawn. The order of [ways] and the meaning of [sizes] are the ones of SketchEditor::setWay() in C++. */
 private class Shape(val name: String, val ways: List<Pair<String, String>>, val sizes: (way: Int) -> List<String>)
 private val SHAPES = mapOf(
     Command.Line.tool to Shape("Line", emptyList()) { listOf("Length", "Angle") },
-    Command.Centerline.tool to Shape("Centerline", emptyList()) { listOf("Length", "Angle") },
+    Command.Centerline.tool to Shape("Line", emptyList()) { listOf("Length", "Angle") },
     Command.Rectangle.tool to Shape("Rectangle", listOf("2 Points" to "rectangle", "Center" to "rectanglemiddle", "3 Points" to "rectangleturned")) { listOf("Width", "Height") },
     Command.Circle.tool to Shape("Circle", listOf("Center" to "circle", "2 Points" to "circle2", "3 Points" to "circle3")) { if (it == 2) emptyList() else listOf("Diameter") },
     Command.Arc.tool to Shape("Arc", listOf("3 Points" to "arc", "Center" to "arcmiddle")) { if (it == 1) listOf("Radius", "Angle") else listOf("Radius") },
@@ -188,7 +208,6 @@ private val SHAPES = mapOf(
     Command.Ellipse.tool to Shape("Ellipse", emptyList()) { listOf("Radius 1", "Radius 2") },
     Command.Spline.tool to Shape("Spline", emptyList()) { emptyList() },
     Command.Offset.tool to Shape("Offset", listOf("Chain" to "offset", "One curve" to "offsetone")) { listOf("Distance") },
-    Command.ImportSvg.tool to Shape("SVG", emptyList()) { listOf("Width") },
 )
 
 @Composable
@@ -197,10 +216,12 @@ private fun ShapeOptions(work: Workspace, shape: Shape, sketch: SketchState) {
     val scene = work.scene
     val focus = LocalFocusManager.current
     val way = if (shape.ways.isEmpty()) 0 else work.ways[sketch.tool] ?: 0
-    val fields = shape.sizes(way)
+    val offset = sketch.tool == Command.Offset.tool
+    val fields = if (offset && work.copies == 1) listOf("Distance", "Distance 2") else shape.sizes(way)
     var typed by remember(way) { mutableStateOf(List(2) { "" }) }
     var error by remember(way) { mutableStateOf<String?>(null) }
     fun type(i: Int, text: String) { typed = typed.mapIndexed { k, t -> if (k == i) text else t }; error = scene.setSizes(typed[0], typed[1]) }
+    LaunchedEffect(work.copies) { if (offset) { scene.sketchDo(Native.SKETCH_COPIES, work.copies.toDouble()); if (work.copies != 1 && typed[1].isNotEmpty()) type(1, "") } }
     LaunchedEffect(way) { scene.sketchDo(Native.SKETCH_WAY, way.toDouble()); scene.setSizes(typed[0], typed[1]) }
     LaunchedEffect(sketch.version) { if (shape.ways.isEmpty() && fields.getOrNull(1) == "Angle") { typed = List(2) { "" }; scene.setSizes("", "") } } // each line has its own length
     if (shape.ways.isNotEmpty()) Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)) {
@@ -208,6 +229,11 @@ private fun ShapeOptions(work: Workspace, shape: Shape, sketch: SketchState) {
             Pressable({ focus.clearFocus(); work.ways[sketch.tool] = i }, Modifier.weight(1f).height(52.dp), lit = way == i, hint = "${shape.name} $name", border = if (way == i) c.accent else Color.Transparent) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) { Glyph(glyph, c.text, c.accent, 24.dp); Label(name, size = 11) }
             }
+        }
+    }
+    if (offset) Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)) {
+        listOf("One Side", "Both Sides", "Symmetric").forEachIndexed { i, name ->
+            Pressable({ focus.clearFocus(); work.copies = i }, Modifier.weight(1f).height(34.dp), lit = work.copies == i, hint = "Offset $name", border = if (work.copies == i) c.accent else Color.Transparent) { Label(name, size = 11) }
         }
     }
     fields.forEachIndexed { i, name ->
@@ -219,7 +245,7 @@ private fun ShapeOptions(work: Workspace, shape: Shape, sketch: SketchState) {
         }
     }
     error?.let { Label(it, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp), 12, c.warning, lines = 3) }
-    if (fields.isNotEmpty()) Label(if (sketch.tool == Command.ImportSvg.tool) "Empty: as large as in the file" else "Empty: as you draw it", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp), 11, c.dim)
+    if (fields.isNotEmpty()) Label("Empty: as you draw it", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp), 11, c.dim)
     Spacer(Modifier.padding(vertical = 4.dp).height(1.dp).fillMaxWidth().background(c.line))
 }
 

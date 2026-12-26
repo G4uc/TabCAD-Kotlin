@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.opengl.GLSurfaceView
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.widget.FrameLayout
+import androidx.compose.ui.geometry.Offset
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
@@ -19,7 +21,7 @@ fun Resources.scaledDensity() = displayMetrics.density * (configuration.smallest
 
 /** The 3D view. Draws only when something changed. */
 @SuppressLint("ViewConstructor")
-class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(context) {
+class SceneView(context: Context, private val scene: Scene3D, private val settings: Settings) : GLSurfaceView(context) {
     private val density get() = resources.scaledDensity()
     private val pickQueued = AtomicBoolean()
     private val points = FloatArray(20)
@@ -93,8 +95,7 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
         MotionEvent.TOOL_TYPE_MOUSE -> 3
         else -> 0
     }
-    private fun button(e: MotionEvent) = e.buttonState and
-        (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY or MotionEvent.BUTTON_SECONDARY) != 0
+    private fun button(e: MotionEvent, tool: Int) = if (tool == 1 || tool == 2) Pen.isPressed(e) else e.buttonState and MotionEvent.BUTTON_SECONDARY != 0
 
     @SuppressLint("ClickableViewAccessibility") // the buttons around the view do the same
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -107,35 +108,82 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
             masked == MotionEvent.ACTION_MOVE -> 1
             else -> return true
         }
+        if (action == 0) scene.touched()
+        val pen = Pen.indexIn(e)
+        if (pen < 0 || (0 until e.pointerCount).all { Pen.isPen(e.getToolType(it)) }) send(e, action, leaving, tool(e, e.actionIndex)) { true }
+        else { // the pen and fingers in one event: each gets its own part
+            val all = masked == MotionEvent.ACTION_MOVE || masked == MotionEvent.ACTION_CANCEL
+            val byPen = Pen.isPen(e.getToolType(e.actionIndex))
+            if (all || !byPen) send(e, action, leaving, 0) { !Pen.isPen(e.getToolType(it)) }
+            if (all || byPen) send(e, action, leaving, tool(e, pen)) { it == pen }
+        }
+        return true
+    }
+
+    private fun send(e: MotionEvent, action: Int, leaving: Boolean, tool: Int, mine: (Int) -> Boolean) {
         var count = 0
         var contact = 0f
+        var first = -1
         for (i in 0 until e.pointerCount) {
+            if (!mine(i)) continue
+            if (first < 0) first = i
             contact = maxOf(contact, e.getTouchMajor(i) / density)
             if (leaving && i == e.actionIndex || count == 10) continue
             points[count * 2] = e.getX(i) / density
             points[count * 2 + 1] = e.getY(i) / density
             ++count
         }
-        val tool = tool(e, e.actionIndex)
+        val byKey = keyPressed && (tool == 1 || tool == 2) && action == 1
+        if (byKey) keyPressed = false
+        val button = button(e, tool) || byKey
         val adds = e.metaState and (KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) != 0
-        if (action == 0) scene.touched()
+        if (tool == 1 || tool == 2) { penTouches = action < 2; penAt = null }
+        // The other end of the pen erases what it drew
+        if (tool == 2 && action == 0 && scene.rubber == 0.0 && scene.sketch?.tool == Command.Freehand.tool) { turned = true; Native.sketchDo(scene.handle, Native.SKETCH_ERASER, RUBBER) }
         // A hand draws smoother with every point the pen has sent since the last frame
-        if (action == 1 && e.pointerCount == 1 && scene.sketch?.tool == Command.Freehand.tool) for (h in 0 until e.historySize) {
-            past[0] = e.getHistoricalX(h) / density
-            past[1] = e.getHistoricalY(h) / density
-            Native.viewTouch(scene.handle, action, tool, past, 1, button(e), adds, contact, e.getHistoricalEventTime(h))
+        if (action == 1 && count == 1 && scene.sketch?.tool == Command.Freehand.tool) for (h in 0 until e.historySize) {
+            past[0] = e.getHistoricalX(first, h) / density
+            past[1] = e.getHistoricalY(first, h) / density
+            Native.viewTouch(scene.handle, action, tool, past, 1, button, adds, contact, e.getHistoricalEventTime(h))
         }
-        scene.perform(Native.viewTouch(scene.handle, action, tool, points, count, button(e), adds, contact, e.eventTime))
-        describePen(e, tool, if (action >= 2) "up" else "down")
-        return true
+        scene.perform(Native.viewTouch(scene.handle, action, tool, points, count, button, adds, contact, e.eventTime))
+        if (turned && action >= 2) { turned = false; Native.sketchDo(scene.handle, Native.SKETCH_ERASER, scene.rubber) }
+        if (first >= 0) describePen(e, first, tool, if (action >= 2) "up" else "down")
     }
 
     override fun onHoverEvent(e: MotionEvent): Boolean {
         if (scene.covered) return true
         val tool = tool(e, 0)
         val near = e.actionMasked != MotionEvent.ACTION_HOVER_EXIT
-        scene.perform(Native.viewHover(scene.handle, tool, e.x / density, e.y / density, near, button(e), e.eventTime))
-        describePen(e, tool, if (near) "hover" else "away")
+        if (tool == 1 || tool == 2) penAt = if (near) Offset(e.x / density, e.y / density) else null
+        // Without a focused view Android takes the first page key for itself, to leave the touch mode
+        if (penAt != null && settings.pen?.sendsPageKeys == true && rootView.findFocus() == null) { isFocusableInTouchMode = true; defaultFocusHighlightEnabled = false; requestFocus() }
+        scene.perform(Native.viewHover(scene.handle, tool, e.x / density, e.y / density, near, button(e, tool), e.eventTime))
+        describePen(e, 0, tool, if (near) "hover" else "away")
+        return true
+    }
+
+    // Some pens send their button as a key: those of Xiaomi, and with Android 14 those that are connected by Bluetooth.
+    private var penAt: Offset? = null // dp, while it hovers here
+    private var penTouches = false
+    private var keyPressed = false // for the next event of the pen that touches
+    private var turned = false
+    private var buttonAt = 0L // when the screen itself told of the button
+    /** Whether the key is the button of the pen, which then opens the menu like any other one. */
+    fun penKey(e: KeyEvent): Boolean {
+        val own = e.keyCode in KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY..KeyEvent.KEYCODE_STYLUS_BUTTON_TERTIARY
+        val page = (e.keyCode == KeyEvent.KEYCODE_PAGE_UP || e.keyCode == KeyEvent.KEYCODE_PAGE_DOWN) && settings.pen?.sendsPageKeys == true && (penAt != null || penTouches)
+        if (!own && !page) return false
+        if (e.action != KeyEvent.ACTION_DOWN || e.repeatCount > 0) return true
+        settings.penHasButton()
+        val time = SystemClock.uptimeMillis()
+        postDelayed({ // most screens tell of the same press, too
+            val at = penAt
+            if (time - buttonAt < 300) return@postDelayed
+            trace("pen key")
+            if (penTouches) keyPressed = true
+            else if (at != null && !scene.covered) for (down in listOf(true, false)) scene.perform(Native.viewHover(scene.handle, 1, at.x, at.y, true, down, SystemClock.uptimeMillis()))
+        }, 60)
         return true
     }
 
@@ -145,24 +193,29 @@ class SceneView(context: Context, private val scene: Scene3D) : GLSurfaceView(co
         return true
     }
 
-    private fun describePen(e: MotionEvent, tool: Int, what: String) {
+    private fun describePen(e: MotionEvent, i: Int, tool: Int, what: String) {
         if (tool != 1 && tool != 2) return
+        val button = button(e, tool)
+        if (button) buttonAt = SystemClock.uptimeMillis()
         val name = if (tool == 2) "Eraser" else "Pen"
-        val tilt = Math.toDegrees(e.getAxisValue(MotionEvent.AXIS_TILT).toDouble()).toInt()
+        val tilt = Math.toDegrees(e.getAxisValue(MotionEvent.AXIS_TILT, i).toDouble()).toInt()
         scene.penInfo = if (what == "away" || what == "up") "" else
-            "$name $what  pressure ${(e.pressure * 100).toInt()}%  tilt $tilt°" + if (button(e)) "  button" else ""
-        trace("pen $what button ${button(e)}")
+            "$name $what  pressure ${(e.getPressure(i) * 100).toInt()}%  tilt $tilt°" + if (button) "  button" else ""
+        trace("${name.lowercase()} $what button $button")
     }
 }
 
 private const val STILL_MS = 150L
+private const val RUBBER = 5.0 // mm
 
 /** Holds the 3D view with the controls above it, and sees every pen event first. */
 @SuppressLint("ViewConstructor")
-class RootView(context: Context, private val scene: Scene3D) : FrameLayout(context) {
+class RootView(context: Context, private val scene: Scene3D, private val settings: Settings) : FrameLayout(context) {
     private fun notice(e: MotionEvent) {
-        val type = e.getToolType(0)
-        if (type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER) Native.viewPenSeen(scene.handle, e.eventTime)
+        val i = Pen.indexIn(e)
+        if (i < 0) return
+        settings.penUsed(e, i)
+        Native.viewPenSeen(scene.handle, e.eventTime)
     }
 
     override fun dispatchHoverEvent(e: MotionEvent): Boolean { notice(e); return super.dispatchHoverEvent(e) }

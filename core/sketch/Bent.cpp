@@ -117,6 +117,22 @@ Dot Bent::bend(double t) const {
     const Span& s = span(t, u, k);
     return (s.a[2] * 2 + s.a[3] * (6 * u)) * (s.h / kSpan * s.h / kSpan);
 }
+void Bent::places(double from, double to, double tolerance, std::vector<double>& t) const { // a way is off by h^2 / 8 of the second derivative
+    if (round()) {
+        const int n = std::clamp(int(std::ceil((to - from) * kPi / 180 * std::sqrt(size(m_u) / (8 * tolerance)))), 2 + int((to - from) / 30), 2 + int((to - from) / 2));
+        for (int i = 1; i <= n; ++i) t.push_back(from + (to - from) * i / n);
+        return;
+    }
+    for (double a = from; a < to - 1e-9;) { // over no point of the spline
+        const double b = std::min(to, (std::floor(a / kSpan + 1e-9) + 1) * kSpan);
+        double u, k;
+        const Span& s = span((a + b) / 2, u, k);
+        const double most = std::max(size(s.a[2] * 2), size(s.a[2] * 2 + s.a[3] * (6 * s.h)));
+        const int n = std::clamp(int(std::ceil((b - a) / kSpan * s.h * std::sqrt(most / (8 * tolerance)))), 1, 40);
+        for (int i = 1; i <= n; ++i) t.push_back(a + (b - a) * i / n);
+        a = b;
+    }
+}
 double Bent::angleOf(Dot p) const {
     const double k = cross(m_u, m_v);
     return std::atan2(cross(m_u, p - m_c) / k, cross(p - m_c, m_v) / k) * 180 / kPi;
@@ -287,6 +303,22 @@ Dot Track::at(double t) const {
     if (kind == CurveKind::Line) return a + d * t;
     const double w = (start + t) * kPi / 180;
     return {a.x + r * std::cos(w), a.y + r * std::sin(w)};
+}
+std::vector<Dot> polyline(const Track& c, double from, double to, double tolerance) {
+    if (c.kind == CurveKind::Line) return {c.at(from), c.at(to)};
+    const bool back = from > to;
+    const double low = std::min(from, to), high = std::max(from, to);
+    std::vector<double> t{low};
+    if (c.bent) c.bent->places(low, high, tolerance, t);
+    else {
+        const int n = std::clamp(int(std::ceil((high - low) * kPi / 180 * std::sqrt(c.r / (8 * tolerance)))), 2 + int((high - low) / 30), 2 + int((high - low) / 2));
+        for (int i = 1; i <= n; ++i) t.push_back(low + (high - low) * i / n);
+    }
+    if (back) std::reverse(t.begin(), t.end());
+    std::vector<Dot> p{c.at(t[0])};
+    for (size_t i = 1; i < t.size(); ++i) if (const Dot q = c.at(t[i]); i + 1 == t.size() || size(q - p.back()) >= tolerance / 2) p.push_back(q); // what cannot be seen is left out
+    if (t.size() < 2) p.push_back(p[0]);
+    return p;
 }
 Dot Track::way(double t) const {
     if (bent) return bent->way(t);

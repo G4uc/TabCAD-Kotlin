@@ -11,7 +11,9 @@ struct SvgDrawing {
     bool texts = false; // some were left out: only their letters as paths can be drawn
 };
 std::string readSvg(const std::string& file, SvgDrawing& out); // what is wrong with it
-// Puts the picture into a sketch, with its middle at `at` and this many times as large. Returns the new curves.
-std::vector<int> addSvg(Sketch& s, const SvgDrawing& svg, Dot at, double scale);
+// How it lies in a sketch: turned by degrees after it was mirrored to the other side, or upside down
+struct SvgPlace { Dot at; double scale = 1, angle = 0; bool aside = false, over = false; };
+// Puts the picture into a sketch, with its middle at `at`. Returns the new curves.
+std::vector<int> addSvg(Sketch& s, const Sketch& svg, const SvgPlace& place);
 
 } // namespace tabcad

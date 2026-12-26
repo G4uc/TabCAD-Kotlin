@@ -59,6 +59,7 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
                 Label("Saves changes to the part's file. Parts that have no file yet are kept by the automatic backup.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 3)
                 Title("INPUT")
                 Switch("Pen mode", "On: the pen draws and its button opens the menu, fingers move the view and select only faces. Off: one finger draws in sketches, two move the view, and the menu has its own button at the bottom.", settings.penMode) { settings.penMode = it }
+                Label("Pen in use: ${settings.pen?.about ?: "none yet"}", Modifier.padding(bottom = 4.dp), 12, c.dim, lines = 2)
                 Switcher("Pen hand", listOf(false to "Right", true to "Left"), settings.leftHanded) { settings.leftHanded = it }
                 Label(if (settings.leftHanded) "To select several with the pen, hold a finger on the screen to the right of it." else "To select several with the pen, hold a finger on the screen to the left of it.", Modifier.padding(top = 4.dp), 12, c.dim, lines = 2)
                 Title("TOOLBAR")
@@ -70,12 +71,12 @@ fun SettingsWindow(settings: Settings, work: Workspace, onClose: () -> Unit) {
                 val menu = if (sketch) settings.sketchMenu else settings.menu
                 val first = if (sketch) Settings.DEFAULT_SKETCH_MENU else Settings.DEFAULT_MENU
                 fun change(to: List<Command>) { if (sketch) settings.sketchMenu = to else settings.menu = to }
-                key(sketch) { MenuEditor(menu, Command.entries.filter { it.fits(sketch) }.byName(), ::change) }
+                key(sketch) { MenuEditor(menu, Command.entries.filter { it.fits(sketch) && it != Command.Centerline }.byName(), ::change) }
                 DialogButton("Reset menu", { change(first) }, Modifier.align(Alignment.End), enabled = menu != first)
                 val context = LocalContext.current
                 val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
                 Spacer(Modifier.fillMaxWidth().padding(top = 18.dp).height(1.dp).background(c.line))
-                Label("TabCAD Kotlin, version $version", Modifier.padding(top = 10.dp).align(Alignment.CenterHorizontally), 12, c.dim)
+                Label("TabCAD, version $version", Modifier.padding(top = 10.dp).align(Alignment.CenterHorizontally), 12, c.dim)
             }
         }
     }

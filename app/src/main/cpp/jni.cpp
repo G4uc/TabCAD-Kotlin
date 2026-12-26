@@ -214,6 +214,18 @@ FN(jstring, offer)(JNIEnv* env, jobject, jlong h, jint fd, jstring name, jdouble
     if (e.empty()) env->SetDoubleArrayRegion(beside, 0, 1, &x);
     return message(env, e);
 }
+// The shapes of an SVG file, for a step of the kind "svg", their width and height in millimetres, and 1 when texts were left out
+FN(jstring, offerSvg)(JNIEnv* env, jobject, jlong h, jbyteArray file, jstring name, jdoubleArray size) {
+    std::string s(size_t(env->GetArrayLength(file)), '\0');
+    env->GetByteArrayRegion(file, 0, jsize(s.size()), reinterpret_cast<jbyte*>(s.data()));
+    const std::string called = str(env, name);
+    Dot is;
+    bool texts = false;
+    const std::string error = guarded([&] { return doc(h).offerSvg(s, called, is, &texts); });
+    const double v[3] = {is.x, is.y, double(texts)};
+    env->SetDoubleArrayRegion(size, 0, 3, v);
+    return message(env, error);
+}
 FN(void, withdraw)(JNIEnv*, jobject, jlong h) { doc(h).withdraw(); }
 FN(jboolean, works)(JNIEnv* env, jobject, jlong h, jint step, jstring spec, jint revision) {
     const std::string s = str(env, spec);
@@ -228,12 +240,16 @@ FN(jdoubleArray, shellLimits)(JNIEnv* env, jobject, jlong h, jint step) {
     if (a) env->SetDoubleArrayRegion(a, 0, jsize(v.size()), v.data());
     return a;
 }
+FN(jstring, pulled)(JNIEnv* env, jobject, jlong h, jint step, jstring spec, jint revision) {
+    const std::string s = str(env, spec);
+    return message(env, guarded([&] { return doc(h).pulled(step, s, revision); }));
+}
 FN(void, endPreview)(JNIEnv*, jobject, jlong h) { doc(h).endPreview(); }
 FN(jstring, edit)(JNIEnv* env, jobject, jlong h, jint step) { return message(env, guarded([&] { return doc(h).edit(step); })); }
 FN(void, endEdit)(JNIEnv*, jobject, jlong h) { guarded([&] { doc(h).endEdit(); return std::string(); }); }
 FN(jstring, describe)(JNIEnv* env, jobject, jlong h, jint step) { return text(env, guarded([&] { return doc(h).describe(step); })); }
 
-// what: 0 go to step, 1 undo, 2 redo, 3 delete, 4 suppress, 5 bring back, 6 show, 7 hide
+// what: 0 go to step, 1 undo, 2 redo, 3 delete, 4 suppress, 5 bring back, 6 show, 7 hide, 8 make a sketch of an SVG
 FN(jstring, history)(JNIEnv* env, jobject, jlong h, jint what, jint step) {
     return message(env, guarded([&]() -> std::string {
         Document& d = doc(h);
@@ -243,6 +259,7 @@ FN(jstring, history)(JNIEnv* env, jobject, jlong h, jint what, jint step) {
         case 2: return d.redo();
         case 3: return d.remove(step);
         case 4: case 5: return d.suppress(step, what == 4);
+        case 8: return d.loosen(step);
         default: return d.show(step, what == 6);
         }
     }));
@@ -532,13 +549,14 @@ FN(jfloatArray, sketchMarks)(JNIEnv* env, jobject, jlong h, jobjectArray texts) 
 // placed points, news, a number that is different for every selection, selected areas, and the selected text
 FN(jintArray, sketchState)(JNIEnv* env, jobject, jlong h) {
     const SketchEditor* e = view(h).editor();
-    if (!e) return ints(env, std::vector<jint>(15));
+    if (!e) return ints(env, std::vector<jint>(18));
     std::uint32_t key = 0;
     for (int id : e->selection()) key = key * 31 + std::uint32_t(id);
+    key = key * 31 + std::uint32_t(e->axis() * 2 + e->picksAxis());
     const auto areas = e->pickedAreas();
     for (const auto& r : areas) key = key * 31 + std::uint32_t(std::hash<std::string>()(r.key));
     return ints(env, std::vector<jint>{jint(e->tool()), jint(e->rule()), jint(e->selection().size()), e->freedoms(), e->areas(), e->canUndo(), e->canRedo(),
-                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key), jint(areas.size()), e->pickedText() ? e->pickedText()->id : 0});
+                                       e->construction(), e->version(), jint(e->sketch().curves.size() + e->sketch().points.size()) - 1, e->placed(), e->hasNews(), jint(key), jint(areas.size()), e->pickedText() ? e->pickedText()->id : 0, e->axis(), e->picksAxis(), e->centred()});
 }
 FN(jintArray, sketchPossible)(JNIEnv* env, jobject, jlong h) {
     std::vector<jint> v;
@@ -572,27 +590,14 @@ FN(void, sketchReplace)(JNIEnv* env, jobject, jlong h, jstring drawing) {
 FN(jint, sketchDimension)(JNIEnv* env, jobject, jlong h, jobjectArray out) {
     auto* e = view(h).editor();
     const int id = e ? e->takeDimension() : 0;
-    const auto* r = e ? e->sketch().rule(id) : nullptr;
-    if (!r) return 0;
-    put(env, out, r->driven ? std::string() : r->text);
+    if (!id || (id > 0 && !e->sketch().rule(id))) return 0;
+    put(env, out, e->sizeOf(id));
     return id;
 }
 FN(jstring, sketchSetDimension)(JNIEnv* env, jobject, jlong h, jint id, jstring expression) {
     auto* e = view(h).editor();
     return message(env, e ? e->setDimension(id, str(env, expression)) : "No sketch is open.");
 }
-// Reads an SVG file for the tool that places it: null and its size in millimetres, or what is wrong with it
-FN(jstring, sketchSvg)(JNIEnv* env, jobject, jlong h, jbyteArray file, jdoubleArray size) {
-    auto* e = view(h).editor();
-    if (!e) return nullptr;
-    std::string s(size_t(env->GetArrayLength(file)), '\0');
-    env->GetByteArrayRegion(file, 0, jsize(s.size()), reinterpret_cast<jbyte*>(s.data()));
-    const std::string error = e->setSvg(s);
-    const double v[2] = {e->svgSize().x, e->svgSize().y};
-    env->SetDoubleArrayRegion(size, 0, 2, v);
-    return message(env, error);
-}
-
 // ---- pictures, any thread -----------------------------------------------------------
 
 // The outlines in a picture. options: shape, level, smooth, speck, left, top, right, bottom; strokes: erase, radius, count, x, y, ...
@@ -694,6 +699,9 @@ FN(void, sketchDo)(JNIEnv*, jobject, jlong h, jint what, jdouble value) {
     case 11: e->setWay(int(value)); break;
     case 12: e->sizesDone(); break;
     case 13: view(h).showBodies(value != 0); break;
+    case 14: e->setCopies(int(value)); break;
+    case 15: e->pickAxis(value != 0); break;
+    case 16: e->mirror(); break;
     default: break;
     }
 }
