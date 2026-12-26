@@ -16,6 +16,7 @@ import androidx.annotation.RequiresApi
 import android.system.Os
 import android.system.OsConstants
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -47,6 +48,7 @@ import kotlin.coroutines.resume
 class StepInfo(val kind: String, val suppressed: Boolean, val visible: Boolean, val error: String, val label: String) {
     val isSketch get() = kind == Kind.Sketch.id
     val isConstruction get() = Kind.of(kind)?.constructs == true
+    val isJoint get() = kind == Kind.Joint.id || kind == Kind.AsBuilt.id
 }
 /** A line of the browser. [step] is where a sketch, plane or axis is in the timeline. */
 class BrowserItem(val kind: String, val id: String, val depth: Int, val visible: Boolean, val step: Int, val paint: String, val name: String)
@@ -54,6 +56,34 @@ class BrowserItem(val kind: String, val id: String, val depth: Int, val visible:
 class Measured(answer: Array<String>) {
     val rows = answer.filter { !it.startsWith("@") }.map { it.split('\t', limit = 2).let { r -> r[0] to r[1] } }
     val lines = answer.filter { it.startsWith("@") }.map { it.drop(2).split(' ').map(String::toDouble).toDoubleArray() }
+}
+/** One motion of a joint. */
+class JointMove(val key: String, val name: String, val value: Double, val low: Double, val high: Double) { val angle get() = key.startsWith("turn") }
+/** A joint that moves; [leader] is the step of the joint that its first motion follows, or -1. */
+class JointInfo(row: String) {
+    private val words = row.split('\t')
+    val step = words[0].toInt()
+    val label = words[1]
+    val leader = words[2].toInt()
+    val moves = words.drop(3).chunked(5).map { JointMove(it[0], it[1], it[2].toDouble(), it[3].toDouble(), it[4].toDouble()) }
+    val free get() = if (leader >= 0) moves.drop(1) else moves
+}
+/** An open window of the Assemble tab: [tool] is DriveJoints, MotionLink, Interference, PartsList or ExplodedView. */
+class Bench(val tool: Command) {
+    var ready by mutableStateOf(false)
+    var joints by mutableStateOf(emptyList<JointInfo>())
+    /** Steps of the chosen joints */
+    var first by mutableIntStateOf(-1)
+    var second by mutableIntStateOf(-1)
+    val joint get() = joints.firstOrNull { it.step == first }
+    /** What was entered for the motions, by key */
+    val values = mutableStateMapOf<String, String>()
+    var error by mutableStateOf<String?>(null)
+    var contact by mutableStateOf(false)
+    var a by mutableStateOf("1")
+    var b by mutableStateOf("1")
+    var rows by mutableStateOf(emptyList<List<String>>())
+    var apart by mutableFloatStateOf(0f)
 }
 class ParameterInfo(val name: String, val text: String, val value: String) { val wrong get() = value.startsWith("!") }
 
@@ -122,7 +152,7 @@ class Recent(val uri: Uri, val name: String)
 /** Files that other programs read. [kind] is that of Native.write(), except for PDF, which Android writes. */
 enum class Output(val title: String, val extension: String, val kind: Int, val type: String) {
     ThreeMf("3MF", ".3mf", Native.THREE_MF, "model/3mf"), Stl("STL", ".stl", Native.STL, "model/stl"), Obj("OBJ", ".obj", Native.OBJ, "model/obj"),
-    Pdf("PDF", ".pdf", -1, "application/pdf"), Dxf("DXF", ".dxf", Native.DXF, "image/vnd.dxf");
+    Pdf("PDF", ".pdf", -1, "application/pdf"), Dxf("DXF", ".dxf", Native.DXF, "image/vnd.dxf"), Csv("CSV", ".csv", Native.CSV, "text/csv");
     companion object { const val PDF = -1; val PRINT = listOf(ThreeMf, Stl, Obj) }
 }
 /** What a 3D printer will get; [open] edges have a hole beside them. */
@@ -171,6 +201,11 @@ class Workspace(private val context: Context, private val settings: Settings) {
     var sectioning by mutableStateOf(false); private set
     /** The window of Measure is open. */
     var measuring by mutableStateOf(false); private set
+    /** The toolbar is the one for putting parts together. */
+    var assembling by mutableStateOf(false)
+    var bench by mutableStateOf<Bench?>(null); private set
+    private var benchJob: Job? = null
+    private var benchWanted = false
     var measured by mutableStateOf<Measured?>(null); private set
     private var measureJob: Job? = null
         private set
@@ -329,6 +364,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     private fun changed(part: Part, after: Snapshot, done: String?) {
         val wrong = after.steps.count { it.error.isNotEmpty() }
         val more = wrong > part.steps.count { it.error.isNotEmpty() }
+        if (part === current) closeBench() // what it shows is not true any more
         refresh(part, after)
         touch(part)
         part.say(if (more) "$wrong step${if (wrong == 1) "" else "s"} in the timeline cannot be done any more" else done ?: part.steps[part.step].label)
@@ -387,7 +423,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
                 role == null -> emptyList()
                 item.kind == "sketch" || item.kind == "svg" -> if (role.kinds and Native.AREAS != 0) ids.filter { it and Native.AREA_BIT != 0 } else if (role.key == "path") ids.filter { it and Native.CURVE_BIT != 0 } else emptyList()
                 item.kind == "plane" -> if (role.kinds and Native.PLANES != 0) ids else emptyList()
-                item.kind == "axis" -> if (role.key.startsWith("axis") || role.key == "to") ids else emptyList()
+                item.kind == "axis" -> if (role.key.startsWith("axis") || role.key == "to" || role.key == "from" && f.kind != Kind.Align) ids else emptyList()
                 role.key in WHOLE_BODIES -> ids
                 else -> emptyList() // it wants one face or line
             }
@@ -651,6 +687,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     }
     fun closeMeasure() {
         closeSection()
+        closeBench()
         if (!measuring) return
         measuring = false
         measured = null
@@ -672,6 +709,103 @@ class Workspace(private val context: Context, private val settings: Settings) {
             measured = Measured(answer)
             trace("measured ${answer.joinToString("; ").replace('\t', ' ')}")
         }
+    }
+
+    // ---- the Assemble tab --------------------------------------------------------------
+
+    /** What is selected goes into it. */
+    fun newComponent() {
+        val part = current ?: return
+        val ids = scene.selected.toIntArray()
+        if (form != null) closeForm()
+        change(part, "Component added") { Native.arrange(it, "new component " + Native.bodiesOf(it, ids).joinToString(" ")) }
+        trace("arrange new component")
+    }
+    fun toggleBench(tool: Command) {
+        val part = current ?: return
+        val same = bench?.tool == tool
+        closeMeasure()
+        if (same || part.busy || sketch != null) return
+        val closing = closeForm()
+        launch {
+            closing?.join()
+            if (part !== current || form != null || sketch != null || bench != null) return@launch
+            val b = Bench(tool)
+            bench = b
+            trace("bench $tool")
+            val (joints, rows) = onKernel(part, null) { doc ->
+                when (tool) {
+                    Command.DriveJoints, Command.MotionLink -> Native.joints(doc) to emptyArray<String>()
+                    Command.Interference -> emptyArray<String>() to Native.interference(doc)
+                    Command.PartsList -> emptyArray<String>() to Native.partsList(doc)
+                    else -> emptyArray<String>() to emptyArray<String>()
+                }
+            } ?: return@launch
+            if (bench !== b) return@launch
+            b.joints = joints.map(::JointInfo)
+            b.rows = rows.map { it.split('\t') }
+            trace("bench ${joints.size} joints, ${rows.joinToString("; ").replace('\t', ' ')}")
+            if (tool == Command.Interference) scene.previewChanged(emptyList())
+            if ((tool == Command.DriveJoints || tool == Command.MotionLink) && b.joints.isEmpty()) { part.say("No joint here can move"); closeBench(); return@launch }
+            b.first = (b.joints.firstOrNull { it.leader < 0 } ?: b.joints.firstOrNull())?.step ?: -1
+            b.second = b.joints.firstOrNull { it.step != b.first }?.step ?: -1
+            b.ready = true
+            if (tool == Command.ExplodedView) { b.apart = 1f; explodeTo() }
+        }
+    }
+    /** The view shows the parts where they are again. */
+    fun closeBench() {
+        if (bench == null) return
+        bench = null
+        benchWanted = false
+        val part = current ?: return
+        launch { if (onKernel(part, null) { Native.endPreview(it) } != null && shown === part && form == null) scene.previewChanged(emptyList()) }
+    }
+    /** Runs [step] with the newest values as long as there are new ones. */
+    private fun follow(b: Bench, step: suspend (Part) -> Unit) {
+        benchWanted = true
+        if (benchJob?.isActive == true) return
+        val part = current ?: return
+        benchJob = launch { while (benchWanted && bench === b && current === part) { benchWanted = false; step(part) } }
+    }
+    private fun Bench.motion(): String = joint?.free.orEmpty().mapNotNull { m -> Form.number(values[m.key] ?: return@mapNotNull null)?.let { "${m.key}=$it" } }.joinToString("\n")
+    /** Shows the joint where it was moved to; null: another joint was chosen, and all of them are where they were. */
+    fun driveTo(joint: JointInfo?) {
+        val b = bench ?: return
+        if (joint == null) { b.values.clear(); b.contact = false }
+        b.error = null
+        follow(b) { part ->
+            val step = b.first
+            val spec = b.motion()
+            val revision = Native.viewRevision(scene.handle)
+            val reached = arrayOfNulls<String>(1)
+            val error = onKernel(part, "") { if (spec.isEmpty()) { Native.endPreview(it); null } else Native.drive(it, step, spec, revision, true, reached) }
+            if (error == "" || bench !== b || step != b.first) return@follow
+            b.error = error
+            b.contact = reached[0]?.startsWith("Contact") == true
+            if (b.contact && !benchWanted) for (m in reached[0].orEmpty().split('\t').drop(1).chunked(2)) if (m[0] in b.values) b.values[m[0]] = Format.number(m[1].toDouble())
+            trace("driven ${error ?: spec.replace('\n', ' ')}${if (b.contact) " contact" else ""}")
+            scene.previewChanged(emptyList())
+        }
+    }
+    fun keepDrive() {
+        val b = bench ?: return
+        val part = current ?: return
+        val spec = b.motion()
+        if (spec.isEmpty()) { closeBench(); return }
+        val step = b.first
+        val revision = Native.viewRevision(scene.handle)
+        benchWanted = false
+        change(part, "${b.joint?.label ?: "Joint"} moved") { Native.drive(it, step, spec, revision, false, arrayOfNulls(1)).also { e -> if (e != null) b.error = e } }
+    }
+    fun keepLink(ends: Boolean) {
+        val b = bench ?: return
+        val part = current ?: return
+        change(part, if (ends) "Motion link removed" else "Joints linked") { Native.link(it, b.first, b.second, if (ends) "" else (Form.number(b.a) ?: 1.0).toString(), (Form.number(b.b) ?: 1.0).toString()) }
+    }
+    fun explodeTo() {
+        val b = bench ?: return
+        follow(b) { part -> val by = b.apart.toDouble(); onKernel(part, Unit) { Native.explode(it, by) }; if (bench === b) scene.previewChanged(emptyList()) }
     }
 
     // ---- Section Analysis ------------------------------------------------------------

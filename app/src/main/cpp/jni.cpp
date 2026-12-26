@@ -165,7 +165,7 @@ FN(jlong, open)(JNIEnv* env, jobject, jint fd, jobjectArray error) {
 }
 FN(void, free)(JNIEnv*, jobject, jlong h) { delete reinterpret_cast<Document*>(h); }
 
-// kind: 0 = .tabcad, 1 = STL, 2 = whichever keeps the whole part, 3 = 3MF, 4 = OBJ, 5 = DXF of the drawing.
+// kind: 0 = .tabcad, 1 = STL, 2 = whichever keeps the whole part, 3 = 3MF, 4 = OBJ, 5 = DXF of the drawing, 6 = CSV of the parts.
 // Returns a checksum, or 0 on failure.
 FN(jlong, write)(JNIEnv*, jobject, jlong h, jint fd, jint kind, jint quality) {
     jlong sum = 0;
@@ -178,6 +178,7 @@ FN(jlong, write)(JNIEnv*, jobject, jlong h, jint fd, jint kind, jint quality) {
         case 3: data = doc(h).exportMesh(MeshFormat::ThreeMf, q); break;
         case 4: data = doc(h).exportMesh(MeshFormat::Obj, q); break;
         case 5: if (doc(h).hasDrawing()) data = dxf(doc(h).plot(false)); break;
+        case 6: data = doc(h).partsCsv(); break;
         default: data = doc(h).backup();
         }
         if (!data.empty() && writeAll(fd, data)) sum = checksum(data);
@@ -296,6 +297,34 @@ FN(jstring, arrange)(JNIEnv* env, jobject, jlong h, jstring command) {
     const std::string c = str(env, command);
     return message(env, guarded([&] { return doc(h).arrange(c); }));
 }
+// Assemblies, see Document.h
+FN(jobjectArray, joints)(JNIEnv* env, jobject, jlong h) {
+    std::vector<std::string> l;
+    guarded([&] { l = doc(h).joints(); return std::string(); });
+    return strings(env, l);
+}
+FN(jstring, drive)(JNIEnv* env, jobject, jlong h, jint step, jstring values, jint revision, jboolean preview, jobjectArray reached) {
+    const std::string v = str(env, values);
+    std::string at;
+    const std::string e = guarded([&] { return doc(h).drive(step, v, revision, preview, at); });
+    if (e.empty()) put(env, reached, at);
+    return message(env, e);
+}
+FN(jstring, link)(JNIEnv* env, jobject, jlong h, jint first, jint second, jstring a, jstring b) {
+    const std::string x = str(env, a), y = str(env, b);
+    return message(env, guarded([&] { return doc(h).link(first, second, x, y); }));
+}
+FN(jobjectArray, interference)(JNIEnv* env, jobject, jlong h) {
+    std::vector<std::string> l;
+    guarded([&] { l = doc(h).interference(); return std::string(); });
+    return strings(env, l);
+}
+FN(jobjectArray, partsList)(JNIEnv* env, jobject, jlong h) {
+    std::vector<std::string> l;
+    guarded([&] { l = doc(h).partsList(); return std::string(); });
+    return strings(env, l);
+}
+FN(void, explode)(JNIEnv*, jobject, jlong h, jdouble factor) { guarded([&] { doc(h).explode(factor); return std::string(); }); }
 // The arrows of the command: x, y, z and the direction of each one, or nothing
 FN(jdoubleArray, pull)(JNIEnv* env, jobject, jlong h) {
     if (doc(h).meshOnly() || doc(h).pulls().empty()) return nullptr;

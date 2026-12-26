@@ -34,6 +34,25 @@ private val PITCHES = listOf("0" to "Standard", "fine" to "Fine", "turns" to "Nu
 /** Millimetres from one turn to the next: standard and fine. The same as in core/model/Thread.cpp */
 private val PITCH_OF = mapOf("2" to (0.4 to 0.25), "2.5" to (0.45 to 0.35), "3" to (0.5 to 0.35), "4" to (0.7 to 0.5), "5" to (0.8 to 0.5), "6" to (1.0 to 0.75), "8" to (1.25 to 1.0), "10" to (1.5 to 1.25), "12" to (1.75 to 1.25),
     "14" to (2.0 to 1.5), "16" to (2.0 to 1.5), "18" to (2.5 to 1.5), "20" to (2.5 to 1.5), "24" to (3.0 to 2.0), "30" to (3.5 to 2.0), "36" to (4.0 to 3.0))
+private val JOINTS = listOf("rigid" to "Rigid", "revolute" to "Revolute", "slider" to "Slider", "cylindrical" to "Cylindrical", "pinslot" to "Pin-Slot", "planar" to "Planar", "ball" to "Ball")
+private fun moves(vararg types: String): (Map<String, String>) -> Boolean = { it["type"] in types }
+private fun limited(vararg types: String): (Map<String, String>) -> Boolean = { it["limits"] == "1" && it["type"] in types }
+/** How far a joint is moved, and between which limits. The keys are those of movesOf() in core/model/Assembly.cpp */
+private val MOTION = listOf(
+    Size("turn", "Rotate", "0", 15.0, "°", flips = true, shown = moves("revolute", "cylindrical", "pinslot", "planar", "ball")),
+    Size("slide", "Slide", "0", 1.0, flips = true, shown = moves("slider", "cylindrical", "pinslot", "planar")),
+    Size("slide2", "Slide 2", "0", 1.0, flips = true, shown = moves("planar")),
+    Size("turnx", "Tilt X", "0", 15.0, "°", flips = true, shown = moves("ball")),
+    Size("turny", "Tilt Y", "0", 15.0, "°", flips = true, shown = moves("ball")),
+    Size("way", "Slide Way", "0", 15.0, "°", flips = true, shown = moves("pinslot", "planar")),
+    Choice("limits", "Limits", listOf("0" to "None", "1" to "Set Limits"), shown = { it["type"] != "rigid" }),
+    Size("turnlow", "Rotate Min", "-90", 15.0, "°", flips = true, shown = limited("revolute", "cylindrical", "pinslot", "planar", "ball")),
+    Size("turnhigh", "Rotate Max", "90", 15.0, "°", flips = true, shown = limited("revolute", "cylindrical", "pinslot", "planar", "ball")),
+    Size("slidelow", "Slide Min", "0", 1.0, flips = true, shown = limited("slider", "cylindrical", "pinslot", "planar")),
+    Size("slidehigh", "Slide Max", "50", 1.0, flips = true, shown = limited("slider", "cylindrical", "pinslot", "planar")),
+    Size("slide2low", "Slide 2 Min", "0", 1.0, flips = true, shown = limited("planar")),
+    Size("slide2high", "Slide 2 Max", "50", 1.0, flips = true, shown = limited("planar")),
+    Size("tilt", "Tilt Max", "45", 5.0, "°", shown = limited("ball")))
 private val OPERATION = Choice("operation", "Operation", JOINING)
 
 /** The steps of the timeline that have a window. Keys and values are those of Document::apply() in C++. */
@@ -136,12 +155,31 @@ enum class Kind(val id: String, val title: String, val glyph: String, val roles:
         Size("y", "Y Distance", "0", 1.0, flips = true),
         Size("angle", "Angle", "0", 15.0, "°", flips = true),
         Choice("flip", "Flip", listOf("0" to "None", "1" to "Horizontal", "2" to "Vertical", "3" to "Both")),
-        Size("offset", "Offset", "0", 1.0, flips = true)));
+        Size("offset", "Offset", "0", 1.0, flips = true))),
+    Joint("joint", "Joint", "joint", listOf(
+        Role("from", "Moves", "On the part that moves", Native.FACES or Native.EDGES or Native.CURVES),
+        Role("to", "Goes To", "Where it should go", Native.FACES or Native.EDGES or Native.PLANES or Native.CURVES, PLANES)), listOf(
+        Choice("type", "Type", JOINTS),
+        Choice("flip", "Side", listOf("0" to "Facing", "1" to "Turned Over")),
+        Size("offset", "Offset", "0", 1.0, flips = true),
+        Size("angle", "Angle", "0", 15.0, "°", flips = true)) + MOTION),
+    AsBuilt("asbuilt", "As-Built Joint", "asbuilt", listOf(
+        Role("from", "Moves", "The joint, on its part", Native.FACES or Native.EDGES or Native.CURVES),
+        Role("to", "Stays", "On the other part", Native.FACES or Native.EDGES or Native.PLANES or Native.CURVES)), listOf(Choice("type", "Type", JOINTS)) + MOTION),
+    RigidGroup("rigidgroup", "Rigid Group", "rigidgroup", listOf(Role("body", "Parts", "Tap two or more", Native.FACES, adds = true)), emptyList()),
+    Ground("ground", "Ground", "ground", listOf(Role("body", "Parts", "Tap a part", Native.FACES, adds = true)), emptyList()),
+    Contact("contact", "Contact Set", "contact", listOf(Role("body", "Parts", "Tap two or more", Native.FACES, adds = true)), emptyList()),
+    JointOrigin("jointorigin", "Joint Origin", "jointorigin", listOf(Role("at", "Place", "A face or an edge", Native.FACES or Native.EDGES)), listOf(
+        Size("x", "X Distance", "0", 1.0, flips = true),
+        Size("y", "Y Distance", "0", 1.0, flips = true),
+        Size("z", "Z Distance", "0", 1.0, flips = true),
+        Size("angle", "Angle", "0", 15.0, "°", flips = true),
+        Choice("flip", "Side", listOf("0" to "Outwards", "1" to "Inwards"))));
 
     /** Has arrows in the view that change its sizes */
-    val pulls get() = this == Extrude || this == Move || this == Rectangular || this == OffsetPlane || this == Insert || this == Align || this == Canvas || this == Svg
+    val pulls get() = this == Extrude || this == Move || this == Rectangular || this == OffsetPlane || this == Insert || this == Align || this == Joint || this == Canvas || this == Svg
     /** Makes a plane or an axis, or lays a picture there; no body. */
-    val constructs get() = this in OffsetPlane..Canvas
+    val constructs get() = this in OffsetPlane..Canvas || this == JointOrigin
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } }
 }

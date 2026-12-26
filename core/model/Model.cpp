@@ -28,7 +28,8 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMaxSize = 100000; // mm
 constexpr int kMostCopies = 200; // bodies in one pattern, so that a tablet can still hold them
-const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper", "x", "y", "z", "turnx", "turny", "turnz", "gap", "count", "count2", "rise", "turns", "groovewidth", "opacity"};
+const char* const kExpressions[] = {"length", "width", "height", "distance", "distance2", "angle", "thickness", "radius", "offset", "taper", "x", "y", "z", "turnx", "turny", "turnz", "gap", "count", "count2", "rise", "turns", "groovewidth", "opacity",
+    "turn", "slide", "slide2", "way", "turnlow", "turnhigh", "slidelow", "slidehigh", "slide2low", "slide2high", "tilt", "linka", "linkb"};
 bool replaceWord(std::string& t, const std::string& from, const std::string& to) { // true when it was there
     const auto part = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
     bool any = false;
@@ -279,6 +280,14 @@ std::string Model::label(const Feature& f, size_t count, const std::map<std::str
     if (f.kind == "insert") return f.value("name", "Part");
     if (f.kind == "svg") return f.value("name", "SVG");
     if (f.kind == "align") return "Align";
+    if (f.kind == "joint" || f.kind == "asbuilt") {
+        int k = 1;
+        for (size_t i = 0; i < std::min(count, steps.size()); ++i) k += steps[i]->isJoint() && steps[i]->feature->value("type") == f.value("type");
+        return jointName(jointKind(f.value("type", "rigid"))) + std::string(" ") + std::to_string(k);
+    }
+    if (f.kind == "rigidgroup") return "Rigid Group";
+    if (f.kind == "ground") return "Ground";
+    if (f.kind == "contact") return "Contact Set";
     if (f.kind == "sweep") return "Sweep";
     if (f.kind == "move") return f.value("copy") == "1" ? "Copy" : "Move";
     if (f.kind == "thread") return "Thread";
@@ -290,8 +299,8 @@ std::string Model::label(const Feature& f, size_t count, const std::map<std::str
     if (f.kind == "loft") return "Loft";
     if (Step s; s.feature = std::make_shared<const Feature>(f), s.isConstruction()) {
         int k = 1;
-        for (size_t i = 0; i < std::min(count, steps.size()); ++i) k += s.isPlane() ? steps[i]->isPlane() : s.isAxis() ? steps[i]->isAxis() : steps[i]->isCanvas();
-        return (s.isPlane() ? "Plane " : s.isAxis() ? "Axis " : "Canvas ") + std::to_string(k);
+        for (size_t i = 0; i < std::min(count, steps.size()); ++i) k += s.isPlane() ? steps[i]->isPlane() : s.isOrigin() ? steps[i]->isOrigin() : s.isAxis() ? steps[i]->isAxis() && !steps[i]->isOrigin() : steps[i]->isCanvas();
+        return (s.isPlane() ? "Plane " : s.isOrigin() ? "Joint Origin " : s.isAxis() ? "Axis " : "Canvas ") + std::to_string(k);
     }
     if (f.kind == "shell") return format("Shell %g mm", number("thickness"));
     if (f.kind == "fillet") return format("Fillet %g mm", number("radius"));
@@ -416,6 +425,13 @@ std::string Model::construct(const Feature& f, const Body& before, size_t count,
         return {};
     }
     if (f.kind == "axis") return axisOf("axis", out.axis);
+    if (f.kind == "jointorigin") {
+        Mount m;
+        if (const auto why = originOf(f, before, m); !why.empty()) return why;
+        out.plane = m.frame;
+        out.axis = m.frame.Axis();
+        return {};
+    }
     return "This step was made by a newer version.";
 }
 
@@ -515,6 +531,7 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             if (const auto why = construct(f, before, count, axisOf, number, problem, out); !why.empty()) return stop(why);
             return {before, {}};
         }
+        if (out.isAssembly()) return assemble(f, before, count, step, out);
         if (f.kind == "svg") {
             if (const auto e = placeSvg(f, before, count, out); !e.empty()) return stop(e);
             out.regions = std::make_shared<const std::vector<Region>>(findRegions(*out.sketch));
@@ -592,6 +609,12 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             }
             return of.empty() ? "Select a face of the body." : "";
         };
+        const auto holds = [&](const std::vector<TopoDS_Face>& of) { // is one of these parts grounded?
+            const auto fixed = grounded(count);
+            for (const auto& face : of) if (!fixed.empty()) for (const auto& k : bodiesAt(before, face)) if (std::find(fixed.begin(), fixed.end(), k) != fixed.end()) return true;
+            return false;
+        };
+        const char* const kGrounded = "This part is grounded. Suppress its Ground step to move it.";
         if (f.kind == "combine") {
             std::vector<TopoDS_Face> target, tools;
             if (const auto why = facesOf("target", target); !why.empty()) return stop(f.with("target").empty() ? "Select the target body." : why);
@@ -688,6 +711,7 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
             }
             std::vector<TopoDS_Face> moving;
             if (const auto why = facesOf("body", moving); !why.empty()) return stop(why);
+            if (holds(moving)) return stop(kGrounded);
             if (!other.IsNull()) {
                 const auto still = bodiesAt(before, other);
                 for (const auto& face : moving) for (const auto& k : bodiesAt(before, face)) if (std::find(still.begin(), still.end(), k) != still.end()) return stop("Both places are on the same part. Select a place on another one.");
@@ -708,6 +732,7 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
                 const gp_Vec by(number("x", -kMaxSize, kMaxSize), number("y", -kMaxSize, kMaxSize), number("z", -kMaxSize, kMaxSize));
                 const gp_Vec turn(number("turnx", -360, 360), number("turny", -360, 360), number("turnz", -360, 360));
                 if (!problem.empty()) return stop(problem);
+                if (f.value("copy") != "1" && holds(of)) return stop(kGrounded);
                 const gp_Pnt at = middleOf(before, of); // the view adds the distances, so that the arrows follow at once
                 out.pulls = {gp_Ax1(at, gp::DX()), gp_Ax1(at, gp::DY()), gp_Ax1(at, gp::DZ())};
                 return move(before, of, by, turn, f.value("copy") == "1", step);
@@ -741,7 +766,7 @@ Step Model::compute(std::shared_ptr<const Feature> feature, size_t count) const 
         Outcome r;
         try { r = run(); } catch (const Standard_Failure&) { r.error = "The geometry kernel could not do this."; }
         if (r.ok()) out.body = together(r.body, apart);
-        else { out.error = r.error; out.sketch = nullptr; out.regions = nullptr; }
+        else { out.error = r.error; out.sketch = nullptr; out.regions = nullptr; out.together.clear(); out.marked.clear(); }
     } else for (const auto& [k, v] : f.values) n[k] = parameters.value(v).number;
     out.label = label(f, count, n);
     if (!called.empty()) out.label += " " + called;
@@ -764,7 +789,7 @@ void Model::computeFrom(size_t first, bool changed) {
         if (old.feature->kind == "body") continue; // its shape came from a file
         if (!changed && old.numbers == numbers(*old.feature)) continue;
         auto next = std::make_shared<const Step>(compute(old.feature, i));
-        changed = changed || !next->body.shape.IsSame(old.body.shape) || next->isSketch() || next->isConstruction();
+        changed = changed || !next->body.shape.IsSame(old.body.shape) || next->isSketch() || next->isConstruction() || next->isAssembly();
         steps[i] = next;
     }
 }
@@ -781,6 +806,13 @@ void Model::restore() {
             s->wide = now.wide;
             s->high = now.high;
             s->alpha = now.alpha;
+            s->error = now.error;
+        }
+        if (s->isAssembly()) {
+            const Step now = compute(s->feature, i);
+            s->together = now.together;
+            s->marked = now.marked;
+            s->pose = now.pose;
             s->error = now.error;
         }
         if (s->isSketch()) {

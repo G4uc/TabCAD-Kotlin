@@ -56,6 +56,7 @@ import io.github.g4uc.tabcad.kt.Output
 import io.github.g4uc.tabcad.kt.Part
 import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.ToolGroup
+import io.github.g4uc.tabcad.kt.ToolTab
 import io.github.g4uc.tabcad.kt.Workspace
 import io.github.g4uc.tabcad.kt.scaledDensity
 import java.io.File
@@ -211,8 +212,14 @@ private fun Ribbon(work: Workspace, settings: Settings, actions: Actions) {
     val picture = work.picture
     val special = sketching || sheet != null || studio != null || picture != null
     Box(Modifier.fillMaxWidth().height(112.dp).background(c.panel)) {
-        Box(Modifier.at((if (special) 12 else 126).dp, 0.dp).height(28.dp)) {
-            Label(if (sheet != null) "DRAWING" else if (picture != null) "PICTURE" else if (studio != null) "RENDER" else if (sketching) "SKETCH" else "SOLID", Modifier.align(Alignment.Center).padding(horizontal = 4.dp), 12, c.accent, bold = true)
+        if (!special) Row(Modifier.at(122.dp, 0.dp)) {
+            for ((name, on) in listOf("SOLID" to false, "ASSEMBLE" to true)) Pressable({ work.assembling = on }, Modifier.height(28.dp), hint = "$name tab") {
+                val here = work.assembling == on
+                Label(name, Modifier.align(Alignment.Center).padding(horizontal = 12.dp), 12, if (here) c.accent else c.dim, bold = true)
+                if (here) Spacer(Modifier.align(Alignment.BottomCenter).size(48.dp, 2.dp).background(c.accent))
+            }
+        } else Box(Modifier.at(12.dp, 0.dp).height(28.dp)) {
+            Label(if (sheet != null) "DRAWING" else if (picture != null) "PICTURE" else if (studio != null) "RENDER" else "SKETCH", Modifier.align(Alignment.Center).padding(horizontal = 4.dp), 12, c.accent, bold = true)
             Spacer(Modifier.align(Alignment.BottomCenter).size(48.dp, 2.dp).background(c.accent))
         }
         if (sheet != null) {
@@ -231,12 +238,17 @@ private fun Ribbon(work: Workspace, settings: Settings, actions: Actions) {
             Box(Modifier.at(8.dp, 30.dp)) {
                 var open by remember { mutableStateOf(false) }
                 Pressable({ open = true }, Modifier.size(104.dp, 60.dp), idle = c.raised, border = c.line) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Label("DESIGN", size = 14, bold = true); Glyph("down", c.dim, c.dim, 18.dp) }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Label(if (work.assembling) "ASSEMBLE" else "DESIGN", size = if (work.assembling) 13 else 14, bold = true); Glyph("down", c.dim, c.dim, 18.dp) }
                 }
-                MenuPopup(open, { open = false }) { for (t in OUTPUT) MenuItem(t.title, t.enabled(work)) { open = false; t.run(work, actions) } }
+                MenuPopup(open, { open = false }) {
+                    MenuItem("Design") { open = false; work.assembling = false }
+                    MenuItem("Assemble") { open = false; work.assembling = true }
+                    MenuLine()
+                    for (t in OUTPUT) MenuItem(t.title, t.enabled(work)) { open = false; t.run(work, actions) }
+                }
             }
             Row(Modifier.padding(start = 122.dp, top = 30.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                Sections(false, work, settings, actions)
+                Sections(if (work.assembling) ToolTab.Assemble else ToolTab.Solid, work, settings, actions)
             }
         }
         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.line))
@@ -245,22 +257,23 @@ private fun Ribbon(work: Workspace, settings: Settings, actions: Actions) {
 
 /** The sections of the toolbar with what the user wants to see of them; the rest of each is in a menu at its end. */
 @Composable
-fun Sections(sketch: Boolean, work: Workspace, settings: Settings, actions: Actions) {
+fun Sections(tab: ToolTab, work: Workspace, settings: Settings, actions: Actions) {
     var first = true
-    for (section in ToolGroup.entries) if (section.sketch == sketch) key(section) {
+    for (section in ToolGroup.entries) {
         val tools = settings.tools[section] ?: section.first
-        if (tools.shown.isEmpty() && tools.more.isEmpty()) return@key // all of it stands in other sections
-        if (!first) Divider()
-        first = false
-        Group(section.title) {
-            if (section.small) SmallTools(tools.shown, work, actions) else for (t in tools.shown) Tool(t, work, actions, if (sketch) 48 else NARROW, t.brief)
-            if (tools.more.isNotEmpty()) Box {
-                var open by remember { mutableStateOf(false) }
-                val lit = tools.more.any { it.lit(work) }
-                Pressable({ open = true }, Modifier.size(28.dp, 60.dp), lit = lit, hint = "More of ${section.title}", border = if (lit) LocalPalette.current.accent else Color.Transparent) {
-                    Glyph("down", LocalPalette.current.text, LocalPalette.current.accent, 18.dp)
+        if (section.tab == tab && (tools.shown.isNotEmpty() || tools.more.isNotEmpty())) key(section) { // an empty one stands in other sections
+            if (!first) Divider()
+            first = false
+            Group(section.title) {
+                if (section.small) SmallTools(tools.shown, work, actions) else for (t in tools.shown) Tool(t, work, actions, if (tab == ToolTab.Sketch) 48 else if (tab == ToolTab.Assemble) 62 else NARROW, t.brief)
+                if (tools.more.isNotEmpty()) Box {
+                    var open by remember { mutableStateOf(false) }
+                    val lit = tools.more.any { it.lit(work) }
+                    Pressable({ open = true }, Modifier.size(28.dp, 60.dp), lit = lit, hint = "More of ${section.title}", border = if (lit) LocalPalette.current.accent else Color.Transparent) {
+                        Glyph("down", LocalPalette.current.text, LocalPalette.current.accent, 18.dp)
+                    }
+                    MenuPopup(open, { open = false }) { for (t in tools.more) PictureItem(t.title, t.enabled(work), t.glyph) { open = false; t.run(work, actions) } }
                 }
-                MenuPopup(open, { open = false }) { for (t in tools.more) PictureItem(t.title, t.enabled(work), t.glyph) { open = false; t.run(work, actions) } }
             }
         }
     }
@@ -285,7 +298,7 @@ private fun BoxScope.CubeAndCommand(work: Workspace, actions: Actions) {
     val place = remember { WindowPlace(settings) }
     val studio = work.studio
     val wide = LocalConfiguration.current.screenWidthDp >= 600 // not on a phone
-    val tall = wide && scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Insert || it == Kind.Rectangular || it == Kind.Svg } && !place.moved // it needs the whole height, so the cube goes beside it
+    val tall = wide && scene.sketch == null && !work.measuring && work.form?.kind.let { it == Kind.Move || it == Kind.Insert || it == Kind.Rectangular || it == Kind.Svg || it == Kind.Joint || it == Kind.AsBuilt } && !place.moved // it needs the whole height, so the cube goes beside it
     Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = if (tall) 302.dp else 8.dp).size(124.dp).pointerInput(Unit) {}) {
         ViewCube(scene, Modifier.align(Alignment.Center))
         IconButton("home", "Home view", scene::fit, size = 32.dp)
@@ -295,6 +308,7 @@ private fun BoxScope.CubeAndCommand(work: Workspace, actions: Actions) {
         else if (work.sectioning) SectionWindow(work, Modifier.aboveKeyboard())
         else if (studio != null) RenderWindow(work, studio, settings, Modifier.aboveKeyboard())
         else if (work.measuring) MeasureWindow(work, Modifier)
+        else if (work.bench != null) work.bench?.let { BenchWindow(work, it, actions, Modifier.aboveKeyboard()) }
         else if (work.form != null) CommandWindow(work, Modifier.aboveKeyboard())
     }
 }

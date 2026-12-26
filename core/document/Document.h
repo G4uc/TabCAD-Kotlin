@@ -100,7 +100,7 @@ public:
     // The tree at the side. Bodies are b1, b2 ..., sketches s and the id of their step, folders and components g1, g2 ...
     struct Entry { std::string kind, id, name; int depth = 0; bool visible = true; int step = -1; std::string paint; };
     std::vector<Entry> browser() const;
-    // "hide b1 1", "name s4 Outline", "new folder", "new component", "in b1 g1" ("in b1 -": out of it), "delete g1"
+    // "hide b1 1", "name s4 Outline", "new folder", "new component b1 b2" (with these in it), "in b1 g1" ("in b1 -": out of it), "delete g1"
     std::string arrange(const std::string& command);
     // The Render mode. "paint b1,b2 steel" ("paint - plastic c0392b": every body that is shown), "backdrop 2",
     // "light 40" (degrees), "bright 1.2", "floor 0"
@@ -142,6 +142,17 @@ public:
     bool facePlane(std::uint32_t id, int revision, gp_Dir& up, double& at) const;
     bool stepPlane(int step, gp_Dir& up, double& at) const; // the same for a step that makes a construction plane
     Measured measured(const std::vector<std::uint32_t>& ids, int revision) const;
+    // Assemblies. A row for every joint that moves: step, label, the step of the joint that it follows or -1, and for each
+    // motion its key, name, value, smallest and largest one, all with tabs between them
+    std::vector<std::string> joints() const;
+    // Moves a joint to "turn=30\nslide=5". A contact set can stop it before: `reached` is "Contact" or nothing, then key and value.
+    std::string drive(int step, const std::string& values, int revision, bool preview, std::string& reached);
+    // When the first joint moves by `a`, the second one does by `b`. Without an `a` the link ends.
+    std::string link(int first, int second, const std::string& a, const std::string& b);
+    std::vector<std::string> interference(); // of what is shown: name, name, mm³; and shows where, until endPreview()
+    std::vector<std::string> partsList() const; // number, name, how many, mm³ of one, material
+    std::string partsCsv() const;
+    void explode(double factor); // only in the view, 0 = together
     int areas() const { return int(m_areas.size()); } // of sketches, in the view
     std::string save(); // empty on failure
     bool timelineSaved() const { return m_timelineSaved; } // false when the last save had to leave it out
@@ -178,6 +189,10 @@ private:
     State changed(int step, StepPtr next) const; // the part with this step added or replaced
     void nameParts(State& s, const Step& inserted) const; // a new step: its bodies get the names and paints of the other file
     void withComponent(Feature& f) const; // the bodies that an aligned part takes with it
+    std::vector<Item> wholeComponent(const TopoDS_Shape& picked) const; // a face of each body
+    TopoDS_Shape pickedOf(const Item& item) const;
+    std::string assembled(int step, Feature& f) const; // what a joint, group ... has to know besides what was picked
+    std::string moveJoint(int step, const std::map<std::string, double>& values, State& s) const;
     void commit(State state);
     void record(State state);
     std::string travel(int by);
@@ -210,6 +225,8 @@ private:
     Result m_last; // of the last command, so that OK after a preview costs nothing
     struct Offer { std::shared_ptr<const Body> body; std::string name; std::vector<std::pair<std::string, std::string>> looks; std::shared_ptr<const Sketch> svg; Dot size; std::shared_ptr<const Picture> picture; }; // names and paints
     Offer m_offer;
+    struct Driven { std::string key; std::map<std::string, double> at; std::vector<std::pair<std::string, std::string>> pairs; }; // the joint that is being moved, and what must not meet
+    Driven m_driven;
     struct Flat { std::shared_ptr<const Mesh> mesh; gp_Dir up; };
     void addCurves(const Step& s, Mesh& to) const; // of an SVG that is being placed
     std::vector<Flat> m_flats; // the profiles of pulled(),

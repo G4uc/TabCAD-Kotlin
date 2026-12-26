@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.g4uc.tabcad.kt.Command
 import io.github.g4uc.tabcad.kt.ToolGroup
+import io.github.g4uc.tabcad.kt.ToolTab
 import io.github.g4uc.tabcad.kt.Tools
 
 private const val CELL = 46f // dp
@@ -53,9 +54,9 @@ private const val GAP = 12f
 private class Zone(val section: ToolGroup, val shown: Boolean, val tools: List<Command>, val top: Float, columns: Int) {
     val height = maxOf(1, (tools.size + columns - 1) / columns) * CELL
 }
-private fun zones(tools: Map<ToolGroup, Tools>, sketch: Boolean, columns: Int): List<Zone> {
+private fun zones(tools: Map<ToolGroup, Tools>, tab: ToolTab, columns: Int): List<Zone> {
     var y = 0f
-    return ToolGroup.entries.filter { it.sketch == sketch }.flatMap { section ->
+    return ToolGroup.entries.filter { it.tab == tab }.flatMap { section ->
         val t = tools[section] ?: section.first
         val bar = Zone(section, true, t.shown, y + TITLE, columns)
         val menu = Zone(section, false, t.more, bar.top + bar.height + BETWEEN, columns)
@@ -66,17 +67,17 @@ private fun zones(tools: Map<ToolGroup, Tools>, sketch: Boolean, columns: Int): 
 
 /** Every tool is a block with its icon, which is dragged to where it should be: in the toolbar, or in the menu below it. */
 @Composable
-fun ToolbarEditor(tools: Map<ToolGroup, Tools>, sketch: Boolean, scroll: ScrollState, onChange: (Map<ToolGroup, Tools>) -> Unit) {
+fun ToolbarEditor(tools: Map<ToolGroup, Tools>, tab: ToolTab, scroll: ScrollState, onChange: (Map<ToolGroup, Tools>) -> Unit) {
     val c = LocalPalette.current
     var named by remember { mutableStateOf<Command?>(null) }
     var held by remember { mutableStateOf<Command?>(null) }
     var at by remember { mutableStateOf(Offset.Zero) } // of the pointer, in dp
     var top by remember { mutableFloatStateOf(0f) } // of the blocks in what is scrolled, in pixels
-    Label(named?.let { "${it.title}: " + if (tools.any { (s, t) -> s.sketch == sketch && it in t.shown }) "in the toolbar" else "in the menu" } ?: "Drag the tools to where you want them. Tap one to see its name.",
+    Label(named?.let { "${it.title}: " + if (tools.any { (s, t) -> s.tab == tab && it in t.shown }) "in the toolbar" else "in the menu" } ?: "Drag the tools to where you want them. Tap one to see its name.",
         Modifier.padding(vertical = 6.dp), 13, if (named == null) c.dim else c.text, bold = named != null, lines = 2)
     BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { top = it.positionInParent().y }) {
         val columns = (maxWidth.value / CELL).toInt().coerceAtLeast(1)
-        val all = zones(tools, sketch, columns)
+        val all = zones(tools, tab, columns)
         val density = LocalDensity.current.density
         val now by rememberUpdatedState(all)
         val drop by rememberUpdatedState({ command: Command ->

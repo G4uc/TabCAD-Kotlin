@@ -61,7 +61,7 @@ fun PullArrows(work: Workspace) {
         form.kind == Kind.Rectangular -> listOfNotNull(
             Handle("distance", 1, 1f, line).takeIf { (valueOf(form, "count") ?: 1.0) > 1 },
             if (line.size < 12) null else Handle("distance2", 1, 1f, line.copyOfRange(6, 12)).takeIf { (valueOf(form, "count2") ?: 1.0) > 1 })
-        form.kind == Kind.Align -> listOf(Handle("offset", 1, 1f, line))
+        form.kind == Kind.Align || form.kind == Kind.Joint -> listOf(Handle("offset", 1, 1f, line))
         form.values["direction"] == "two" -> listOf(Handle("distance", 1, 1f, line), Handle("distance2", -1, 1f, line))
         form.values["direction"] == "symmetric" -> listOf(Handle("distance", 1, 0.5f, line))
         else -> listOf(Handle("distance", 1, 1f, line))

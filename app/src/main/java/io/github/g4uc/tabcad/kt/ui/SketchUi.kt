@@ -60,12 +60,13 @@ import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.Size
 import io.github.g4uc.tabcad.kt.SketchState
 import io.github.g4uc.tabcad.kt.Words
+import io.github.g4uc.tabcad.kt.ToolTab
 import io.github.g4uc.tabcad.kt.Workspace
 
 /** The toolbar while a sketch is open */
 @Composable
 fun SketchRibbon(work: Workspace, settings: Settings, actions: Actions, modifier: Modifier) =
-    Row(modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { Sections(true, work, settings, actions) }
+    Row(modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { Sections(ToolTab.Sketch, work, settings, actions) }
 
 /** Constraints; the ones that fit the selection stand out. */
 @Composable

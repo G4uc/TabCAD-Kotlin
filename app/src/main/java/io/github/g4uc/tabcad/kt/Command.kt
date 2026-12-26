@@ -36,6 +36,18 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
     NormalAxis("Upright Axis on a Face", "normalaxis", kind = Kind.NormalAxis, brief = "Upright"),
     InsertPart("Insert Part", "insert", kind = Kind.Insert, brief = "Insert"),
     Align("Align", "align", kind = Kind.Align),
+    NewComponent("New Component", "newcomponent", brief = "Component"),
+    Ground("Ground", "ground", kind = Kind.Ground),
+    RigidGroup("Rigid Group", "rigidgroup", kind = Kind.RigidGroup, brief = "Group"),
+    Joint("Joint", "joint", kind = Kind.Joint),
+    AsBuiltJoint("As-Built Joint", "asbuilt", kind = Kind.AsBuilt, brief = "As-Built"),
+    JointOrigin("Joint Origin", "jointorigin", kind = Kind.JointOrigin, brief = "Origin"),
+    DriveJoints("Drive Joints", "drive", brief = "Drive"),
+    MotionLink("Motion Link", "motionlink", brief = "Link"),
+    ContactSet("Contact Set", "contact", kind = Kind.Contact, brief = "Contact"),
+    Interference("Interference", "interference", brief = "Interfere"),
+    PartsList("Parts List", "partslist", brief = "Parts List"),
+    ExplodedView("Exploded View", "exploded", brief = "Exploded"),
     Measure("Measure", "measure"),
     Section("Section Analysis", "section", Where.Both, brief = "Section"),
     Parameters("Parameters", "fx"),
@@ -106,7 +118,13 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
             None -> false
             Box -> part.canEdit && !part.hasBody
             Combine -> part.canEdit && part.browser.count { it.kind == "body" } > 1
-            Fillet, Chamfer, Shell, Move, Thread, RectangularPattern, CircularPattern, MirrorBody, SplitBody, TangentPlane, Align -> part.canEdit && part.hasBody
+            Fillet, Chamfer, Shell, Move, Thread, RectangularPattern, CircularPattern, MirrorBody, SplitBody, TangentPlane, Align, Ground, JointOrigin -> part.canEdit && part.hasBody
+            Joint, AsBuiltJoint, RigidGroup, ContactSet -> part.canEdit && part.browser.count { it.kind == "body" } > 1
+            Interference, ExplodedView -> !part.busy && part.browser.count { it.kind == "body" } > 1
+            DriveJoints -> part.canEdit && part.steps.any { it.isJoint }
+            MotionLink -> part.canEdit && part.steps.count { it.isJoint } > 1
+            PartsList -> !part.busy && !part.isMesh && part.hasBody
+            NewComponent -> part.canEdit
             OffsetPlane, AnglePlane, Midplane, CrossAxis, NormalAxis, AxisAlong, InsertPart -> part.canEdit
             Extrude, Revolve, Sweep, Loft -> part.canEdit && (part.hasBody || part.areas > 0)
             Sketch, Parameters, Save, ImportSvg, Picture -> part.canEdit
@@ -126,7 +144,7 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
 
     /** Highlighted in the toolbar */
     fun lit(work: Workspace): Boolean {
-        val s = work.scene.sketch ?: return if (this == Section) work.current?.section != null else if (this == Measure) work.measuring else kind != null && work.form?.kind == kind
+        val s = work.scene.sketch ?: return if (this == Section) work.current?.section != null else if (this == Measure) work.measuring else if (work.bench != null) work.bench?.tool == this else kind != null && work.form?.kind == kind
         return when {
             work.scene.projecting -> this == Project
             tool >= 0 -> s.tool == tool || this == Line && s.tool == Centerline.tool
@@ -141,6 +159,8 @@ enum class Command(val title: String, val glyph: String, val place: Where = Wher
         when (this) {
             None -> Unit
             Parameters -> work.parametersOpen = true
+            NewComponent -> work.newComponent()
+            DriveJoints, MotionLink, Interference, PartsList, ExplodedView -> work.toggleBench(this)
             InsertPart -> work.files = FileWindow(null, inserts = true)
             Measure -> if (work.measuring) work.closeMeasure() else work.openMeasure()
             Section -> work.toggleSection()

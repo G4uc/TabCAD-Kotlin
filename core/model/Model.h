@@ -1,4 +1,5 @@
 #pragma once
+#include "Assembly.h"
 #include "Operations.h"
 #include "Picture.h"
 #include "core/params/Expression.h"
@@ -21,7 +22,7 @@ struct Projection { int id = 0; Item edge; }; // the curve or point of the sketc
 struct Feature {
     int id = 0;
     std::string kind; // new body box sketch extrude revolve sweep loft shell fillet chamfer move thread mirror rectangular circular combine split
-                      // insert align svg
+                      // insert align svg joint asbuilt rigidgroup ground contact jointorigin
                       // offsetplane angleplane midplane tangentplane axis crossaxis normalaxis canvas
     std::map<std::string, std::string> values; // expressions and choices
     std::vector<Item> items;
@@ -47,11 +48,17 @@ struct Step {
     std::shared_ptr<const std::vector<Region>> regions; // and its areas
     std::vector<gp_Ax1> pulls;                      // where the arrows to pull start, and their directions
     gp_Ax1 axis;                                    // construction axes
+    std::vector<std::vector<std::string>> together; // bodies that hang together from this step on, by their keys
+    std::vector<std::string> marked;                // bodies that a step of the kind ground or contact is about
+    Pose pose;                                      // joints: how far it is moved, together with what it follows
     double wide = 0, high = 0, alpha = 1;           // pictures: millimetres, and how much hides what is behind
     bool isSketch() const { return feature->kind == "sketch" || isSvg(); }
     bool isSvg() const { return feature->kind == "svg"; } // the file is in feature->sketch, and stays as it was read
     bool isPlane() const { return ends("plane"); }
-    bool isAxis() const { return ends("axis"); }
+    bool isAxis() const { return ends("axis") || isOrigin(); }
+    bool isOrigin() const { return feature->kind == "jointorigin"; } // it goes with its part, so later steps ask Model::originOf()
+    bool isJoint() const { return feature->kind == "joint" || feature->kind == "asbuilt"; }
+    bool isAssembly() const { return isJoint() || feature->kind == "rigidgroup" || feature->kind == "ground" || feature->kind == "contact"; }
     bool isCanvas() const { return feature->kind == "canvas"; }
     bool isConstruction() const { return isPlane() || isAxis() || isCanvas(); } // the body stays as it was
     bool stands() const { return error.empty() && !feature->suppressed; }
@@ -76,6 +83,13 @@ struct Model {
     bool mentions(const std::string& name) const;
     // The flat faces that a step of the kind extrude, revolve ... starts from
     std::string profiles(const Feature& f, const Body& body, size_t count, bool separate, std::vector<ProfileFace>& out) const;
+    // Assemblies, see Joints.cpp
+    std::string originOf(const Feature& f, const Body& body, Mount& mount) const; // of a joint origin, where its part is in `body`
+    std::vector<std::string> hanging(std::vector<std::string> keys, size_t count) const; // with all bodies that are joined with them
+    std::vector<std::string> grounded(size_t count) const;
+    // Remembers how the parts stand to each other. Everything else of the step is known already.
+    std::string settle(Feature& f, const Body& body, size_t count) const;
+    const Item* anchor(const Item& item) const; // the face or edge that a joint origin sits on; other items stay what they are
     std::string placeSvg(const Feature& f, const Body& body, size_t count, Step& out) const; // without its areas
 
 private:
@@ -83,6 +97,9 @@ private:
     std::string label(const Feature& f, size_t count, const std::map<std::string, double>& numbers) const;
     std::string planeOf(const Item& item, const Body& body, size_t count, gp_Ax3& plane) const; // of a plane, a flat face or a line of a sketch
     const Step* construction(const std::string& name, size_t count) const; // null when it is gone
+    std::string mountOf(const Item& item, const Body& body, size_t count, Mount& mount) const;
+    Outcome assemble(const Feature& f, const Body& before, size_t count, const std::string& step, Step& out) const;
+    std::string poseOf(const Feature& f, size_t count, Pose& pose) const;
     std::string locate(const Feature& f, const Body& body, size_t count, Step& out) const;
     using AxisOf = std::function<std::string(const char* role, gp_Ax1& axis)>;
     using Number = std::function<double(const char* key, double low, double high)>;

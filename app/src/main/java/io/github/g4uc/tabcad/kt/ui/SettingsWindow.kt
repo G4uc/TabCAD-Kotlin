@@ -45,6 +45,7 @@ import io.github.g4uc.tabcad.kt.Look
 import io.github.g4uc.tabcad.kt.Settings
 import io.github.g4uc.tabcad.kt.Strong
 import io.github.g4uc.tabcad.kt.ToolGroup
+import io.github.g4uc.tabcad.kt.ToolTab
 import io.github.g4uc.tabcad.kt.Tools
 import io.github.g4uc.tabcad.kt.Workspace
 import io.github.g4uc.tabcad.kt.byName
@@ -238,10 +239,10 @@ private fun InputPage(settings: Settings, input: InputChoice, onChange: (InputCh
 
 @Composable
 private fun ToolbarPage(tools: Map<ToolGroup, Tools>, scroll: ScrollState, onChange: (Map<ToolGroup, Tools>) -> Unit) {
-    var sketch by remember { mutableStateOf(false) }
-    Switcher("Toolbar for", listOf(false to "Solid", true to "Sketch"), sketch) { sketch = it }
-    key(sketch) { ToolbarEditor(tools, sketch, scroll, onChange) }
-    val usual = ToolGroup.entries.filter { it.sketch == sketch }.associateWith { it.first }
+    var tab by remember { mutableStateOf(ToolTab.Solid) }
+    Switcher("Toolbar for", ToolTab.entries.map { it to it.title }, tab) { tab = it }
+    key(tab) { ToolbarEditor(tools, tab, scroll, onChange) }
+    val usual = ToolGroup.entries.filter { it.tab == tab }.associateWith { it.first }
     Box(Modifier.fillMaxWidth().padding(top = 8.dp)) { DialogButton("Reset toolbar", { onChange(tools + usual) }, Modifier.align(Alignment.CenterEnd), enabled = (tools + usual) != tools) }
 }
 

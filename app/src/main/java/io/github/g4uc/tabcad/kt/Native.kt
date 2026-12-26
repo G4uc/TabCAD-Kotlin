@@ -42,6 +42,7 @@ object Native {
     const val THREE_MF = 3
     const val OBJ = 4
     const val DXF = 5
+    const val CSV = 6 // the list of parts
 
     // history()
     const val GO_TO = 0
@@ -100,6 +101,17 @@ object Native {
     external fun browser(doc: Long): Array<String>
     external fun arrange(doc: Long, command: String): String?
     external fun render(doc: Long, command: String): String?
+    /** Joints that move: step, label, the step of the joint that it follows or -1, and for each motion key, name, value, smallest and largest, with tabs. */
+    external fun joints(doc: Long): Array<String>
+    /** Moves a joint to "turn=30\nslide=5". [reached] gets "Contact" or nothing, then key and value of each motion, with tabs. */
+    external fun drive(doc: Long, step: Int, values: String, revision: Int, preview: Boolean, reached: Array<String?>): String?
+    /** While the first joint moves by [a], the second one does by [b]; an empty [a] ends it. */
+    external fun link(doc: Long, first: Int, second: Int, a: String, b: String): String?
+    /** Shows what parts have in common until endPreview(): name, name, mm³ */
+    external fun interference(doc: Long): Array<String>
+    /** Number, name, how many, mm³ of one, material */
+    external fun partsList(doc: Long): Array<String>
+    external fun explode(doc: Long, factor: Double)
     external fun studio(doc: Long): FloatArray
     external fun bodiesOf(doc: Long, ids: IntArray): Array<String>
     external fun pull(doc: Long): DoubleArray?

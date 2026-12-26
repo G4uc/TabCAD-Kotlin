@@ -55,6 +55,8 @@ bool seatOn(const Body& body, const TopoDS_Shape& picked, Seat& seat); // a flat
 struct Fit { bool touch = false, flip = false; double offset = 0, angle = 0; }; // touch: only flush, not centre on centre; degrees
 // Moves the bodies that `moving` belong to so that `from` comes to `to`: flat faces against each other, axes into one line.
 Outcome align(const Body& in, const std::vector<TopoDS_Face>& moving, const Seat& from, const Seat& to, const Fit& fit, const std::string& step);
+// The bodies with these keys at another place, the others as they are
+Outcome carry(const Body& in, const std::vector<std::string>& keys, const gp_Trsf& where, const std::string& step);
 // The bodies that a face or an edge belongs to, by their keys
 std::vector<std::string> bodiesAt(const Body& in, const TopoDS_Shape& faceOrEdge);
 // Copies of the bodies that these faces belong to, one at each of `places`: bodies of their own, or joined with them.

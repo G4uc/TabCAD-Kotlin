@@ -205,7 +205,10 @@ std::string Document::arrange(const std::string& command) {
         while (!look("group.g" + std::to_string(n)).empty()) ++n;
         for (const auto& [k, v] : steps()[0]->feature->values) same += k.rfind("group.", 0) == 0 && v == id;
         const std::string g = "g" + std::to_string(n);
-        setLook(next, {{"group." + g, id}, {"name." + g, (id == "folder" ? "Folder" : "Component") + std::to_string(same)}});
+        std::map<std::string, std::string> values{{"group." + g, id}, {"name." + g, (id == "folder" ? "Folder" : "Component") + std::to_string(same)}};
+        std::istringstream keys(rest);
+        for (std::string k; keys >> k;) if (k[0] == 'b') values["in." + k] = g;
+        setLook(next, values);
         record(std::move(next));
         return {};
     }
@@ -278,6 +281,16 @@ void Document::addConstruction(const Step& s, std::uint32_t id, const Mesh& arou
         const double more = std::max(2., (high - low) * 0.12);
         return std::pair<double, double>(low - more, high + more);
     };
+    if (s.isOrigin()) { // a small cross, and a longer line where the part goes on
+        const gp_Pnt o = s.plane.Location();
+        double size = 0;
+        for (int k = 0; some && k < 3; ++k) size = std::max(size, double(around.max[k]) - around.min[k]);
+        size = std::max(1., (some ? size : 60) * 0.05);
+        const gp_Vec ways[3] = {gp_Vec(s.plane.XDirection()) * size, gp_Vec(s.plane.YDirection()) * size, gp_Vec(s.plane.Direction()) * size};
+        for (int k = 0; k < 3; ++k) border(k < 2 ? o.Translated(-ways[k]) : o, o.Translated(ways[k] * (k < 2 ? 1 : 2)));
+        for (int k = 0; k < 4; ++k) border(o.Translated(ways[k % 2] * (k < 2 ? 0.6 : -0.6)), o.Translated(ways[(k + 1) % 2] * (k == 0 || k == 3 ? 0.6 : -0.6)));
+        return;
+    }
     if (s.isAxis()) { // long and short dashes, like a centreline
         const gp_Pnt from = s.axis.Location();
         const gp_Vec way(s.axis.Direction());
@@ -416,7 +429,9 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
         if (s.isCanvas()) { if (visible(int(i)) && !folded("s" + std::to_string(s.feature->id))) addConstruction(s, 0, *all, *all); continue; }
         auto& list = s.isPlane() ? m_planes : m_curves;
         list.push_back({{}, (s.isPlane() ? "w:" : "x:") + std::to_string(s.feature->id) + ":", {}});
-        if (visible(int(i)) && !folded("s" + std::to_string(s.feature->id))) addConstruction(s, (s.isPlane() ? kPlaneBit : kCurveBit) | std::uint32_t(list.size()), *all, *all);
+        Step here = s;
+        if (Mount m; s.isOrigin() && model().originOf(*s.feature, steps()[base() - 1]->body, m).empty()) here.plane = m.frame; // it went with its part
+        if (visible(int(i)) && !folded("s" + std::to_string(s.feature->id))) addConstruction(here, (s.isPlane() ? kPlaneBit : kCurveBit) | std::uint32_t(list.size()), *all, *all);
     }
     if (all->triangles.empty() && !all->canvases.empty()) { // a picture alone, or with sketches
         if (all->curves.empty()) for (int k = 0; k < 3; ++k) { all->min[k] = 1e30f; all->max[k] = -1e30f; }
@@ -755,30 +770,9 @@ void Document::nameParts(State& s, const Step& inserted) const {
     setLook(s, values);
 }
 void Document::withComponent(Feature& f) const {
-    const Body& b = model().steps[base() - 1]->body;
     f.items.erase(std::remove_if(f.items.begin(), f.items.end(), [](const Item& i) { return i.role == "body"; }), f.items.end());
     const auto from = f.with("from");
-    if (from.empty() || b.empty() || (from[0]->name[0] != 'f' && from[0]->name[0] != 'e')) return;
-    const std::string name = from[0]->name.substr(2);
-    const TopoDS_Shape picked = from[0]->name[0] == 'f' ? TopoDS_Shape(findFace(b, name, from[0]->near)) : TopoDS_Shape(findEdge(b, name, from[0]->near));
-    if (picked.IsNull()) return;
-    const auto own = bodiesAt(b, picked);
-    const auto around = [&](std::string id) { // the largest component that it is in
-        std::string found;
-        for (int k = 0; k < 10 && !(id = home(id)).empty(); ++k) if (look("group." + id) == "component") found = id;
-        return found;
-    };
-    const std::string component = own.empty() ? "" : around(own[0]);
-    const auto keys = bodyKeys(b);
-    TopTools_IndexedMapOfShape solids, faces;
-    TopExp::MapShapes(b.shape, TopAbs_SOLID, solids);
-    TopExp::MapShapes(b.shape, TopAbs_FACE, faces);
-    for (int i = 1; i <= solids.Extent(); ++i) {
-        const std::string& k = keys[size_t(i - 1)];
-        if (std::find(own.begin(), own.end(), k) == own.end() && (component.empty() || around(k) != component)) continue;
-        const TopoDS_Face face = TopoDS::Face(TopExp_Explorer(solids(i), TopAbs_FACE).Current());
-        f.items.push_back({"body", "f:" + b.names[size_t(faces.FindIndex(face) - 1)], middle(face)});
-    }
+    if (!from.empty()) for (auto& i : wholeComponent(pickedOf(*from[0]))) f.items.push_back(std::move(i));
 }
 
 std::string Document::feature(int step, const std::string& spec, int revision, std::shared_ptr<Feature>& out) const {
@@ -811,6 +805,7 @@ std::string Document::feature(int step, const std::string& spec, int revision, s
         }
     }
     if (out->kind == "align" && spec.find("@from=") != std::string::npos) withComponent(*out);
+    if (Step now; now.feature = out, now.isAssembly()) if (const auto why = assembled(step, *out); !why.empty()) return why;
     if (step < 0 && !out->value("operation").empty()) { // hidden bodies are left alone
         std::string skip;
         for (const auto& k : hiddenBodies()) skip += (skip.empty() ? "" : " ") + k;
@@ -958,6 +953,7 @@ bool Document::darken() {
 void Document::endPreview() {
     m_scene->setPreview(nullptr);
     m_last = {};
+    m_driven = {};
     m_flats.clear();
     m_flatsKey.clear();
 }

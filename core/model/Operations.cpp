@@ -828,7 +828,7 @@ bool seatOn(const Body& body, const TopoDS_Shape& picked, Seat& seat) {
         if (ProfileFace p; profileFace(body, face, p)) { // the middle of the box around it, as it lies: a hole in it changes nothing
             const gp_Ax3 plane = gp_Ax3(gp_Pnt(), p.up);
             gp_Trsf flat;
-            flat.SetTransformation(plane, gp_Ax3());
+            flat.SetTransformation(gp_Ax3(), plane);
             Bnd_Box box;
             BRepBndLib::AddOptimal(BRepBuilderAPI_Transform(face, flat, Standard_False).Shape(), box, Standard_False, Standard_False);
             if (box.IsVoid()) return false;
@@ -881,6 +881,16 @@ Outcome align(const Body& in, const std::vector<TopoDS_Face>& of, const Seat& fr
         if (from.line || to.line) there.Translate(up * along);              // it stays where it is along the axis
         else if (fit.touch) there = from.at.Translated(up * (fit.offset - along)); // and here beside it
         const Body put = placed(moving, shifted(gp_Vec(from.at, there)) * spin * turn, false, step);
+        return put.empty() ? failed(sorry) : Outcome{replaced(in, keys, put), {}};
+    });
+}
+
+Outcome carry(const Body& in, const std::vector<std::string>& keys, const gp_Trsf& where, const std::string& step) {
+    const char* sorry = "This body cannot be moved.";
+    return guarded(sorry, [&]() -> Outcome {
+        const Body moving = only(in, keys);
+        if (moving.empty()) return failed("Select a body first.");
+        const Body put = placed(moving, where, false, step);
         return put.empty() ? failed(sorry) : Outcome{replaced(in, keys, put), {}};
     });
 }
