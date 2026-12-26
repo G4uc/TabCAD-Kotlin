@@ -25,7 +25,9 @@ import io.github.g4uc.tabcad.kt.trace
 /** How far the window at the right was moved from its usual place, in dp. All these windows share it, and it is kept. */
 class WindowPlace(private val settings: Settings) {
     var shift by mutableStateOf(Offset(settings.windowX, settings.windowY)); private set
-    var real = Offset.Zero // where the edges of the view let it be
+    var least = Offset.Zero // how far the edges of the view let it go
+    var most = Offset.Zero
+    private val real get() = Offset(shift.x.coerceIn(least.x, most.x), shift.y.coerceIn(least.y, most.y))
     val moved by derivedStateOf { shift != Offset.Zero } // so that nothing is composed again while the window follows the finger
     fun move(by: Offset) { shift += by }
     fun settle(at: Offset = real) {
@@ -45,13 +47,14 @@ fun Modifier.movesWindow(place: WindowPlace?): Modifier = if (place == null) thi
             var far = Offset.Zero
             var moving = false
             while (true) {
-                val now = awaitPointerEvent().changes.firstOrNull { it.id == finger }?.takeIf { it.pressed } ?: break
+                val now = awaitPointerEvent().changes.firstOrNull { it.id == finger } ?: break
                 far += now.positionChange()
-                if (!moving && far.getDistance() < 4.dp.toPx()) continue
+                if (!moving && (!now.pressed || far.getDistance() < 4.dp.toPx())) { if (now.pressed) continue else break }
                 moving = true
                 now.consume()
                 place.move(Offset(far.x.toDp().value, far.y.toDp().value)) // the first time also the way until here, so that it stays under the finger
                 far = Offset.Zero
+                if (!now.pressed) break // only now, because Android guesses ahead while a finger moves and corrects it here
             }
             if (moving) place.settle()
         }
@@ -69,9 +72,12 @@ fun SideWindow(place: WindowPlace, top: Dp, window: @Composable () -> Unit) {
             for (it in all) {
                 val home = space.maxWidth - it.width - edge
                 val start = if (space.maxWidth < 600.dp.roundToPx()) (space.maxHeight - it.height - 60.dp.roundToPx()).coerceAtLeast(above) else above
-                val x = (home + place.shift.x.dp.roundToPx()).coerceIn(0, (space.maxWidth - it.width).coerceAtLeast(0))
-                val y = (start + place.shift.y.dp.roundToPx()).coerceIn(0, (space.maxHeight - 48.dp.roundToPx()).coerceAtLeast(0))
-                place.real = Offset((x - home).toDp().value, (y - start).toDp().value)
+                val right = (space.maxWidth - it.width).coerceAtLeast(0)
+                val low = (space.maxHeight - 48.dp.roundToPx()).coerceAtLeast(0)
+                val x = (home + place.shift.x.dp.roundToPx()).coerceIn(0, right)
+                val y = (start + place.shift.y.dp.roundToPx()).coerceIn(0, low)
+                place.least = Offset((-home).toDp().value, (-start).toDp().value)
+                place.most = Offset((right - home).toDp().value, (low - start).toDp().value)
                 it.placeWithLayer(x, y) // drawn once and only shifted
             }
         }
