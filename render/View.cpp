@@ -238,6 +238,13 @@ std::vector<Mark> View::sketchMarks() const {
         m.width *= scale;
         for (auto& p : m.points) p = {o.x + x.x * p.x + y.x * p.y, o.y + x.y * p.x + y.y * p.y};
     }
+    marks.erase(std::remove_if(marks.begin(), marks.end(), [&](const Mark& m) { // nobody sees what is beside the screen
+        if (m.kind == Mark::Band || m.kind == Mark::Layer) return false;
+        Dot lo{1e30, 1e30}, hi{-1e30, -1e30};
+        for (const auto& p : m.points) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)}; }
+        const double more = m.kind == Mark::Text ? 100 : 20;
+        return hi.x < -more || hi.y < -more || lo.x > m_size.x + more || lo.y > m_size.y + more;
+    }), marks.end());
     marks.insert(marks.end(), box.begin(), box.end());
     return marks;
 }
@@ -316,7 +323,7 @@ bool View::handNear(Vec2 pen) const {
 // The hand that writes lies below the pen and on its own side. A finger that rests anywhere else is of the other hand.
 bool View::onFreeSide(Vec2 pen) const {
     if ((m_leftHanded ? m_downAt.x - pen.x : pen.x - m_downAt.x) > kFreeSide) return true;
-    return m_penCame - m_downSince >= kTogetherMs && !m_isHand && (pen.y - m_downAt.y > kFreeSide || length(m_downAt - pen) > kHandReach);
+    return std::abs(m_penCame - m_downSince) >= kTogetherMs && !m_isHand && (pen.y - m_downAt.y > kFreeSide || length(m_downAt - pen) > kHandReach);
 }
 void View::penNear(Vec2 pen, std::int64_t ms) {
     if (m_touchCount && !m_isHand && !m_isFree) { if (onFreeSide(pen)) m_isFree = true; else if (handNear(pen)) m_isHand = true; }
@@ -329,11 +336,12 @@ unsigned View::updateHold(std::int64_t ms) {
     const bool rests = resting(ms), kept = ms < m_heldUntil;
     const int now = rests ? 1 : kept ? 2 : 0;
     unsigned change = 0;
+    if (m_editor) m_editor->setStraight(now != 0);
     if (kept) { m_laterDelay = int(m_heldUntil - ms); change = Later; }
     else if (!rests && m_touchCount == 1 && !m_dragging && ms - m_downSince < kRestMs) { m_laterDelay = int(kRestMs - (ms - m_downSince)); change = Later; }
     if (now == m_holdShown) return change;
     m_holdShown = now;
-    return change | Holding;
+    return change | Holding | (m_editor ? unsigned(Drawing) : 0u);
 }
 unsigned View::later(std::int64_t ms) {
     Lock l(m_mutex);
@@ -397,6 +405,7 @@ unsigned View::pen(Action action, const std::vector<Vec2>& points, Extra extra, 
     m_penFar = std::max(m_penFar, length(at - m_pressAt));
     if (extra.button != m_penButtonDown) { change |= penButton(extra.button, at); m_penDragging = m_penMenu = true; if (m_boxing) change |= Drawing; m_boxing = false; }
     if (m_penButtonDown) return change;
+    if (draws && m_penAssumes) m_heldUntil = ms + kKeepMs; // for the whole stroke
     if (draws) return change | sketchPen(action, points, m_penAdds || extra.add, kPenReach);
     if (m_boxes && !m_penMenu && m_penFar > kPenTap) {
         m_boxing = true;

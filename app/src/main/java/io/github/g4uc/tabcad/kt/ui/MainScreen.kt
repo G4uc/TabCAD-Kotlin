@@ -105,7 +105,12 @@ fun MainScreen(work: Workspace, actions: Actions, palette: Palette) {
                     MeasuredLines(work)
                     Browser(work, Modifier.padding(8.dp))
                     NavigationBar(work, actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
-                    val notice = if (work.scene.holding) "Selecting several: ${work.scene.selection.lowercase()}" else work.scene.hint
+                    val tool = work.scene.sketch?.tool
+                    val notice = when {
+                        !work.scene.holding -> work.scene.hint
+                        tool in STRAIGHT -> "Steps of 45°"
+                        else -> "Selecting several: ${work.scene.selection.lowercase()}"
+                    }
                     if (notice.isNotEmpty()) Panel(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
                         Label(notice, Modifier.padding(12.dp, 8.dp), color = if (work.scene.holding) palette.accent else palette.text, bold = work.scene.holding)
                     }
@@ -323,3 +328,6 @@ private fun Questions(work: Workspace, actions: Actions) {
     }
     work.problem?.let { MessageBox(it, { work.problem = null }) { DialogButton("OK", { work.problem = null }, primary = true) } }
 }
+
+/** A resting finger keeps the next point of these in steps of 45° from the one before. */
+private val STRAIGHT = listOf(Command.Line, Command.Centerline, Command.Rectangle, Command.Arc, Command.Polygon, Command.Ellipse, Command.Spline, Command.Slot).map { it.tool }

@@ -43,6 +43,18 @@ void SketchEditor::changed() {
     m_hoverId = 0;
     m_hoverArea.clear();
     findJoints();
+    std::map<int, int> uses; // points that hold something else, too, are always there
+    for (const auto& c : m_sketch.curves) { for (int id : {c.a, c.b, c.c}) uses[id] += 2; for (size_t i = isClosed(c) ? 1 : 0; i < c.through.size(); ++i) ++uses[c.through[i]]; }
+    for (const auto& r : m_sketch.rules) for (int id : r.items) uses[id] += 2;
+    for (const auto& t : m_sketch.texts) uses[t.at] += 2;
+    m_dense.clear();
+    for (const auto& c : m_sketch.curves) if (c.kind == CurveKind::Spline && c.through.size() > 12) {
+        double way = 0;
+        for (size_t i = 1; i < c.through.size(); ++i) way += size(m_sketch.at(c.through[i]) - m_sketch.at(c.through[i - 1]));
+        for (int id : c.through) if (uses[id] == 1 && id != Sketch::kOrigin) m_dense.push_back({id, way / double(c.through.size() - 1)});
+    }
+    std::sort(m_dense.begin(), m_dense.end());
+    m_dense.erase(std::unique(m_dense.begin(), m_dense.end()), m_dense.end());
     if (m_tool == SketchTool::Freehand) selectStrokes();
 }
 void SketchEditor::findJoints() {
@@ -235,7 +247,7 @@ SketchEditor::Snap SketchEditor::snap(Dot p, double mm, const Dot* from) const {
     Snap s;
     s.at = p;
     double best = (m_reach + 3) * mm;
-    for (const auto& q : m_sketch.points) if (const double d = size(q.at - p); d < best && !std::binary_search(m_joints.begin(), m_joints.end(), q.id)) { best = d; s = {q.at, q.id, 0, 0, false, false}; }
+    for (const auto& q : m_sketch.points) if (const double d = size(q.at - p); d < best && !std::binary_search(m_joints.begin(), m_joints.end(), q.id) && !crowded(q.id, mm)) { best = d; s = {q.at, q.id, 0, 0, false, false}; }
     if (s.point) return s;
     for (const auto& c : m_sketch.curves) {
         if (c.kind != CurveKind::Line) continue;
@@ -258,6 +270,45 @@ SketchEditor::Snap SketchEditor::snap(Dot p, double mm, const Dot* from) const {
     return s;
 }
 
+bool SketchEditor::straightens() const {
+    return follows() || m_tool == SketchTool::Spline || m_tool == SketchTool::Polygon || m_tool == SketchTool::Rectangle || (m_tool == SketchTool::Circle && m_way);
+}
+SketchEditor::Snap SketchEditor::aim(Dot p, double mm) const {
+    if (m_placed.empty()) return snap(p, mm);
+    const Dot a = m_tool == SketchTool::Arc && m_way ? m_placed[0].at : m_placed.back().at, d = p - a; // an arc around its centre
+    const bool any = m_tool == SketchTool::Line || m_tool == SketchTool::Centreline || m_tool == SketchTool::Spline || (m_tool == SketchTool::Arc && m_way);
+    if (!m_straight || !straightens() || !(any || m_placed.size() == 1) || size(d) < kSlop * mm) return snap(p, mm, follows() ? &m_placed.back().at : nullptr);
+    static const Dot kWays[] = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
+    const double turn = std::atan2(d.y, d.x) / (kPi / 4);
+    const bool square = m_tool == SketchTool::Rectangle && m_way != 2; // its opposite corner
+    const Dot w = kWays[size_t((square ? 2 * int(std::floor(turn / 2)) + 1 : int(std::lround(turn))) + 8) % 8];
+    const Dot q = a + w * (dot(d, w) / dot(w, w));
+    Snap s;
+    s.at = q;
+    s.level = w.y == 0;
+    s.upright = w.x == 0;
+    double best = (m_reach + 3) * mm; // from here on only what lies on this way
+    const auto on = [&](Dot o) { return std::abs(cross(o - a, w)) < 1e-6 && size(o - a) > 1e-6; };
+    for (const auto& o : m_sketch.points) if (const double far = size(o.at - q); far < best && on(o.at) && !std::binary_search(m_joints.begin(), m_joints.end(), o.id) && !crowded(o.id, mm)) { best = far; s = {o.at, o.id, 0, 0, s.level, s.upright}; }
+    if (s.point) return s;
+    for (const auto& c : m_sketch.curves) if (c.kind == CurveKind::Line) {
+        const Dot m = (m_sketch.at(c.a) + m_sketch.at(c.b)) * 0.5;
+        if (const double far = size(m - q); far < best && on(m)) { best = far; s = {m, 0, 0, c.id, s.level, s.upright}; }
+    }
+    if (s.middle) return s;
+    Track way;
+    way.a = a;
+    way.d = (q - a) * (1 + best / size(q - a));
+    for (const auto& c : m_sketch.curves) if (distanceTo(m_sketch, c, q) < best) for (const auto& k : meetings(way, Track(m_sketch, c))) {
+        const Dot m = way.at(k.first);
+        if (const double far = size(m - q); far < best && size(m - a) > 1e-6) { best = far; s = {m, 0, c.id, 0, s.level, s.upright}; }
+    }
+    if (s.curve || !m_grid) return s;
+    const double g = gridStep(mm), t = w.x != 0 ? (std::round(q.x / g) * g - a.x) * w.x : (std::round(q.y / g) * g - a.y) * w.y;
+    if (t > 1e-6) s.at = a + w * t;
+    return s;
+}
+
 int SketchEditor::hit(Dot p, double mm) const {
     const bool sizes = m_tool == SketchTool::Select || m_tool == SketchTool::Dimension;
     if (sizes) for (const auto& r : m_sketch.rules) if (isDimension(r.kind)) {
@@ -267,7 +318,7 @@ int SketchEditor::hit(Dot p, double mm) const {
     if (m_areasOnly && m_tool == SketchTool::Select) return 0;
     int best = 0;
     double nearest = (m_reach + 2) * mm;
-    for (const auto& q : m_sketch.points) if (const double d = size(q.at - p); d < nearest && !std::binary_search(m_joints.begin(), m_joints.end(), q.id)) { nearest = d; best = q.id; }
+    for (const auto& q : m_sketch.points) if (const double d = size(q.at - p); d < nearest && !std::binary_search(m_joints.begin(), m_joints.end(), q.id) && !crowded(q.id, mm)) { nearest = d; best = q.id; }
     if (best) return best;
     if (m_tool == SketchTool::Select) for (size_t i = 0; i < m_sketch.rules.size(); ++i) if (!isDimension(m_sketch.rules[i].kind) && size(glyphAt(i, mm) - p) < 8 * mm) return m_sketch.rules[i].id;
     nearest = (m_reach + 2) * mm;
@@ -549,7 +600,7 @@ void SketchEditor::release(Dot p, double mm) {
     if (needed()) {
         if (m_first && !m_moved && needed() > 1) return; // the first point; the next tap goes on
         if (closes(p, mm)) { m_placed.push_back(m_placed[0]); create(); return; }
-        if (needed() > 1) place(snap(p, mm, follows() ? &m_placed.back().at : nullptr));
+        if (needed() > 1) place(aim(p, mm));
         if (m_placed.size() >= needed()) create();
         return;
     }
@@ -564,7 +615,7 @@ void SketchEditor::release(Dot p, double mm) {
         const auto in = [&](Dot q) { return q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y; };
         if (!m_add) { m_selected.clear(); m_areas.clear(); }
         for (const auto& c : m_sketch.curves) {
-            const auto o = outline(c, 0, c.kind == CurveKind::Line ? 1 : sweep(m_sketch, c));
+            const auto o = outline(c, 0, c.kind == CurveKind::Line ? 1 : sweep(m_sketch, c), 0.2 * mm);
             if (std::all_of(o.begin(), o.end(), in) && !has(m_selected, c.id)) m_selected.push_back(c.id);
         }
     } else if (m_tool == SketchTool::Trim) tap(p, mm, false);
@@ -1120,12 +1171,10 @@ std::string SketchEditor::hint() const {
 
 // ---- how it looks ----------------------------------------------------------------------
 
-std::vector<Dot> SketchEditor::outline(const SketchCurve& c, double from, double to) const {
-    if (c.kind == CurveKind::Line) return {along(full(), c, from), along(full(), c, to)};
-    const int parts = std::max(2, int(std::ceil(std::abs(to - from) / (c.kind == CurveKind::Spline ? 3 : 4))));
-    std::vector<Dot> v;
-    for (int i = 0; i <= parts; ++i) v.push_back(along(full(), c, from + (to - from) * i / parts));
-    return v;
+std::vector<Dot> SketchEditor::outline(const SketchCurve& c, double from, double to, double tolerance) const { return polyline(Track(full(), c), from, to, tolerance); }
+bool SketchEditor::crowded(int point, double mm) const {
+    const auto at = std::lower_bound(m_dense.begin(), m_dense.end(), std::pair<int, double>(point, 0));
+    return at != m_dense.end() && at->first == point && at->second < 10 * mm && !has(m_selected, point);
 }
 
 std::string SketchEditor::sizeText(const SketchRule& r) const {
@@ -1269,7 +1318,7 @@ void SketchEditor::draft(std::vector<Mark>& out, double mm) const {
         if (!s.offset(m_selected, d, "", {}, nullptr, made, rule).empty()) return;
         std::vector<int> more;
         if (m_copyType && s.offset(m_selected, -std::copysign(other, d), "", {}, nullptr, more, rule).empty()) made.insert(made.end(), more.begin(), more.end());
-        for (int id : made) { std::vector<Dot> v; const auto& c = *s.curve(id); const double end = c.kind == CurveKind::Line ? 1 : sweep(s, c); const int parts = c.kind == CurveKind::Line ? 1 : std::max(8, int(end / 6)); for (int i = 0; i <= parts; ++i) v.push_back(along(s, c, end * i / parts)); out.push_back({Mark::Line, Ink::Draft, std::move(v), {}}); }
+        for (int id : made) { std::vector<Dot> v; const auto& c = *s.curve(id); const double end = c.kind == CurveKind::Line ? 1 : sweep(s, c); v = polyline(Track(s, c), 0, end, 0.2 * mm); out.push_back({Mark::Line, Ink::Draft, std::move(v), {}}); }
         char text[40];
         std::snprintf(text, sizeof text, "%.4g", std::abs(d));
         out.push_back({Mark::Text, Ink::Draft, {m_at + Dot{0, 26 * mm}}, text});
@@ -1306,8 +1355,7 @@ void SketchEditor::draft(std::vector<Mark>& out, double mm) const {
     for (const auto& c : s.curves) {
         std::vector<Dot> v;
         const double end = c.kind == CurveKind::Line ? 1 : sweep(s, c);
-        const int parts = c.kind == CurveKind::Line ? 1 : std::max(60, int(end / 4));
-        for (int i = 0; i <= parts; ++i) v.push_back(along(s, c, end * i / parts));
+        v = polyline(Track(s, c), 0, end, 0.2 * mm);
         out.push_back({Mark::Line, m_tool == SketchTool::Centreline ? Ink::Centre : m_construction || c.construction ? Ink::Construction : Ink::Draft, std::move(v), {}});
     }
     out.push_back({Mark::Text, Ink::Draft, {p.back() + Dot{0, 26 * mm}}, text});
@@ -1316,7 +1364,7 @@ std::vector<Dot> SketchEditor::pointsNow(double mm) const {
     std::vector<Dot> p;
     for (const auto& s : m_placed) p.push_back(s.at);
     if (p.size() < needed() && (m_hovering || m_tool != SketchTool::Spline)) {
-        const Dot q = closes(m_at, mm) ? m_placed[0].at : snap(m_at, mm, follows() && !m_placed.empty() ? &m_placed.back().at : nullptr).at;
+        const Dot q = closes(m_at, mm) ? m_placed[0].at : aim(m_at, mm).at;
         if (p.empty() || size(q - p.back()) > 1e-9) p.push_back(q);
     }
     return fitted(std::move(p));
@@ -1342,7 +1390,7 @@ std::vector<Mark> SketchEditor::marks(double mm) const {
         Mark m{Mark::Area, std::find(m_areas.begin(), m_areas.end(), r.key) != m_areas.end() ? Ink::PickedArea : r.key == m_hoverArea ? Ink::HoverArea : Ink::Area, {}, {}};
         const auto add = [&](const Loop& l) {
             const size_t start = m.points.size(); // not l[0].a: while something is dragged, the curves are already somewhere else
-            for (const auto& p : l) { const auto o = outline(*full().curve(p.curve), p.from, p.to); m.points.insert(m.points.end(), o.begin(), o.end()); }
+            for (const auto& p : l) { const auto o = outline(*full().curve(p.curve), p.from, p.to, 0.2 * mm); m.points.insert(m.points.end(), o.begin(), o.end()); }
             m.points.push_back(Dot(m.points[start]));
         };
         add(r.outer); // even-odd filling: the way to a hole and back cancels out
@@ -1356,7 +1404,7 @@ std::vector<Mark> SketchEditor::marks(double mm) const {
     const auto below = std::ptrdiff_t(out.size());
     for (const auto& c : m_sketch.curves) {
         const Ink ink = has(m_selected, c.id) ? Ink::Selected : c.id == m_hoverId && m_tool != SketchTool::Trim ? Ink::Hover : c.centre ? Ink::Centre : c.construction ? Ink::Construction : c.fixed ? Ink::Reference : free(c.id) ? Ink::Free : Ink::Fixed;
-        (rubs && byHand(c) ? rubbed : out).push_back({Mark::Line, ink, outline(c, 0, c.kind == CurveKind::Line ? 1 : sweep(m_sketch, c)), {}});
+        (rubs && byHand(c) ? rubbed : out).push_back({Mark::Line, ink, outline(c, 0, c.kind == CurveKind::Line ? 1 : sweep(m_sketch, c), 0.2 * mm), {}});
     }
     if (rubs) { // it goes away while the pen moves, as it will when the pen is lifted
         rubbed.insert(rubbed.begin(), Mark{Mark::Layer, Ink::Remove, {}, {}});
@@ -1368,10 +1416,10 @@ std::vector<Mark> SketchEditor::marks(double mm) const {
         double t = 0, from = 0, to = c->kind == CurveKind::Line ? 1 : sweep(m_sketch, *c);
         distanceTo(m_sketch, *c, m_at, &t);
         for (const auto& x : crossings(m_sketch, c->id)) { if (x.t <= t) from = std::max(from, x.t); else to = std::min(to, x.t); }
-        out.push_back({Mark::Line, Ink::Remove, outline(*c, from, to), {}});
+        out.push_back({Mark::Line, Ink::Remove, outline(*c, from, to, 0.2 * mm), {}});
     }
     for (const auto& p : m_sketch.points) {
-        if (std::binary_search(m_joints.begin(), m_joints.end(), p.id) && !has(m_selected, p.id)) continue;
+        if ((std::binary_search(m_joints.begin(), m_joints.end(), p.id) && !has(m_selected, p.id)) || crowded(p.id, mm)) continue;
         out.push_back({Mark::Spot, has(m_selected, p.id) ? Ink::Selected : p.id == m_hoverId ? Ink::Hover : p.fixed ? Ink::Reference : free(p.id) ? Ink::Free : Ink::Fixed, {p.at}, {}});
     }
     for (size_t i = 0; i < m_sketch.rules.size(); ++i) {
@@ -1394,7 +1442,7 @@ std::vector<Mark> SketchEditor::marks(double mm) const {
     draft(out, mm);
     if (m_hovering && closes(m_at, mm)) out.push_back({Mark::Spot, Ink::Snap, {m_placed[0].at}, "point"});
     else if (m_hovering && needed()) {
-        const Snap s = snap(m_at, mm, !m_placed.empty() && follows() ? &m_placed.back().at : nullptr);
+        const Snap s = aim(m_at, mm);
         out.push_back({Mark::Spot, Ink::Snap, {s.at}, s.point ? "point" : s.middle ? "middle" : s.curve ? "curve" : ""});
         if (s.level || s.upright) out.push_back({Mark::Text, Ink::Snap, {s.at + Dot{16 * mm, -16 * mm}}, glyph(s.level ? Rule::Horizontal : Rule::Vertical)});
     }

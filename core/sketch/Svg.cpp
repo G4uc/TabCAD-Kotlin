@@ -205,8 +205,9 @@ public:
 private:
     static Box tight(const Sketch& s, const SketchCurve& c) { // boxOf() is a little larger
         const double end = c.kind == CurveKind::Line ? 1 : sweep(s, c);
-        Box b{along(s, c, 0), along(s, c, 0)};
-        for (int i = 1; i <= 200; ++i) { const Dot p = along(s, c, end * i / 200); b = {{std::min(b.low.x, p.x), std::min(b.low.y, p.y)}, {std::max(b.high.x, p.x), std::max(b.high.y, p.y)}}; }
+        const Track track(s, c);
+        Box b{track.at(0), track.at(0)};
+        for (int i = 1; i <= 200; ++i) { const Dot p = track.at(end * i / 200); b = {{std::min(b.low.x, p.x), std::min(b.low.y, p.y)}, {std::max(b.high.x, p.x), std::max(b.high.y, p.y)}}; }
         return b;
     }
     bool shown(const Tag& t) const {

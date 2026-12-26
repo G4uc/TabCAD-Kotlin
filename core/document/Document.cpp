@@ -1,5 +1,6 @@
 #include "Document.h"
 #include "core/sketch/Svg.h"
+#include "core/sketch/Bent.h"
 #include "core/kernel/TestPart.h"
 #include <unordered_map>
 #include <set>
@@ -296,6 +297,46 @@ void Document::addConstruction(const Step& s, std::uint32_t id, const Mesh& arou
     for (int k = 0; k < 4; ++k) border(c[k], c[(k + 1) % 4]);
 }
 
+static bool same(const gp_Ax3& a, const gp_Ax3& b) {
+    return a.Location().Distance(b.Location()) == 0 && a.XDirection().XYZ().IsEqual(b.XDirection().XYZ(), 0) && a.YDirection().XYZ().IsEqual(b.YDirection().XYZ(), 0);
+}
+static double fineness(const Sketch& s) { // for the straight ways of its curves, in mm
+    Dot lo{1e30, 1e30}, hi{-1e30, -1e30};
+    for (const auto& p : s.points) { lo = {std::min(lo.x, p.at.x), std::min(lo.y, p.at.y)}; hi = {std::max(hi.x, p.at.x), std::max(hi.y, p.at.y)}; }
+    for (const auto& c : s.curves) if (c.kind == CurveKind::Circle) hi.x = std::max(hi.x, lo.x + c.r);
+    return std::clamp(size(hi - lo) / 8000, 0.001, 0.02);
+}
+std::shared_ptr<const Document::Drawn> Document::draw(const Step& s) {
+    auto out = std::make_shared<Drawn>();
+    out->sketch = s.sketch;
+    out->regions = s.regions;
+    out->plane = s.plane;
+    const double fine = fineness(*s.sketch);
+    for (const auto& r : *s.regions) {
+        try { out->areas.push_back(buildMesh(profileFace(*s.sketch, r, s.plane).face)); }
+        catch (const Standard_Failure&) { out->areas.push_back(std::make_shared<Mesh>()); }
+    }
+    for (const auto& c : s.sketch->curves) {
+        const Track track(*s.sketch, c);
+        const double length = c.construction ? lengthOf(*s.sketch, c, 0, track.end) : 0;
+        const int dashes = c.construction ? std::clamp(int(length / 4), 3, 60) : 0; // 4 of each 6 parts are drawn, or 7 of 12 and 2 of 12
+        std::vector<Dot> p;
+        if (dashes) { const int parts = dashes * (c.centre ? 12 : 6) - (c.centre ? 5 : 2); for (int k = 0; k <= parts; ++k) p.push_back(track.at(track.end * k / parts)); }
+        else p = polyline(track, 0, track.end, fine);
+        Drawn::Curve to;
+        to.a = place(s.plane, track.at(0));
+        to.b = place(s.plane, track.at(track.end));
+        gp_Pnt a = to.a;
+        for (size_t k = 1; k < p.size(); ++k) {
+            const gp_Pnt b = place(s.plane, p[k]);
+            if (!dashes || (c.centre ? (k - 1) % 12 < 7 || (k - 1) % 12 == 9 : (k - 1) % 6 < 4)) to.lines.push_back({{float(a.X()), float(a.Y()), float(a.Z())}, {float(b.X()), float(b.Y()), float(b.Z())}, 0});
+            a = b;
+        }
+        out->curves.push_back(std::move(to));
+    }
+    return out;
+}
+
 // The body together with the sketches; ids of sketch items are positions in m_areas and m_curves.
 std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
     auto all = std::make_shared<Mesh>(*buildMesh(body.shape));
@@ -303,12 +344,18 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
     m_curves.clear();
     m_planes.clear();
     m_points.clear();
+    std::multimap<double, size_t> places; // along an odd direction, so that hardly two of them are at one place there
+    const auto place1 = [](const gp_Pnt& p) { return p.X() * 0.577 + p.Y() * 0.613 + p.Z() * 0.539; };
     const auto point = [&](const gp_Pnt& p, std::uint32_t on) {
-        for (size_t i = 0; i < m_points.size(); ++i) if (m_points[i].Distance(p) < 1e-7) { all->points[i].on.push_back(on); return; }
+        const double key = place1(p);
+        for (auto k = places.lower_bound(key - 1e-6); k != places.end() && k->first < key + 1e-6; ++k) if (m_points[k->second].Distance(p) < 1e-7) { all->points[k->second].on.push_back(on); return; }
+        places.insert({key, m_points.size()});
         m_points.push_back(p);
         all->points.push_back({{float(p.X()), float(p.Y()), float(p.Z())}, kPointBit | std::uint32_t(m_points.size()), {on}});
     };
     corners(body, *all, m_points);
+    for (size_t i = 0; i < m_points.size(); ++i) places.insert({place1(m_points[i]), i});
+    std::map<int, std::shared_ptr<const Drawn>> drawn;
     std::vector<TriVertex> used;
     const auto isUsed = [&](size_t from, const std::string& name) {
         for (size_t k = from; k < base(); ++k) if (const auto& f = *steps()[k]->feature; !f.suppressed) for (const auto& i : f.items) if (i.name == name) return true;
@@ -319,6 +366,9 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
         if (!s.sketch || !visible(int(i)) || int(i) == m_draftStep || folded("s" + std::to_string(s.feature->id))) continue;
         const std::string id = std::to_string(s.feature->id);
         try {
+            auto& look = drawn[s.feature->id] = m_drawn[s.feature->id];
+            if (!look || look->sketch != s.sketch || look->regions != s.regions || !same(look->plane, s.plane)) look = draw(s);
+            size_t region = 0;
             std::map<std::string, std::uint32_t> texts; // all parts of a text are one area
             for (const auto& r : *s.regions) {
                 const bool text = r.key[0] == 't';
@@ -326,41 +376,28 @@ std::shared_ptr<const Mesh> Document::mesh(const Body& body) {
                 if (known == texts.end()) m_areas.push_back({{}, "r:" + id + ":" + r.key, gp_Pnt(r.inside.x, r.inside.y, 0)});
                 const std::uint32_t area = kAreaBit | (known == texts.end() ? std::uint32_t(m_areas.size()) : known->second);
                 if (text) texts[r.key] = area & ~kAreaBit;
-                const auto flatMesh = buildMesh(profileFace(*s.sketch, r, s.plane).face);
+                const auto& flatMesh = look->areas[region++];
                 auto& to = isUsed(i + 1, m_areas[(area & ~kAreaBit) - 1].name) ? used : all->areas;
                 for (auto v : flatMesh->triangles) { v.id = area; to.push_back(v); }
             }
-            for (const auto& c : s.sketch->curves) {
+            for (size_t k = 0; k < look->curves.size(); ++k) {
+                const auto& c = s.sketch->curves[k];
+                std::uint32_t own;
                 if (c.text) { // it cannot be picked alone
                     const auto area = texts.find("t" + std::to_string(c.text));
                     if (area == texts.end()) continue;
-                    const double end = c.kind == CurveKind::Line ? 1 : sweep(*s.sketch, c);
-                    const int parts = c.kind == CurveKind::Line ? 1 : std::max(1, int(std::ceil(end / 15)));
-                    gp_Pnt a = place(s.plane, along(*s.sketch, c, 0));
-                    for (int k = 1; k <= parts; ++k) {
-                        const gp_Pnt b = place(s.plane, along(*s.sketch, c, end * k / parts));
-                        all->curves.push_back({{float(a.X()), float(a.Y()), float(a.Z())}, {float(b.X()), float(b.Y()), float(b.Z())}, kAreaBit | area->second});
-                        a = b;
-                    }
-                    continue;
+                    own = kAreaBit | area->second;
+                } else {
+                    m_curves.push_back({{}, "c:" + id + ":" + std::to_string(c.id), {}});
+                    own = kCurveBit | std::uint32_t(m_curves.size());
+                    if (!isClosed(c)) { point(look->curves[k].a, own); point(look->curves[k].b, own); }
                 }
-                m_curves.push_back({{}, "c:" + id + ":" + std::to_string(c.id), {}});
-                const double end = c.kind == CurveKind::Line ? 1 : sweep(*s.sketch, c);
-                const double length = lengthOf(*s.sketch, c, 0, end);
-                const int dashes = c.construction ? std::clamp(int(length / 4), 3, 60) : 0; // 4 of each 6 parts are drawn, or 7 of 12 and 2 of 12
-                const int parts = dashes ? dashes * (c.centre ? 12 : 6) - (c.centre ? 5 : 2) : c.kind == CurveKind::Line ? 1 : std::max(8, int(end / 5));
-                const auto drawn = [&](int k) { return !dashes || (c.centre ? k % 12 < 7 || k % 12 == 9 : k % 6 < 4); };
-                gp_Pnt a = place(s.plane, along(*s.sketch, c, 0));
-                if (!isClosed(c)) for (const double t : {0., end}) point(place(s.plane, along(*s.sketch, c, t)), kCurveBit | std::uint32_t(m_curves.size()));
-                for (int k = 1; k <= parts; ++k) {
-                    const gp_Pnt b = place(s.plane, along(*s.sketch, c, end * k / parts));
-                    if (drawn(k - 1)) all->curves.push_back({{float(a.X()), float(a.Y()), float(a.Z())}, {float(b.X()), float(b.Y()), float(b.Z())}, kCurveBit | std::uint32_t(m_curves.size())});
-                    a = b;
-                }
+                for (auto l : look->curves[k].lines) { l.id = own; all->curves.push_back(l); }
             }
         } catch (const Standard_Failure&) { // an area that cannot be shown can still be missing
         }
     }
+    m_drawn = std::move(drawn);
     all->freeAreas = int(all->areas.size());
     all->areas.insert(all->areas.end(), used.begin(), used.end());
     if (body.empty() && !all->curves.empty()) { // the camera fits what there is
@@ -806,14 +843,15 @@ std::string Document::apply(int step, const std::string& spec, int revision, boo
 }
 void Document::addCurves(const Step& s, Mesh& to) const {
     if (!s.sketch) return;
+    const double fine = fineness(*s.sketch) * 2;
     to.through = true;
     if (to.triangles.empty()) for (int k = 0; k < 3; ++k) { to.min[k] = 1e30f; to.max[k] = -1e30f; }
     for (const auto& c : s.sketch->curves) {
-        const double end = c.kind == CurveKind::Line ? 1 : sweep(*s.sketch, c);
-        const int parts = c.kind == CurveKind::Line ? 1 : std::max(4, int(end / 10));
+        const Track track(*s.sketch, c);
         Segment l{};
-        for (int i = 0; i <= parts; ++i) {
-            const gp_Pnt p = place(s.plane, along(*s.sketch, c, end * i / parts));
+        const auto row = polyline(track, 0, track.end, fine);
+        for (size_t i = 0; i < row.size(); ++i) {
+            const gp_Pnt p = place(s.plane, row[i]);
             std::copy(l.b, l.b + 3, l.a);
             l.b[0] = float(p.X()); l.b[1] = float(p.Y()); l.b[2] = float(p.Z());
             for (int k = 0; k < 3; ++k) { to.min[k] = std::min(to.min[k], l.b[k]); to.max[k] = std::max(to.max[k], l.b[k]); }

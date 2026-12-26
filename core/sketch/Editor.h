@@ -53,6 +53,8 @@ public:
     // The text that is selected gets these letters and sizes, or the next one that is drawn.
     std::string setText(SketchText t);
     const SketchText* pickedText() const; // when only a text is selected
+    void setStraight(bool on) { m_straight = on; } // the next point lies in steps of 45 degrees from the one before
+    bool straightens() const; // does the tool have a direction?
     void setAreasOnly(bool on) { m_areasOnly = on; } // Select finds no points, lines and signs then
     void setTime(std::int64_t ms) { m_ms = ms; } // of the next tap: two quick ones on a size ask for it
     void setReach(double dp) { m_reach = dp; } // of a tap: larger for a finger than for a pen
@@ -99,6 +101,7 @@ private:
     const SketchText* textAt(Dot p) const;
     struct Snap { Dot at; int point = 0, curve = 0, middle = 0; bool level = false, upright = false; };
     Snap snap(Dot p, double mm, const Dot* from = nullptr) const;
+    Snap aim(Dot p, double mm) const; // the next point of the shape
     int hit(Dot p, double mm) const;      // a dimension, constraint, point or curve
     bool follows() const { return m_tool == SketchTool::Line || m_tool == SketchTool::Centreline || m_tool == SketchTool::Slot || m_tool == SketchTool::Arc || m_tool == SketchTool::Ellipse || (m_tool == SketchTool::Rectangle && m_way == 2); } // the next point likes to be level with the last one
     std::string areaAt(Dot p) const;      // the key of the area there
@@ -136,7 +139,8 @@ private:
     void constrainTap(int id);
     void remember();
     void changed();
-    std::vector<Dot> outline(const SketchCurve& c, double from, double to) const;
+    std::vector<Dot> outline(const SketchCurve& c, double from, double to, double tolerance) const;
+    bool crowded(int point, double mm) const; // it would only cover the spline, which has many points close together
     void draft(std::vector<Mark>& out, double mm) const;
     Mark band(Ink ink, double width, double mm) const; // the freehand line that is being drawn
     static void wordMarks(const Sketch& full, const SketchText& t, Ink ink, std::vector<Mark>& out);
@@ -158,7 +162,7 @@ private:
     std::vector<std::vector<Dot>> m_svgLines; // and how it looks
     int m_typing = 0, m_typed = 0; // the text that was changed last, and the version it made
     Sketch m_full;               // with the curves of the texts
-    bool m_areasOnly = false, m_join = true, m_grid = true, m_construction = false;
+    bool m_straight = false, m_areasOnly = false, m_join = true, m_grid = true, m_construction = false;
 
     struct Stroke { std::vector<int> curves; std::vector<Dot> line; }; // without a width; `line` when it is closed
     std::vector<Dot> m_ink;       // the freehand stroke that is being drawn
@@ -180,6 +184,7 @@ private:
     std::vector<Sketch> m_undo, m_redo;
 
     std::vector<int> m_free;     // not decided yet, sorted
+    std::vector<std::pair<int, double>> m_dense; // points that only bend a spline of many, sorted, and how far they are apart
     std::vector<int> m_joints;   // points in the middle of a freehand line, which are not shown; sorted
     std::vector<Region> m_regions;
     Copies m_copies; // the last offset

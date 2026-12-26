@@ -194,6 +194,17 @@ private:
     mutable std::list<Seen> m_seen; // the last few
     std::vector<Item> m_areas, m_curves, m_planes; // of the sketches and the construction in the view, by id
     std::vector<gp_Pnt> m_points;
+    // How a sketch looks, by the id of its step. It is worked out once, not after every change of something else.
+    struct Drawn {
+        std::shared_ptr<const Sketch> sketch;
+        std::shared_ptr<const std::vector<Region>> regions;
+        gp_Ax3 plane;
+        struct Curve { std::vector<Segment> lines; gp_Pnt a, b; };
+        std::vector<Curve> curves;                      // in the order of the sketch
+        std::vector<std::shared_ptr<const Mesh>> areas; // and of its regions
+    };
+    std::map<int, std::shared_ptr<const Drawn>> m_drawn;
+    static std::shared_ptr<const Drawn> draw(const Step& s);
     Result m_last; // of the last command, so that OK after a preview costs nothing
     struct Offer { std::shared_ptr<const Body> body; std::string name; std::vector<std::pair<std::string, std::string>> looks; std::shared_ptr<const Sketch> svg; Dot size; }; // names and paints
     Offer m_offer;

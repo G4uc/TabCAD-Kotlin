@@ -22,6 +22,7 @@ public:
     Dot way(double t) const;  // how it moves on for one of `t`
     Dot bend(double t) const; // and how that changes
     double nearest(Dot p) const;
+    void places(double from, double to, double tolerance, std::vector<double>& t) const; // for polyline(), without `from`
     double length(double from, double to) const;
     double bulge(double from, double to) const; // the area between this part and the straight way
     const Box& box() const { return m_box; }
@@ -62,6 +63,8 @@ struct Track {
     Dot at(double t) const;
     Dot way(double t) const;
 };
+// Points to draw a part of it with straight ways, which are no farther than `tolerance` away
+std::vector<Dot> polyline(const Track& c, double from, double to, double tolerance);
 // Where two curves meet, as `t` on each of them; and where a curve meets itself
 std::vector<std::pair<double, double>> meetings(const Track& x, const Track& y);
 std::vector<std::pair<double, double>> meetings(const Track& x);
