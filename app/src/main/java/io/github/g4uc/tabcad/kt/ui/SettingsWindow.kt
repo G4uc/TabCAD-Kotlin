@@ -171,17 +171,23 @@ private fun UpdateRow(version: String) {
     }
 }
 
+private const val STRONG = "contrast" // a choice of the window only, it is stored apart from the theme
+
 @Composable
 private fun ThemePage(look: Look, dark: Boolean, onChange: (Look) -> Unit) {
     val c = LocalPalette.current
     Title("STYLE")
-    Switcher("Theme", listOf("" to "System", "light" to "Light", "dark" to "Dark"), look.theme) { onChange(look.copy(theme = it)) }
-    if (!look.contrast) {
+    Switcher("Theme", listOf("" to "System", "light" to "Light", "dark" to "Dark", STRONG to "High contrast"), if (look.contrast) STRONG else look.theme) {
+        onChange(if (it != STRONG) look.copy(theme = it, contrast = false) else if (look.contrast) look else look.copy(theme = "dark", contrast = true)) // black at first
+    }
+    if (look.contrast) {
+        Switcher("Contrast style", listOf("dark" to "Black", "light" to "White", "" to "Like the system"), look.theme) { onChange(look.copy(theme = it)) }
+        Label("Strong colours and thicker lines. Black is really black, which suits OLED displays.", size = 12, color = c.dim, lines = 2)
+        OwnColors(look.strong(dark), dark) { onChange(look.with(it, dark)) }
+    } else {
         Swatches("Secondary colour", look.accent) { onChange(look.copy(accent = it)) }
         Label("For what is selected or switched on. What cannot be done always gets another colour.", size = 12, color = c.dim, lines = 2)
     }
-    Switch("High contrast", "Strong colours and thicker lines", look.contrast) { onChange(look.copy(contrast = it)) }
-    if (look.contrast) OwnColors(look.strong(dark), dark) { onChange(look.with(it, dark)) }
     Sample(paletteFor(dark, look))
     Switch("Infinite grid", "The grid has no border and follows the zoom", look.endlessGrid) { onChange(look.copy(endlessGrid = it)) }
 
