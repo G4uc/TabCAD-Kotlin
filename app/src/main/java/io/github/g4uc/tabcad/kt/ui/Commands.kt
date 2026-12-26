@@ -228,8 +228,8 @@ fun ValueRow(field: Size, text: String, parameters: List<String>, result: Double
     fun change(d: Double) { if (number != null) onText(Format.number((number + d).coerceAtLeast(low))) }
     Row(Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (field.flips) Pressable({ onText(if (text.startsWith("-")) text.drop(1).removeSurrounding("(", ")") else if (number != null) "-$text" else "-($text)") }, Modifier.width(LABEL - 4.dp).height(34.dp), hint = "Flip ${field.label.lowercase()}") {
-            Label(field.label, Modifier.align(Alignment.CenterStart).padding(end = if (field.label.length < 10) 20.dp else 0.dp))
-            if (field.label.length < 10) Glyph("flip", c.dim, c.accent, 18.dp, Modifier.align(Alignment.CenterEnd))
+            Label(field.label, Modifier.align(Alignment.CenterStart).padding(end = if (field.label.length < 9) 20.dp else 0.dp))
+            if (field.label.length < 9) Glyph("flip", c.dim, c.accent, 18.dp, Modifier.align(Alignment.CenterEnd))
         } else Label(field.label, Modifier.width(LABEL - 4.dp))
         IconButton("minus", "Smaller ${field.label.lowercase()}", { change(-field.step) }, enabled = number != null, size = 34.dp)
         ValueField(text, onText, "${field.label} value", Modifier.weight(1f), field.unit, wrong || result?.isNaN() == true, letters, parameters = parameters, onKeypad = { focus.clearFocus() }, onDone = onDone)

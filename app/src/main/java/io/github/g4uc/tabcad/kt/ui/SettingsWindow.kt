@@ -4,6 +4,8 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,8 +50,15 @@ import io.github.g4uc.tabcad.kt.Strong
 import io.github.g4uc.tabcad.kt.ToolGroup
 import io.github.g4uc.tabcad.kt.ToolTab
 import io.github.g4uc.tabcad.kt.Tools
+import io.github.g4uc.tabcad.kt.Updates
 import io.github.g4uc.tabcad.kt.Workspace
 import io.github.g4uc.tabcad.kt.byName
+import io.github.g4uc.tabcad.kt.trace
+import java.net.ConnectException
+import java.net.UnknownHostException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class Page(val title: String) { General("General"), Theme("Theme"), Input("Input"), Toolbar("Toolbar") }
 
@@ -134,6 +144,31 @@ private fun General(settings: Settings, work: Workspace) {
     val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
     Title("ABOUT")
     Label("TabCAD, version $version", Modifier.padding(top = 4.dp), 13)
+    UpdateRow(version)
+}
+
+@Composable
+private fun UpdateRow(version: String) {
+    val c = LocalPalette.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var newer by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("Asks GitHub for the newest version. Only this needs the internet.") }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        DialogButton(if (busy) "Checking…" else "Check for Updates", {
+            busy = true
+            scope.launch {
+                val found = withContext(Dispatchers.IO) { runCatching { Updates.newest() } }
+                busy = false
+                newer = found.getOrNull()?.let { Updates.isNewer(it, version) } == true
+                text = found.fold({ if (newer) "Version $it is out." else "This is the newest version." }, { if (it is UnknownHostException || it is ConnectException) "No internet connection." else "GitHub does not answer. Try it later." })
+                trace("updates $text")
+            }
+        }, enabled = !busy)
+        if (newer) DialogButton("Open the Page", { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.PAGE))) }.onFailure { text = "There is no browser here. The page is ${Updates.PAGE}" } }, primary = true)
+        Label(text, Modifier.weight(1f), 12, if (newer) c.accent else c.dim, lines = 3)
+    }
 }
 
 @Composable

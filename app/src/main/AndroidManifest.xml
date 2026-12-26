@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No permissions on purpose: the app needs neither network nor storage access. -->
+<!-- The internet is only for Check for Updates in the settings, see Updates.kt. Files need no permission. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <application
         android:name=".TabCadApp"

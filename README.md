@@ -14,7 +14,7 @@ browser and the timeline will feel familiar.
 | **Render** | **Drawing** |
 | ![Rendered part](docs/render.png) | ![2D drawing](docs/drawing.png) |
 
-- About 20 MB, no account, no ads, no telemetry, no permissions, works offline
+- About 20 MB, no account, no ads, no telemetry, works offline; the internet is used only when you tap Check for Updates
 - Made for a pen, but everything also works with fingers only
 - Android 10 or newer with a 64-bit processor; made for tablets, works on phones too. Developed on a Galaxy Tab S6 Lite
 
