@@ -1,8 +1,8 @@
 # TabCAD
 
 A lightweight, open-source CAD app for Android tablets. Draw a sketch with the
-pen, pull it into a solid, round its edges, and get a drawing, a file for the
-3D printer or a rendered picture. If you know Fusion 360, the ribbon, the
+pen, pull it into a solid, round its edges, join parts that move, and get a
+drawing, a file for the 3D printer or a rendered picture. If you know Fusion 360, the ribbon, the
 browser and the timeline will feel familiar.
 
 **[Download the latest APK](https://github.com/G4uc/TabCAD/releases/latest)** ·
@@ -14,7 +14,7 @@ browser and the timeline will feel familiar.
 | **Render** | **Drawing** |
 | ![Rendered part](docs/render.png) | ![2D drawing](docs/drawing.png) |
 
-- About 20 MB, no account, no ads, no telemetry, works offline; the internet is used only when you tap Check for Updates
+- About 25 MB, no account, no ads, no telemetry, works offline; the internet is used only when you tap Check for Updates
 - Made for a pen, but everything also works with fingers only
 - Android 10 or newer with a 64-bit processor; made for tablets, works on phones too. Developed on a Galaxy Tab S6 Lite
 
@@ -68,9 +68,17 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 - Parameters such as `width / 2 + 3 mm`, usable in every value
 - Timeline: edit, suppress, delete or insert steps
 - Construction planes (offset, at an angle, in the middle, tangent) and axes, for sketches, mirrors and patterns
-- Assemblies: insert parts from other files and align them by their faces, edges and holes; a changed part can be replaced
 - Several bodies, with folders and components in the browser that bodies can be dragged into
 - Measure, and a section analysis that looks inside from either side, also along your own planes
+
+**Assemble**
+- Insert parts from other files and align them by their faces, edges and holes; a changed part can be replaced
+- Joints with limits: parts that turn or slide can be driven, linked to each other or stopped by contact
+- Ground, rigid groups, interference between parts, a parts list as CSV and an exploded view
+
+**Picture**
+- Turns a PNG or JPG picture into outlines for a sketch, after erasing or drawing what is needed
+- Or puts the picture on a plane to draw over it
 
 **Render**
 - Ten materials for each body, with ready colours or your own from a colour wheel or a hex code
@@ -89,8 +97,9 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 
 **Working with it**
 - Several parts open in tabs, automatic backup, autosave, folders for your files
-- A toolbar of your own: choose which tools it shows, the others are in menus
-- Light, dark and high contrast look, for right- and left-handed people
+- A toolbar of your own: drag the tools to where you want them, the others are in menus
+- Light, dark and high contrast look, really black for OLED displays, with a colour of your own from a colour wheel or a hex code
+- The size of the interface and the colour of the icon can be chosen; for right- and left-handed people
 
 ## Files
 
@@ -104,7 +113,7 @@ The files are in `Documents/TabCAD` and remain there even without the app.
 
 ## Not there yet
 
-Joints that move are planned. Ideas and problems are
+An introduction to the app with pictures is planned. Ideas and problems are
 welcome in the [issues](https://github.com/G4uc/TabCAD/issues); please add the version,
 which stands at the bottom of the settings.
 
